@@ -1,5 +1,7 @@
 package com.ielali.simpletv.player
 
+import com.ielali.simpletv.data.Portable
+
 /**
  * Times what the viewer waits for: how long a channel takes to show its first picture, and how often
  * and how long the picture freezes afterwards. Fed with the states [TuneTracker] produces; pure, so
@@ -197,6 +199,6 @@ class PlaybackStats(
 
     private companion object {
         /** Always Western digits, whatever the TV language: these lines are read in a log, not on the TV. */
-        fun seconds(ms: Long): String = String.format(java.util.Locale.US, "%.1f s", ms / 1000.0)
+        fun seconds(ms: Long): String = Portable.secondsOneDecimal(ms) + " s"
     }
 }

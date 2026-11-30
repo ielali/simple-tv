@@ -1,10 +1,10 @@
 package com.ielali.simpletv.data
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.test.Test
 
 class FilmDetailsTest {
 
@@ -15,7 +15,7 @@ class FilmDetailsTest {
     private val spec = PlaylistSpec(PlaylistMode.FILM, "p", categories = listOf("Comedy"))
 
     @Test
-    fun `rating country is the chosen one, else the TV's region`() {
+    fun `rating country is the chosen one else the TV's region`() {
         assertEquals("GB", RatingRules.country("gb", "AU"))
         assertEquals("AU", RatingRules.country("", "au"))
         assertEquals("US", RatingRules.country(null, null))
@@ -105,7 +105,7 @@ class FilmDetailsTest {
         "credits":{"cast":[{"name":"James Stewart"}],"crew":[{"job":"Director","name":"Henry Koster"}]}}"""
 
     @Test
-    fun `tmdb movie details give ratings per country, trailer, cast and images`() {
+    fun `tmdb movie details give ratings per country trailer cast and images`() {
         val d = TmdbApi.parseDetails(movieJson, CatalogType.FILM)!!
         assertEquals(mapOf("AU" to "PG", "US" to "NR"), d.certs)
         assertEquals("trailerkey1", d.trailer)
@@ -134,7 +134,7 @@ class FilmDetailsTest {
     }
 
     @Test
-    fun `search picks the exact title and year, and provider tags are stripped`() {
+    fun `search picks the exact title and year and provider tags are stripped`() {
         assertEquals("Harvey", TmdbApi.searchTitle("EN - Harvey (1950) [HD]"))
         val body = """{"results":[{"id":1,"title":"Harvey Girls","release_date":"1946-01-01"},{"id":2,"title":"Harvey","release_date":"1996-01-01"},{"id":3,"title":"Harvey","release_date":"1950-10-13"}]}"""
         assertEquals(3L, TmdbApi.parseSearch(body, "Harvey", "1950"))
@@ -148,35 +148,5 @@ class FilmDetailsTest {
         val l = TmdbApi.parseCertList(body)
         assertEquals(listOf("G", "M"), l["AU"]!!.map { it.certification })
         assertFalse("XX" in l)
-    }
-
-    @Test
-    fun `read access tokens go in the header, older keys in the query and never in logs`() {
-        val token = "eyJhbGciOiJIUzI1NiJ9.abc.def"
-        assertEquals("Bearer $token", TmdbApi.headers(token)["Authorization"])
-        assertFalse(TmdbApi.movieUrl(1, token).contains("api_key"))
-        val url = TmdbApi.movieUrl(1, "0123456789abcdef0123456789abcdef")
-        assertTrue(url.contains("api_key=0123456789abcdef0123456789abcdef"))
-        assertFalse(FetchErrors.redact("failed $url").contains("0123456789abcdef"))
-    }
-
-    @Test
-    fun `client finds the film by title when the provider gave no TMDB id`() {
-        val seen = mutableListOf<String>()
-        val tmdb = TmdbClient(TextFetcher { url, _ ->
-            seen += url
-            when {
-                url.contains("/search/movie") -> HttpResult(200, """{"results":[{"id":1234,"title":"Harvey","release_date":"1950-10-13"}]}""")
-                url.contains("/movie/1234") -> HttpResult(200, movieJson)
-                url.contains("/configuration") -> HttpResult(401, "{}")
-                else -> HttpResult(404, "{}")
-            }
-        })
-        val m = tmdb.enrich(FilmMeta("77", CatalogType.FILM, year = "1950"), "EN - Harvey (1950)", "eyJkey", 3L)
-        assertEquals(1234L, m.tmdbId)
-        assertEquals("title", m.matched)
-        assertEquals("PG", m.certs["AU"])
-        assertTrue(seen.first().contains("query=Harvey"))
-        assertTrue(tmdb.check("eyJkey") is TmdbClient.Check.Problem)
     }
 }

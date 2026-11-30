@@ -1,7 +1,6 @@
 package com.ielali.simpletv.data
 
 import kotlinx.serialization.Serializable
-import java.net.URLEncoder
 
 @Serializable
 enum class ProviderKind {
@@ -59,15 +58,15 @@ object XtreamCodes {
      */
     fun playlistUrl(server: String, username: String, password: String): String {
         val base = baseUrl(server)
-        val u = URLEncoder.encode(username.trim(), "UTF-8")
-        val p = URLEncoder.encode(password, "UTF-8")
+        val u = Portable.formEncode(username.trim())
+        val p = Portable.formEncode(password)
         return "$base/get.php?username=$u&password=$p&type=m3u_plus&output=ts"
     }
 
     fun baseUrl(server: String): String {
         var s = server.trim()
         if (!s.startsWith("http://", ignoreCase = true) && !s.startsWith("https://", ignoreCase = true)) s = "http://$s"
-        val uri = runCatching { java.net.URI(s) }.getOrNull() ?: return s.trimEnd('/')
+        val uri = UriParts.parse(s) ?: return s.trimEnd('/')
         val port = if (uri.port > 0) ":${uri.port}" else ""
         return "${uri.scheme}://${uri.host}$port"
     }
@@ -75,7 +74,7 @@ object XtreamCodes {
 
 object BasicAuth {
     fun header(username: String, password: String): String {
-        val token = java.util.Base64.getEncoder().encodeToString("$username:$password".toByteArray(Charsets.UTF_8))
+        val token = Portable.base64("$username:$password".encodeToByteArray())
         return "Basic $token"
     }
 }

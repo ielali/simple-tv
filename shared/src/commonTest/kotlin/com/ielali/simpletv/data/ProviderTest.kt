@@ -1,8 +1,8 @@
 package com.ielali.simpletv.data
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
-import org.junit.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.test.Test
 
 class ProviderTest {
 
@@ -22,7 +22,7 @@ class ProviderTest {
     }
 
     @Test
-    fun `m3u provider with credentials sends basic auth, xtream does not`() {
+    fun `m3u provider with credentials sends basic auth xtream does not`() {
         val m3u = Provider(id = "1", name = "P", kind = ProviderKind.M3U, url = "https://x/list.m3u", username = "u", password = "p")
         assertEquals(mapOf("Authorization" to "Basic dTpw"), m3u.authHeaders())
         assertEquals("https://x/list.m3u", m3u.playlistUrl())

@@ -1,6 +1,5 @@
 package com.ielali.simpletv.data
 
-import java.util.UUID
 
 /**
  * Minimal M3U / M3U8 playlist parser for IPTV provider lists.
@@ -51,7 +50,7 @@ object M3uParser {
                     val name = pendingName ?: line.substringAfterLast('/').substringBefore('?')
                     val type = if (isYouTube(line)) SourceType.YOUTUBE else SourceType.STREAM
                     result += Channel(
-                        id = UUID.randomUUID().toString(),
+                        id = Portable.newId(),
                         number = 0,
                         name = TextClean.name(name).ifBlank { "Channel" },
                         type = type,
@@ -72,8 +71,7 @@ object M3uParser {
 
     /** Stable id for a playlist entry: the provider gives none, so hash its address (never shown). */
     fun sourceIdFor(url: String): String {
-        val digest = java.security.MessageDigest.getInstance("SHA-1").digest(url.trim().toByteArray())
-        return "u" + digest.take(8).joinToString("") { "%02x".format(it) }
+        return "u" + Portable.hex(Portable.sha1(url.trim()).copyOf(8))
     }
 
     fun isYouTube(url: String): Boolean =

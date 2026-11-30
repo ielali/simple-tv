@@ -34,7 +34,7 @@ object ProviderImport {
     /** Lineup channels for catalog LIVE items (from the cache, so no download). */
     fun fromCatalog(items: List<CatalogItem>): List<Channel> = items.filter { it.type == CatalogType.LIVE && it.url != null }.map {
         Channel(
-            id = java.util.UUID.randomUUID().toString(),
+            id = Portable.newId(),
             number = 0,
             name = it.name,
             type = SourceType.STREAM,

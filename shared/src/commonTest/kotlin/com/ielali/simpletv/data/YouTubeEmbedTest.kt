@@ -2,10 +2,10 @@ package com.ielali.simpletv.data
 
 import com.ielali.simpletv.youtube.YouTubeEmbed
 import com.ielali.simpletv.youtube.YouTubeEmbed.Target
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.test.Test
 
 class YouTubeEmbedTest {
 
@@ -64,7 +64,7 @@ class YouTubeEmbedTest {
     }
 
     @Test
-    fun `playlist links become playlists, starting at the linked video`() {
+    fun `playlist links become playlists starting at the linked video`() {
         val list = "PLVVfonyXVJI3lLAOb1_wDrgBonbhI6gEK"
         assertEquals(Target.Playlist(list, "PbL-BAeRDMQ"), YouTubeEmbed.parse("https://www.youtube.com/watch?v=PbL-BAeRDMQ&list=$list"))
         assertEquals(Target.Playlist(list), YouTubeEmbed.parse("https://www.youtube.com/playlist?list=$list"))
@@ -75,7 +75,7 @@ class YouTubeEmbedTest {
     }
 
     @Test
-    fun `a mix is not a playlist, the video in its link plays`() {
+    fun `a mix is not a playlist the video in its link plays`() {
         assertEquals(Target.Video("PbL-BAeRDMQ"), YouTubeEmbed.parse("https://www.youtube.com/watch?v=PbL-BAeRDMQ&list=RDPbL-BAeRDMQ&start_radio=1"))
     }
 
@@ -96,6 +96,6 @@ class YouTubeEmbedTest {
         val resumed = YouTubeEmbed.playlistHtml(t, YouTubeEmbed.Resume(index = 7, videoId = "dQw4w9WgXcQ", seconds = 95))
         assertTrue(resumed.contains("WANT='dQw4w9WgXcQ', INDEX=7, SEC=95"))
         val odd = YouTubeEmbed.playlistHtml(t, YouTubeEmbed.Resume(index = 2, videoId = "x');alert(1)//", seconds = 3))
-        assertTrue("a bad saved id falls back to the link's video", odd.contains("WANT='PbL-BAeRDMQ'"))
+        assertTrue(odd.contains("WANT='PbL-BAeRDMQ'"), "a bad saved id falls back to the link's video")
     }
 }

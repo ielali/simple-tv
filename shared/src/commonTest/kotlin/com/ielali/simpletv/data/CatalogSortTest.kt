@@ -1,9 +1,9 @@
 package com.ielali.simpletv.data
 
 import com.ielali.simpletv.data.CatalogSort.Key
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.Test
 
 class CatalogSortTest {
 
@@ -21,7 +21,7 @@ class CatalogSortTest {
         CatalogSort.sort(items, key, meta, cert).map { it.name }
 
     @Test
-    fun `by name, year, score and date added, with unknowns last`() {
+    fun `by name year score and date added with unknowns last`() {
         assertEquals(listOf("Amelie", "Baraka (1992)", "Casablanca", "Unknown film"), names(Key.NAME))
         assertEquals(listOf("Amelie", "Baraka (1992)", "Casablanca", "Unknown film"), names(Key.NEWEST))
         assertEquals(listOf("Casablanca", "Baraka (1992)", "Amelie", "Unknown film"), names(Key.OLDEST))
@@ -37,7 +37,7 @@ class CatalogSortTest {
     }
 
     @Test
-    fun `age rating puts the youngest audience first, unrated last, ties by name`() {
+    fun `age rating puts the youngest audience first unrated last ties by name`() {
         val order = mapOf("a" to 1, "b" to 0, "d" to 1)
         assertEquals(listOf("Amelie", "Baraka (1992)", "Casablanca", "Unknown film"), names(Key.RATING, cert = { it, _ -> order[it.id] }))
     }
@@ -51,12 +51,12 @@ class CatalogSortTest {
     }
 
     @Test
-    fun `a film channel can play newest first, and shuffle still wins`() {
+    fun `a film channel can play newest first and shuffle still wins`() {
         val cat = Catalog("p", 0L, "api", items)
         val spec = PlaylistSpec(PlaylistMode.FILM, "p", categories = listOf("Drama"), sort = "newest")
         assertEquals(listOf("b", "d", "a", "c"), PlaylistQueue.films(cat, spec).map { it.id })
         assertEquals(listOf("a", "d", "b", "c"), PlaylistQueue.films(cat, spec.copy(sort = "oldest")).map { it.id })
-        assertEquals("unknown sort plays by name", listOf("b", "d", "a", "c"), PlaylistQueue.films(cat, spec.copy(sort = "bogus")).map { it.id })
+        assertEquals(listOf("b", "d", "a", "c"), PlaylistQueue.films(cat, spec.copy(sort = "bogus")).map { it.id }, "unknown sort plays by name")
         val shuffled = PlaylistQueue.films(cat, spec.copy(sort = "oldest", shuffle = true, seed = 7)).map { it.id }
         assertEquals(PlaylistQueue.films(cat, spec.copy(sort = null, shuffle = true, seed = 7)).map { it.id }, shuffled)
     }
