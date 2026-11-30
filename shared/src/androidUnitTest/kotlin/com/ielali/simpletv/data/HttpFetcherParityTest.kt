@@ -25,11 +25,11 @@ import kotlin.test.assertTrue
  */
 class HttpFetcherParityTest {
     /**
-     * Calls at once in the load test. KtorTransport blocks its callers while Ktor's Android engine
-     * reads bodies on Dispatchers.IO; 64 blocked IO threads starve it. M1b slice 3b makes
-     * TextFetcher suspend and raises this to 96.
+     * Calls at once in the load test, more than Dispatchers.IO's 64 threads. Before slice 3b
+     * KtorTransport blocked its callers while Ktor's Android engine read bodies on Dispatchers.IO,
+     * so 64 blocked callers starved it; TextFetcher now suspends, and callers wait without a thread.
      */
-    private val N = 48
+    private val N = 96
 
 
     /** The HttpFetcher as it was before slice 3, kept as the reference. */
@@ -140,7 +140,7 @@ class HttpFetcherParityTest {
 
     private fun ktor(connect: Int = 2_000, read: Int = 5_000) = KtorTransport(androidKtorClient(connect, read), androidDefaultUserAgent())
 
-    private fun bothGet(path: String, headers: Map<String, String>) {
+    private suspend fun bothGet(path: String, headers: Map<String, String>) {
         val (oldResult, oldSeen) = Server(::script).use { s -> LegacyHttpFetcher(2_000, 5_000).get("http://127.0.0.1:${s.port}$path", headers) to s.seen.toList() }
         val (newResult, newSeen) = Server(::script).use { s -> ktor().get("http://127.0.0.1:${s.port}$path", headers) to s.seen.toList() }
         assertEquals(oldResult, newResult, path)
@@ -148,7 +148,7 @@ class HttpFetcherParityTest {
     }
 
     @Test
-    fun `gets send the same requests and give the same results`() {
+    fun `gets send the same requests and give the same results`() = runBlocking<Unit> {
         val ua = mapOf("User-Agent" to "IPTVSmartersPlayer")
         for (path in listOf("/ok", "/forbidden", "/missing", "/latin", "/json", "/other")) {
             bothGet(path, ua)
@@ -158,12 +158,12 @@ class HttpFetcherParityTest {
     }
 
     @Test
-    fun `redirects are followed the same way`() {
+    fun `redirects are followed the same way`() = runBlocking<Unit> {
         for (path in listOf("/moved", "/moved-abs", "/twice", "/to-https")) bothGet(path, mapOf("User-Agent" to "UA"))
     }
 
     @Test
-    fun `form posts send the same requests and give the same results`() {
+    fun `form posts send the same requests and give the same results`() = runBlocking<Unit> {
         val form = mapOf("client_id" to "abc.apps", "device_code" to "x y+z/=", "grant_type" to "urn:ietf:params:oauth:grant-type:device_code")
         val (oldResult, oldSeen) = Server(::script).use { s -> LegacyHttpFetcher(2_000, 5_000).post("http://127.0.0.1:${s.port}/token", form, mapOf("Accept" to "application/json")) to s.seen.toList() }
         val (newResult, newSeen) = Server(::script).use { s -> ktor().post("http://127.0.0.1:${s.port}/token", form, mapOf("Accept" to "application/json")) to s.seen.toList() }
@@ -172,13 +172,13 @@ class HttpFetcherParityTest {
     }
 
     @Test
-    fun `an unreachable server throws an IOException`() {
+    fun `an unreachable server throws an IOException`() = runBlocking<Unit> {
         val free = ServerSocket(0).use { it.localPort }
         assertFailsWith<IOException> { ktor(1_000, 1_000).get("http://127.0.0.1:$free/", emptyMap()) }
     }
 
     @Test
-    fun `an unknown host and a silent server read as such`() {
+    fun `an unknown host and a silent server read as such`() = runBlocking<Unit> {
         val e = assertFailsWith<IOException> { ktor(2_000, 2_000).get("http://no-such-host.invalid/", emptyMap()) }
         assertTrue(FetchErrors.forNetwork(e).contains("could not be found"), FetchErrors.forNetwork(e))
         val silent = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
@@ -189,7 +189,7 @@ class HttpFetcherParityTest {
     }
 
     @Test
-    fun `the TV's fetcher is the HttpURLConnection one`() {
+    fun `the TV's fetcher is the HttpURLConnection one`() = runBlocking<Unit> {
         val (oldResult, oldSeen) = Server(::script).use { s -> LegacyHttpFetcher(2_000, 5_000).get("http://127.0.0.1:${s.port}/moved", emptyMap()) to s.seen.toList() }
         val (newResult, newSeen) = Server(::script).use { s -> HttpFetcher(2_000, 5_000).get("http://127.0.0.1:${s.port}/moved", emptyMap()) to s.seen.toList() }
         assertEquals(oldResult, newResult)
@@ -197,12 +197,12 @@ class HttpFetcherParityTest {
     }
 
     @Test
-    fun `the query goes out as written`() {
+    fun `the query goes out as written`() = runBlocking<Unit> {
         bothGet("/playlist?item=1&mode=m&item=2&sig=a%2Fb", emptyMap())
     }
 
     @Test
-    fun `posts follow 302 as a get and stop at 307 like HttpURLConnection`() {
+    fun `posts follow 302 as a get and stop at 307 like HttpURLConnection`() = runBlocking<Unit> {
         // 307 and 308: Android's own stack stops (the desktop JDK resends the POST), so the answer is pinned.
         Server(::script).use { s -> assertEquals(HttpResult(307, ""), ktor().post("http://127.0.0.1:${s.port}/token-307", mapOf("a" to "b"), emptyMap())) }
         for (path in listOf("/token-moved")) {
@@ -214,7 +214,7 @@ class HttpFetcherParityTest {
     }
 
     @Test
-    fun `a redirect to another server keeps only its own query and drops Authorization`() {
+    fun `a redirect to another server keeps only its own query and drops Authorization`() = runBlocking<Unit> {
         Server { _, _ -> response("200 OK", "elsewhere".toByteArray()) }.use { other ->
             Server { _, _ -> response("302 Found", ByteArray(0), "Location: http://localhost:${other.port}/playlist?id=2") }.use { first ->
                 val r = ktor().get("http://127.0.0.1:${first.port}/get.php?username=u&password=p", mapOf("Authorization" to "Bearer t", "User-Agent" to "UA"))
@@ -228,18 +228,18 @@ class HttpFetcherParityTest {
     }
 
     @Test
-    fun `a 21st follow-up is an error`() {
+    fun `a 21st follow-up is an error`() = runBlocking<Unit> {
         Server(::script).use { s -> assertFailsWith<IOException> { ktor().get("http://127.0.0.1:${s.port}/loop", emptyMap()) } }
     }
 
     @Test
-    fun `a bad address is an IOException`() {
+    fun `a bad address is an IOException`() = runBlocking<Unit> {
         assertFailsWith<IOException> { ktor().get("http://provider.test:bogus/list.m3u", emptyMap()) }
         assertFailsWith<IOException> { LegacyHttpFetcher(2_000, 2_000).get("http://provider.test:bogus/list.m3u", emptyMap()) }
     }
 
     @Test
-    fun `a caller's content type wins over the form default`() {
+    fun `a caller's content type wins over the form default`() = runBlocking<Unit> {
         val headers = mapOf("Content-Type" to "application/example")
         val (_, oSeen) = Server(::script).use { s -> LegacyHttpFetcher(2_000, 5_000).post("http://127.0.0.1:${s.port}/token", mapOf("a" to "b"), headers) to s.seen.toList() }
         val (_, nSeen) = Server(::script).use { s -> ktor().post("http://127.0.0.1:${s.port}/token", mapOf("a" to "b"), headers) to s.seen.toList() }
@@ -247,24 +247,22 @@ class HttpFetcherParityTest {
     }
 
     @Test
-    fun `many blocking calls at once from the IO pool all finish`() {
+    fun `many calls at once from the IO pool all finish`() = runBlocking<Unit> {
         Server(::script).use { s ->
             val t = ktor(2_000, 5_000)
-            val results = runBlocking {
-                (1..N).map { async(Dispatchers.IO) { t.get("http://127.0.0.1:${s.port}/ok", emptyMap()).code } }.awaitAll()
-            }
+            val results = (1..N).map { async(Dispatchers.IO) { t.get("http://127.0.0.1:${s.port}/ok", emptyMap()).code } }.awaitAll()
             assertEquals(List(N) { 200 }, results)
         }
     }
 
     @Test
-    fun `only http and https addresses with a host are fetched`() {
+    fun `only http and https addresses with a host are fetched`() = runBlocking<Unit> {
         assertFailsWith<IOException> { ktor().get("file:///tmp/playlist.m3u", emptyMap()) }
         Server(::script).use { s -> assertFailsWith<IOException> { ktor().get("http:///127.0.0.1:${s.port}/ok", emptyMap()) } }
     }
 
     @Test
-    fun `cookies and authorization stay with their server and a get keeps a caller's content type`() {
+    fun `cookies and authorization stay with their server and a get keeps a caller's content type`() = runBlocking<Unit> {
         Server { _, _ -> response("200 OK", "b".toByteArray()) }.use { other ->
             Server { _, _ -> response("302 Found", ByteArray(0), "Location: http://localhost:${other.port}/next") }.use { first ->
                 ktor().get("http://127.0.0.1:${first.port}/start", mapOf("Cookie" to "s=1", "Authorization" to "Bearer t", "Content-Type" to "text/plain"))
@@ -276,7 +274,7 @@ class HttpFetcherParityTest {
     }
 
     @Test
-    fun `a post redirected to a get drops its content headers`() {
+    fun `a post redirected to a get drops its content headers`() = runBlocking<Unit> {
         Server(::script).use { s ->
             ktor().post("http://127.0.0.1:${s.port}/token-moved", mapOf("a" to "b"), mapOf("Content-Encoding" to "gzip", "Content-Language" to "en"))
             val get = s.seen.last()
@@ -286,7 +284,7 @@ class HttpFetcherParityTest {
     }
 
     @Test
-    fun `a redirect between hosts nobody can name drops authorization`() {
+    fun `a redirect between hosts nobody can name drops authorization`() = runBlocking<Unit> {
         Server { _, _ -> response("200 OK", "b".toByteArray()) }.use { other ->
             Server { _, _ -> response("302 Found", ByteArray(0), "Location: http://%6cocalhost:${other.port}/next") }.use { first ->
                 runCatching { ktor().get("http://127.0.0.1:${first.port}/start", mapOf("Authorization" to "Bearer t")) }

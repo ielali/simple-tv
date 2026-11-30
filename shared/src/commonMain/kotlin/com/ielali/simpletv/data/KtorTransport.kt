@@ -32,7 +32,7 @@ import okio.IOException
  * - bodies read as UTF-8, and only for a 2xx or a code from 400 up;
  * - every failure to reach the server is an [IOException]: [TimedOutException] for timeouts.
  *
- * The client must run on threads of its own: [get] and [post] block their caller.
+ * [get] and [post] suspend their caller; nothing here blocks a thread.
  */
 class KtorTransport(client: HttpClient, private val userAgent: String?) : HttpTransport {
 
@@ -42,13 +42,12 @@ class KtorTransport(client: HttpClient, private val userAgent: String?) : HttpTr
         install(OnlyCallerHeaders)
     }
 
-    override fun get(url: String, headers: Map<String, String>): HttpResult = blockingIo {
+    override suspend fun get(url: String, headers: Map<String, String>): HttpResult =
         follow(Req(HttpMethod.Get, url, headers, null))
-    }
 
-    override fun post(url: String, form: Map<String, String>, headers: Map<String, String>): HttpResult = blockingIo {
+    override suspend fun post(url: String, form: Map<String, String>, headers: Map<String, String>): HttpResult {
         val body = form.entries.joinToString("&") { Portable.formEncode(it.key) + "=" + Portable.formEncode(it.value) }
-        follow(Req(HttpMethod.Post, url, headers, body.encodeToByteArray()))
+        return follow(Req(HttpMethod.Post, url, headers, body.encodeToByteArray()))
     }
 
     private class Req(val method: HttpMethod, val url: String, val headers: Map<String, String>, val body: ByteArray?)
@@ -218,6 +217,3 @@ class KtorTransport(client: HttpClient, private val userAgent: String?) : HttpTr
 
 /** The platform's own exceptions, as the IOExceptions TextFetcher promises. */
 internal expect fun platformNetworkError(e: Throwable): Throwable
-
-/** Runs [block] to completion on the calling thread; TextFetcher stays a blocking interface. */
-internal expect fun <T> blockingIo(block: suspend () -> T): T

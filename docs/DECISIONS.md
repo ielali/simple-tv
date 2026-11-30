@@ -1149,7 +1149,10 @@ Moving the code (M1b) settled how a JVM call is replaced without changing the TV
   redirects up to 20 with Authorization dropped on leaving the server, POST 300 to 303 as a GET,
   bodies as UTF-8, every failure an IOException. `HttpFetcherParityTest` runs KtorTransport on
   Android's engine against the TV's fetcher on every build. Switching the TV to Ktor later is
-  possible, behind a setting tried on the Kogan first.
+  possible, behind a setting tried on the Kogan first. `TextFetcher` and `FormPoster` suspend:
+  KtorTransport wrapped in `runBlocking` starved Ktor's Android engine at 64 callers on
+  `Dispatchers.IO`, as it reads bodies on that pool too. On the TV, `UrlConnectionTransport` still
+  runs its blocking calls on the caller's thread, which is an IO thread at every call site.
 - Numbers the code writes for itself (times, ids, log lines) use ASCII digits whatever the system
   locale. The refresh time used `"%02d"`, which wrote Arabic-Indic digits under an Arabic system
   locale and then failed to parse; it no longer does.

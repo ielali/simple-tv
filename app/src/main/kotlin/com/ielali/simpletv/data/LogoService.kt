@@ -179,12 +179,12 @@ class LogoService(
         return youtube.bearer()?.let { mapOf("Authorization" to "Bearer $it", "Accept" to "application/json") }
     }
 
-    private fun wikiGet(url: String): String? {
+    private suspend fun wikiGet(url: String): String? {
         val r = http.get(url, mapOf("User-Agent" to UA, "Api-User-Agent" to UA, "Accept" to "application/json"))
         return r.body.takeIf { r.ok }
     }
 
-    private fun wikiLogo(name: String): String? {
+    private suspend fun wikiLogo(name: String): String? {
         for (q in WikiLogos.queries(name)) {
             val body = wikiGet(WikiLogos.searchUrl(q)) ?: continue
             for (id in WikiLogos.pick(body, q)) {
