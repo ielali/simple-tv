@@ -441,10 +441,13 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Central remote handler for the first DOWN of a handled key. Returns true when consumed. */
     fun onKeyDown(key: RemoteKey?, keyCode: Int): Boolean {
+        // The caregiver's buttons first, as before: a settings save on the server's thread can change
+        // them mid-press. Everything else read here only changes on this (the main) thread.
+        val role = controller.roleOf(keyCode)
         val q = queueChannel()
         val decision = ScreenKeys.onKeyDown(
             key,
-            role = controller.roleOf(keyCode),
+            role = role,
             listOpen = controller.isListOpen(),
             settingsVisible = settingsVisible.value,
             digitsPending = controller.tuner.pendingDigits.value.isNotEmpty(),
