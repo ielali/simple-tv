@@ -6,12 +6,16 @@ import io.ktor.client.engine.darwin.DarwinHttpRequestException
 import io.ktor.client.engine.darwin.KtorNSURLSessionDelegate
 import kotlinx.coroutines.runBlocking
 import okio.IOException
+import platform.Foundation.NSHTTPCookieAcceptPolicy
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSURLSession
 import platform.Foundation.NSURLSessionConfiguration
 
 internal actual fun platformTransport(connectTimeoutMs: Int, readTimeoutMs: Int): HttpTransport =
-    KtorTransport(darwinClient(readTimeoutMs), USER_AGENT)
+    transports.computeIfAbsent(readTimeoutMs) { KtorTransport(darwinClient(readTimeoutMs), USER_AGENT) }
+
+/** One session per timeout for the life of the app; fetchers are made freely. */
+private val transports = io.ktor.util.collections.ConcurrentMap<Int, HttpTransport>()
 
 /** Sent when a caller gives none; NSURLSession's own would be replaced by Ktor's anyway. */
 private const val USER_AGENT = "Telly"
@@ -25,8 +29,13 @@ private fun darwinClient(readTimeoutMs: Int): HttpClient {
     val delegate = KtorNSURLSessionDelegate()
     val config = NSURLSessionConfiguration.defaultSessionConfiguration().apply {
         timeoutIntervalForRequest = readTimeoutMs / 1000.0
+        // No shared cookies, as Ktor's own session and HttpURLConnection on the TV.
+        HTTPCookieStorage = null
+        HTTPShouldSetCookies = false
+        HTTPCookieAcceptPolicy = NSHTTPCookieAcceptPolicy.NSHTTPCookieAcceptPolicyNever
     }
-    val session = NSURLSession.sessionWithConfiguration(config, delegate, NSOperationQueue())
+    val queue = NSOperationQueue().apply { maxConcurrentOperationCount = 1 } // serial, as Apple asks
+    val session = NSURLSession.sessionWithConfiguration(config, delegate, queue)
     return HttpClient(Darwin) { engine { usePreconfiguredSession(session, delegate) } }
 }
 

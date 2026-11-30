@@ -256,4 +256,42 @@ class HttpFetcherParityTest {
             assertEquals(List(N) { 200 }, results)
         }
     }
+
+    @Test
+    fun `only http and https addresses with a host are fetched`() {
+        assertFailsWith<IOException> { ktor().get("file:///tmp/playlist.m3u", emptyMap()) }
+        Server(::script).use { s -> assertFailsWith<IOException> { ktor().get("http:///127.0.0.1:${s.port}/ok", emptyMap()) } }
+    }
+
+    @Test
+    fun `cookies and authorization stay with their server and a get keeps a caller's content type`() {
+        Server { _, _ -> response("200 OK", "b".toByteArray()) }.use { other ->
+            Server { _, _ -> response("302 Found", ByteArray(0), "Location: http://localhost:${other.port}/next") }.use { first ->
+                ktor().get("http://127.0.0.1:${first.port}/start", mapOf("Cookie" to "s=1", "Authorization" to "Bearer t", "Content-Type" to "text/plain"))
+                val h = other.seen.single().headers
+                assertTrue(h.none { it.startsWith("Cookie", true) || it.startsWith("Authorization", true) }, h.toString())
+                assertTrue(h.contains("Content-Type: text/plain"), h.toString())
+            }
+        }
+    }
+
+    @Test
+    fun `a post redirected to a get drops its content headers`() {
+        Server(::script).use { s ->
+            ktor().post("http://127.0.0.1:${s.port}/token-moved", mapOf("a" to "b"), mapOf("Content-Encoding" to "gzip", "Content-Language" to "en"))
+            val get = s.seen.last()
+            assertEquals("GET /token-result HTTP/1.1", get.line)
+            assertTrue(get.headers.none { it.startsWith("Content-", true) }, get.headers.toString())
+        }
+    }
+
+    @Test
+    fun `a redirect between hosts nobody can name drops authorization`() {
+        Server { _, _ -> response("200 OK", "b".toByteArray()) }.use { other ->
+            Server { _, _ -> response("302 Found", ByteArray(0), "Location: http://%6cocalhost:${other.port}/next") }.use { first ->
+                runCatching { ktor().get("http://127.0.0.1:${first.port}/start", mapOf("Authorization" to "Bearer t")) }
+                assertTrue(other.seen.all { seen -> seen.headers.none { it.startsWith("Authorization", true) } })
+            }
+        }
+    }
 }

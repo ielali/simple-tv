@@ -73,4 +73,9 @@ fun androidDefaultUserAgent(): String = System.getProperty("http.agent") ?: ("Ja
 /** HttpURLConnection's own exceptions are already what FetchErrors reads. */
 internal actual fun platformNetworkError(e: Throwable): Throwable = e
 
-internal actual fun <T> blockingIo(block: suspend () -> T): T = kotlinx.coroutines.runBlocking { block() }
+internal actual fun <T> blockingIo(block: suspend () -> T): T = try {
+    kotlinx.coroutines.runBlocking { block() }
+} catch (e: InterruptedException) {
+    Thread.currentThread().interrupt()
+    throw java.io.InterruptedIOException(e.message)
+}

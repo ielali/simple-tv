@@ -76,16 +76,21 @@ class KtorTransport(client: HttpClient, private val userAgent: String?) : HttpTr
         if (!from.scheme.equals(to.scheme, ignoreCase = true)) return null
         val asGet = req.method == HttpMethod.Post
         if (asGet && res.code in 307..308) return null
-        val sameServer = from.host.equals(to.host, ignoreCase = true) && effectivePort(from) == effectivePort(to)
+        val sameServer = from.host != null && to.host != null && from.host.equals(to.host, ignoreCase = true) &&
+            effectivePort(from) == effectivePort(to)
         val headers = req.headers.filterKeys { k ->
-            (sameServer || !k.equals(HttpHeaders.Authorization, ignoreCase = true)) &&
-                (!asGet || !k.equals(HttpHeaders.ContentType, ignoreCase = true))
+            (sameServer || (!k.equals(HttpHeaders.Authorization, ignoreCase = true) && !k.equals(HttpHeaders.Cookie, ignoreCase = true))) &&
+                (!asGet || !k.startsWith("Content-", ignoreCase = true))
         }
         return Req(if (asGet) HttpMethod.Get else req.method, target, headers, if (asGet) null else req.body)
     }
 
     private suspend fun send(req: Req): Res = try {
-        val (base, rawQuery) = splitQuery(req.url)
+        val parts = UriParts.parse(req.url)
+        if (parts?.host == null || (parts.scheme?.lowercase() != "http" && parts.scheme?.lowercase() != "https")) {
+            throw IOException("Not an http or https address")
+        }
+        val (base, rawQuery) = splitQuery(onTheWire(req.url))
         val callerType = req.headers.entries.firstOrNull { it.key.equals(HttpHeaders.ContentType, ignoreCase = true) }?.value
         client.prepareRequest {
             method = req.method
@@ -101,7 +106,7 @@ class KtorTransport(client: HttpClient, private val userAgent: String?) : HttpTr
             }
             setBody(
                 if (req.body != null) ByteArrayContent(req.body, ContentType.parse(callerType ?: "application/x-www-form-urlencoded"))
-                else NoBody,
+                else NoBody(callerType?.let(ContentType::parse)),
             )
         }.execute { r ->
             val code = r.status.value
@@ -123,8 +128,11 @@ class KtorTransport(client: HttpClient, private val userAgent: String?) : HttpTr
         }
     }
 
-    /** A GET's body: none, and no length either (Ktor's EmptyContent would send "Content-Length: 0"). */
-    private object NoBody : OutgoingContent.NoContent() {
+    /**
+     * A GET's body: none, and no length either (Ktor's EmptyContent would send "Content-Length: 0");
+     * a caller's Content-Type still goes out, as HttpURLConnection sent it.
+     */
+    private class NoBody(override val contentType: ContentType?) : OutgoingContent.NoContent() {
         override val contentLength: Long? = null
     }
 
@@ -143,6 +151,20 @@ class KtorTransport(client: HttpClient, private val userAgent: String?) : HttpTr
             }
         }
 
+        private const val WIRE_SAFE = "-._~!$&'()*+,;=:@/?%#"
+
+        /**
+         * Percent-encodes what may not appear in an address as sent (non-ASCII, brackets, spaces),
+         * so every engine sends it as written: Darwin rebuilds any other address and moves the query.
+         */
+        internal fun onTheWire(url: String): String = buildString {
+            for (b in url.encodeToByteArray()) {
+                val c = b.toInt() and 0xFF
+                if (c < 0x80 && (c.toChar().isLetterOrDigit() || c.toChar() in WIRE_SAFE)) append(c.toChar())
+                else { append('%'); append("0123456789ABCDEF"[c shr 4]); append("0123456789ABCDEF"[c and 0xF]) }
+            }
+        }
+
         private fun splitQuery(url: String): Pair<String, String?> {
             val noFragment = url.substringBefore('#')
             val q = noFragment.indexOf('?')
@@ -155,17 +177,19 @@ class KtorTransport(client: HttpClient, private val userAgent: String?) : HttpTr
         /** [location] against [base], as RFC 3986 reads a reference; the result has no fragment. */
         internal fun resolve(base: String, location: String): String? {
             val loc = location.trim().substringBefore('#')
-            val scheme = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").find(loc)
-            if (scheme != null) return loc
-            val b = UriParts.parse(base) ?: return null
-            val bScheme = b.scheme ?: return null
-            if (loc.startsWith("//")) return "$bScheme:$loc"
+            val absolute = Regex("^([a-zA-Z][a-zA-Z0-9+.-]*:)?//[^/?#]*").find(loc)
+            if (absolute != null && (absolute.groups[1] != null || loc.startsWith("//"))) {
+                val origin = absolute.value
+                val withScheme = if (absolute.groups[1] != null) origin else (UriParts.parse(base)?.scheme ?: return null) + ":" + origin
+                return withScheme + removeDots(loc.removePrefix(origin))
+            }
+            if (Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(loc)) return loc // opaque, such as mailto:
             val (baseNoQuery, _) = splitQuery(base)
             val origin = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#]*").find(baseNoQuery)?.value ?: return null
             return when {
                 loc.startsWith("/") -> origin + removeDots(loc)
                 loc.startsWith("?") -> baseNoQuery + loc
-                loc.isEmpty() -> baseNoQuery
+                loc.isEmpty() -> base.substringBefore('#')
                 else -> {
                     val path = baseNoQuery.removePrefix(origin).ifEmpty { "/" }
                     origin + removeDots(path.substringBeforeLast('/') + "/" + loc)
@@ -186,6 +210,7 @@ class KtorTransport(client: HttpClient, private val userAgent: String?) : HttpTr
                     else -> out.addLast(p)
                 }
             }
+            if (path.isEmpty()) return "/$query".takeIf { query.isNotEmpty() } ?: ""
             return out.joinToString("/").let { if (it.startsWith("/")) it else "/$it" } + query
         }
     }
