@@ -18,9 +18,15 @@ kotlin {
     tvosSimulatorArm64()
 
     sourceSets {
+        all {
+            languageSettings.optIn("kotlin.uuid.ExperimentalUuidApi")
+            languageSettings.optIn("kotlin.io.encoding.ExperimentalEncodingApi")
+        }
         commonMain.dependencies {
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
+            api(libs.kotlinx.datetime)
+            implementation(libs.okio)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
