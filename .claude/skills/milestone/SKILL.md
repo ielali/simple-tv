@@ -66,7 +66,8 @@ In order, one slice at a time:
    device in the PR.
 7. **PR into `full-mode`** with `pull_request_create`: what the slice does, the tests, the review
    table (finding → fixed / declined and why), the device check, and "Part of #n". Watch CI; when it
-   is green, merge (squash) and tick the slice in the plan comment.
+   is green, merge with a merge commit (squashing would fold a dependency commit back into the
+   change) and tick the slice in the plan comment.
 
 Done when every slice is merged into `full-mode` with CI green.
 
