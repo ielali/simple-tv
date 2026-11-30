@@ -98,9 +98,11 @@ shared/                   Kotlin Multiplatform core for Android, iOS and tvOS (A
                           RefreshSchedule; player/TrackPicker, TuneTracker, PlaybackStats;
                           tv/ChannelNavigator, ChannelTuner; youtube/YouTubeEmbed, YouTubeAccount, YouTubeLookup;
                           data/HttpFetcher (HttpURLConnection on Android, KtorTransport on Apple),
-                          FetchErrors, ProviderLoader, TmdbClient. Shared-only:
-                          data/Portable (stand-ins for JVM calls) and data/UriParts (java.net.URI
-                          on Android, PortableUriParser on Apple)
+                          FetchErrors, ProviderLoader, TmdbClient, Guide, ChannelLogos,
+                          WikiLogos. Shared-only:
+                          data/Portable (stand-ins for JVM calls), data/UriParts (java.net.URI
+                          on Android, PortableUriParser on Apple) and data/XmlPull (the guide's
+                          pull parser: AndroidXmlPull wraps Android's; none on Apple yet)
 app/src/main/kotlin/com/ielali/simpletv/
   SimpleTvApp.kt          Application: owns ChannelRepository and starts ConfigServer
   MainActivity.kt         Fullscreen activity; dispatchKeyEvent routes all remote keys to TvViewModel

@@ -4,9 +4,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.Test
 
 class ChannelLogosTest {
 
@@ -43,23 +43,23 @@ class ChannelLogosTest {
     private fun ch(name: String, epg: String? = null) = Channel(id = name, number = 1, name = name, url = "http://x", epgId = epg)
 
     @Test
-    fun `the best logo is a current, main, drawable picture`() {
-        assertEquals("raster beats a bigger SVG; main beats a feed", "https://l/abc.png", best["abctv.au"])
-        assertEquals("a logo in use beats a bigger old one", "https://l/sbs.png", best["sbs.au"])
+    fun `the best logo is a current main drawable picture`() {
+        assertEquals("https://l/abc.png", best["abctv.au"], "raster beats a bigger SVG; main beats a feed")
+        assertEquals("https://l/sbs.png", best["sbs.au"], "a logo in use beats a bigger old one")
     }
 
     @Test
-    fun `found by guide id, then by name, also its other names and with HD and country tags`() {
+    fun `found by guide id then by name also its other names and with HD and country tags`() {
         assertEquals("https://l/abc.png", ChannelLogos.find(ch("Something else", epg = "abctv.au"), idx, "AU"))
         assertEquals("https://l/abc.png", ChannelLogos.find(ch("ABC HD"), idx, "AU"))
         assertEquals("https://l/sbs.png", ChannelLogos.find(ch("SBS"), idx, "GB"))
     }
 
     @Test
-    fun `an ambiguous name is settled by the TV's country, or not at all`() {
+    fun `an ambiguous name is settled by the TV's country or not at all`() {
         assertEquals("https://l/nine-au.png", ChannelLogos.find(ch("Nine"), idx, "AU"))
         assertEquals("https://l/gem-nz.png", ChannelLogos.find(ch("Gem"), idx, "nz"))
-        assertNull("three Gems and none in the TV's country", ChannelLogos.find(ch("Gem"), idx, "US"))
+        assertNull(ChannelLogos.find(ch("Gem"), idx, "US"), "three Gems and none in the TV's country")
     }
 
     @Test
@@ -70,7 +70,7 @@ class ChannelLogosTest {
     }
 
     @Test
-    fun `the picker finds channels by part of their name, the TV's country first`() {
+    fun `the picker finds channels by part of their name with the TV's country first`() {
         val gems = ChannelLogos.search("gem", idx, "NZ")
         assertEquals("https://l/gem-nz.png", gems.first().url)
         assertEquals(3, gems.size)

@@ -1153,6 +1153,13 @@ Moving the code (M1b) settled how a JVM call is replaced without changing the TV
   KtorTransport wrapped in `runBlocking` starved Ktor's Android engine at 64 callers on
   `Dispatchers.IO`, as it reads bodies on that pool too. On the TV, `UrlConnectionTransport` still
   runs its blocking calls on the caller's thread, which is an IO thread at every call site.
+- XML: the guide reader takes `XmlPull`, an interface of exactly the six calls it makes on a pull
+  parser. On the TV, `AndroidXmlPull` forwards them to Android's own `XmlPullParser`, so a guide
+  is read with the same calls in the same order (`XmltvReaderTest` records both). A
+  multiplatform XML library would have replaced Android's parser on the TV; Apple gets its own
+  implementation when an Apple app reads guides. XMLTV times keep java.time's smart resolving
+  (a day past the month's end moves back to the last day, 24:00 is the next midnight), checked
+  against the old code.
 - Numbers the code writes for itself (times, ids, log lines) use ASCII digits whatever the system
   locale. The refresh time used `"%02d"`, which wrote Arabic-Indic digits under an Arabic system
   locale and then failed to parse; it no longer does.

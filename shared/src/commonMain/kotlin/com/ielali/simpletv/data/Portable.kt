@@ -37,6 +37,16 @@ object Portable {
     /** SHA-1 of the UTF-8 bytes. */
     fun sha1(s: String): ByteArray = s.encodeUtf8().sha1().toByteArray()
 
+    /** MD5 of the UTF-8 bytes, as `MessageDigest.getInstance("MD5").digest(s.toByteArray())`. */
+    fun md5(s: String): ByteArray = s.encodeUtf8().md5().toByteArray()
+
+    /**
+     * [bytes] as UTF-8, or null where `StandardCharsets.UTF_8.newDecoder().decode(...)` threw:
+     * malformed or truncated sequences, overlong forms, encoded surrogates, past U+10FFFF.
+     */
+    fun strictUtf8(bytes: ByteArray): String? =
+        try { bytes.decodeToString(throwOnInvalidSequence = true) } catch (e: CharacterCodingException) { null }
+
     /** `Math.round(x)`: halves round up, NaN gives 0. */
     fun roundHalfUp(x: Double): Long = if (x.isNaN()) 0L else kotlin.math.floor(x + 0.5).toLong()
 

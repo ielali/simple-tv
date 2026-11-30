@@ -1,10 +1,9 @@
 package com.ielali.simpletv.data
 
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
 import kotlinx.serialization.Serializable
-import org.xmlpull.v1.XmlPullParser
-import java.time.LocalDateTime
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 
 /**
  * The TV guide (ADR-020): what is on now and next on live channels. Sources: the provider's own
@@ -40,20 +39,58 @@ data class NowNext(val now: Programme? = null, val next: Programme? = null, val 
     }
 }
 
+/**
+ * XMLTV times. This read them with java.time (`DateTimeFormatter.ofPattern("yyyyMMddHHmmss")`, its
+ * default "smart" resolving, `ZoneOffset.ofHoursMinutes`); it now gives the same answers with
+ * kotlinx-datetime, which `GuideParityTest` checks against that code: a day past the month's end is
+ * moved back to its last day (Feb 30 is Feb 28 or 29), 24:00:00 is midnight of the next day, year
+ * 0000 is unreadable, and an offset past ±18:00 or with 60 or more minutes throws rather than
+ * returning null, as `ZoneOffset` did (the guide download then fails as a whole, as it always has).
+ */
 object XmltvTime {
-    private val fmt = DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
-
     /** "20261124193000 +1100" -> epoch millis; no offset means UTC (XMLTV DTD). Null when unreadable. */
     fun parse(raw: String?): Long? {
         val s = raw?.trim().orEmpty()
         if (s.length < 12) return null
         val digits = s.takeWhile { it.isDigit() }.padEnd(14, '0').take(14)
         val rest = s.drop(s.takeWhile { it.isDigit() }.length).trim()
-        val offset = Regex("""^([+-])(\d{2}):?(\d{2})""").find(rest)?.let { m ->
+        val offsetSeconds = Regex("""^([+-])(\d{2}):?(\d{2})""").find(rest)?.let { m ->
             val sign = if (m.groupValues[1] == "-") -1 else 1
-            ZoneOffset.ofHoursMinutes(sign * m.groupValues[2].toInt(), sign * m.groupValues[3].toInt())
-        } ?: ZoneOffset.UTC
-        return runCatching { LocalDateTime.parse(digits, fmt).toInstant(offset).toEpochMilli() }.getOrNull()
+            offsetSeconds(sign * m.groupValues[2].toInt(), sign * m.groupValues[3].toInt())
+        } ?: 0
+        return utcMillis(digits)?.let { it - offsetSeconds * 1000L }
+    }
+
+    /** `ZoneOffset.ofHoursMinutes(hours, minutes).totalSeconds`, throwing where it threw. */
+    private fun offsetSeconds(hours: Int, minutes: Int): Int {
+        require(hours in -18..18) { "Zone offset hours not in valid range: value $hours is not in the range -18 to 18" }
+        require(minutes in -59..59) { "Zone offset minutes not in valid range: value $minutes is not in the range -59 to 59" }
+        require(!((hours > 0 && minutes < 0) || (hours < 0 && minutes > 0))) { "Zone offset minutes and hours must have the same sign" }
+        require(!(kotlin.math.abs(hours) == 18 && minutes != 0)) { "Zone offset not in valid range: -18:00 to +18:00" }
+        return hours * 3600 + minutes * 60
+    }
+
+    /**
+     * Fourteen characters "yyyyMMddHHmmss" as UTC epoch millis, as java.time's smart resolver read
+     * them; null where it failed. Its pattern takes ASCII digits only.
+     */
+    private fun utcMillis(d: String): Long? {
+        if (d.length != 14 || !d.all { it in '0'..'9' }) return null
+        fun num(from: Int, to: Int) = d.substring(from, to).toInt()
+        val year = num(0, 4); val month = num(4, 6); var day = num(6, 8)
+        val hour = num(8, 10); val minute = num(10, 12); val second = num(12, 14)
+        if (year < 1 || month !in 1..12 || day !in 1..31 || minute !in 0..59 || second !in 0..59) return null
+        val endOfDay = hour == 24 && minute == 0 && second == 0
+        if (hour !in 0..23 && !endOfDay) return null
+        day = minOf(day, monthLength(year, month))
+        val millis = LocalDateTime(year, month, day, if (endOfDay) 0 else hour, minute, second).toInstant(TimeZone.UTC).toEpochMilliseconds()
+        return if (endOfDay) millis + 24 * 3_600_000L else millis
+    }
+
+    private fun monthLength(year: Int, month: Int): Int = when (month) {
+        4, 6, 9, 11 -> 30
+        2 -> if (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) 29 else 28
+        else -> 31
     }
 }
 
@@ -63,7 +100,7 @@ object XmltvTime {
  */
 object XmltvReader {
     fun read(
-        parser: XmlPullParser,
+        parser: XmlPull,
         from: Long,
         to: Long,
         keep: (String) -> Boolean,
@@ -72,8 +109,8 @@ object XmltvReader {
         onIcon: (channelId: String, url: String) -> Unit = { _, _ -> },
     ) {
         var event = parser.eventType
-        while (event != XmlPullParser.END_DOCUMENT) {
-            if (event == XmlPullParser.START_TAG) {
+        while (event != XmlPull.END_DOCUMENT) {
+            if (event == XmlPull.START_TAG) {
                 when (parser.name) {
                     "channel" -> readChannel(parser)?.let { (id, names, icon) -> onChannel(id, names); icon?.let { onIcon(id, it) } }
                     "programme" -> {
@@ -89,27 +126,27 @@ object XmltvReader {
         }
     }
 
-    private fun readChannel(p: XmlPullParser): Triple<String, List<String>, String?>? {
+    private fun readChannel(p: XmlPull): Triple<String, List<String>, String?>? {
         val id = p.getAttributeValue(null, "id") ?: return null.also { skip(p) }
         val names = ArrayList<String>()
         var icon: String? = null
         val depth = p.depth
-        while (!(p.next() == XmlPullParser.END_TAG && p.depth == depth)) {
-            if (p.eventType == XmlPullParser.START_TAG && p.name == "display-name") names += p.nextText().trim()
-            if (p.eventType == XmlPullParser.START_TAG && p.name == "icon" && icon == null) {
+        while (!(p.next() == XmlPull.END_TAG && p.depth == depth)) {
+            if (p.eventType == XmlPull.START_TAG && p.name == "display-name") names += p.nextText().trim()
+            if (p.eventType == XmlPull.START_TAG && p.name == "icon" && icon == null) {
                 icon = p.getAttributeValue(null, "src")?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
             }
-            if (p.eventType == XmlPullParser.END_DOCUMENT) break
+            if (p.eventType == XmlPull.END_DOCUMENT) break
         }
         return Triple(id, names.filter { it.isNotEmpty() }, icon)
     }
 
-    private fun readProgramme(p: XmlPullParser, start: Long, stopAttr: Long?): Programme? {
+    private fun readProgramme(p: XmlPull, start: Long, stopAttr: Long?): Programme? {
         var title: String? = null; var desc: String? = null; var category: String? = null; var episode: String? = null
         val depth = p.depth
-        while (!(p.next() == XmlPullParser.END_TAG && p.depth == depth)) {
-            if (p.eventType == XmlPullParser.END_DOCUMENT) break
-            if (p.eventType != XmlPullParser.START_TAG) continue
+        while (!(p.next() == XmlPull.END_TAG && p.depth == depth)) {
+            if (p.eventType == XmlPull.END_DOCUMENT) break
+            if (p.eventType != XmlPull.START_TAG) continue
             when (p.name) {
                 "title" -> if (title == null) title = p.nextText().trim()
                 "desc" -> if (desc == null) desc = p.nextText().trim()
@@ -138,14 +175,14 @@ object XmltvReader {
         }
     }
 
-    private fun skip(p: XmlPullParser) {
-        if (p.eventType != XmlPullParser.START_TAG) return
+    private fun skip(p: XmlPull) {
+        if (p.eventType != XmlPull.START_TAG) return
         var depth = 1
         while (depth > 0) {
             when (p.next()) {
-                XmlPullParser.START_TAG -> depth++
-                XmlPullParser.END_TAG -> depth--
-                XmlPullParser.END_DOCUMENT -> return
+                XmlPull.START_TAG -> depth++
+                XmlPull.END_TAG -> depth--
+                XmlPull.END_DOCUMENT -> return
             }
         }
     }
@@ -172,7 +209,7 @@ object GuideMatch {
     /** "AU: Seven HD (Sydney)" -> "7"; "ABC TV Sydney" -> "abc". */
     fun normalise(name: String): String {
         var s = name.lowercase().replace(brackets, " ").replace(prefix, "")
-        s = s.replace(Regex("""[^\p{L}\p{N}+]+"""), " ").trim()
+        s = lettersAndNumbers(s, keep = "+").trim() // Kotlin/Native has no \p{N}: see LettersAndNumbers
         val words = s.split(' ').filter { it.isNotEmpty() && it !in qualityWords && it !in regionWords }
         val joined = words.joinToString(" ")
         return aliases[joined] ?: joined
@@ -182,7 +219,7 @@ object GuideMatch {
     class Index(channels: List<GuideChannel>) {
         val byId: Map<String, String> = channels.associate { it.id.lowercase() to it.key }
         val byName: Map<String, String> = buildMap {
-            for (c in channels) for (n in c.names) { val k = normalise(n); if (k.isNotEmpty()) putIfAbsent(k, c.key) }
+            for (c in channels) for (n in c.names) { val k = normalise(n); if (k.isNotEmpty() && k !in this) put(k, c.key) }
         }
     }
 
@@ -193,7 +230,7 @@ object GuideMatch {
 /** Xtream's per-channel guide. Titles and descriptions usually come base64-encoded. */
 object XtreamGuide {
     fun url(server: String, username: String, password: String, streamId: String, limit: Int = 4) =
-        XtreamApi.accountUrl(server, username, password) + "&action=get_short_epg&stream_id=${java.net.URLEncoder.encode(streamId, "UTF-8")}&limit=$limit"
+        XtreamApi.accountUrl(server, username, password) + "&action=get_short_epg&stream_id=${Portable.formEncode(streamId)}&limit=$limit"
 
     private val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -226,9 +263,7 @@ object XtreamGuide {
         val t = s.trim()
         if (t.isEmpty() || t.length % 4 != 0 || !t.all { it.isLetterOrDigit() || it == '+' || it == '/' || it == '=' }) return s
         val bytes = Base64Lite.decode(t) ?: return s
-        val text = runCatching {
-            java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
-        }.getOrNull() ?: return s
+        val text = Portable.strictUtf8(bytes) ?: return s
         return if (text.any { it.isISOControl() && it != '\n' && it != '\r' && it != '\t' }) s else text
     }
 }
@@ -241,15 +276,16 @@ object Base64Lite {
 
     fun decode(s: String): ByteArray? {
         val clean = s.trimEnd('=')
-        val out = java.io.ByteArrayOutputStream(clean.length * 3 / 4)
+        val out = ByteArray((clean.length.toLong() * 6 / 8).toInt())
+        var n = 0
         var buf = 0; var bits = 0
         for (c in clean) {
             val v = if (c.code < 128) table[c.code] else -1
             if (v < 0) return null
             buf = (buf shl 6) or v; bits += 6
-            if (bits >= 8) { bits -= 8; out.write((buf shr bits) and 0xFF) }
+            if (bits >= 8) { bits -= 8; out[n++] = ((buf shr bits) and 0xFF).toByte() }
         }
-        return out.toByteArray()
+        return if (n == out.size) out else out.copyOf(n)
     }
 }
 

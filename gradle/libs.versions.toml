@@ -12,6 +12,7 @@ coil = "2.7.0"
 ktor = "2.3.12"
 zxing = "3.5.3"
 junit = "4.13.2"
+kxml2 = "2.3.0"
 kotlinxDatetime = "0.6.1"
 okio = "3.9.1"
 
@@ -51,6 +52,7 @@ ktor-serialization-kotlinx-json = { module = "io.ktor:ktor-serialization-kotlinx
 
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 junit = { module = "junit:junit", version.ref = "junit" }
+kxml2 = { module = "net.sf.kxml:kxml2", version.ref = "kxml2" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

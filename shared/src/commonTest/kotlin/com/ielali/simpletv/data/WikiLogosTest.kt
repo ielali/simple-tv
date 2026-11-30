@@ -1,17 +1,17 @@
 package com.ielali.simpletv.data
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.test.Test
 
 class WikiLogosTest {
 
     @Test
-    fun `names are tried whole, then as their brand, never as a generic word`() {
+    fun `names are tried whole then as their brand never as a generic word`() {
         assertEquals(listOf("Netflix Documentary", "Netflix"), WikiLogos.queries("UK: Netflix Documentary HD"))
         assertEquals(listOf("Sky News Arabia", "Sky News", "Sky"), WikiLogos.queries("|AR| Sky News Arabia (backup)"))
-        assertEquals("only generic words: nothing to look up", emptyList<String>(), WikiLogos.queries("Action Movies"))
+        assertEquals(emptyList<String>(), WikiLogos.queries("Action Movies"), "only generic words: nothing to look up")
         assertEquals(emptyList<String>(), WikiLogos.queries("Movies"))
         assertEquals(listOf("MBC 2", "MBC"), WikiLogos.queries("MBC 2 FHD"))
         assertEquals("ar", WikiLogos.language("الجزيرة"))
@@ -45,7 +45,7 @@ class WikiLogosTest {
     }
 
     @Test
-    fun `commons addresses, drawings as PNG`() {
+    fun `commons addresses with drawings as PNG`() {
         assertEquals(
             "https://upload.wikimedia.org/wikipedia/commons/thumb/0/08/Netflix_2015_logo.svg/330px-Netflix_2015_logo.svg.png",
             WikiLogos.imageUrl("Netflix 2015 logo.svg"),
