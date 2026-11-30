@@ -80,4 +80,12 @@ class YouTubeAccountTest {
         assertFalse(gets.any { it.first.contains("/search") }) // the expensive search call is never used
         assertEquals("Margaret", (google.accountName("at") as Outcome.Ok).value)
     }
+
+    @Test
+    fun `revoking ignores network failures but not cancellation`() = runTest {
+        val failing = YouTubeAccount(TextFetcher { _, _ -> HttpResult(200, "{}") }, FormPoster { _, _, _ -> throw okio.IOException("offline") })
+        failing.revoke("t")
+        val cancelled = YouTubeAccount(TextFetcher { _, _ -> HttpResult(200, "{}") }, FormPoster { _, _, _ -> throw kotlinx.coroutines.CancellationException("stop") })
+        kotlin.test.assertFailsWith<kotlinx.coroutines.CancellationException> { cancelled.revoke("t") }
+    }
 }

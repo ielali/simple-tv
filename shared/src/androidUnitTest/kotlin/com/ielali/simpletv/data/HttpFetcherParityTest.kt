@@ -246,7 +246,9 @@ class HttpFetcherParityTest {
         assertEquals(oSeen, nSeen)
     }
 
-    @Test
+    // A deadline of its own, enforced by JUnit from another thread: a starved transport blocks its
+    // threads, which ignore coroutine cancellation, so only this fails the test instead of the build.
+    @org.junit.Test(timeout = 90_000)
     fun `many calls at once from the IO pool all finish`() = runBlocking<Unit> {
         Server(::script).use { s ->
             val t = ktor(2_000, 5_000)

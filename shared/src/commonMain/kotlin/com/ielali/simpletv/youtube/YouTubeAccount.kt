@@ -104,8 +104,14 @@ class YouTubeAccount(private val fetcher: TextFetcher, private val poster: FormP
         }
     }
 
+    /** Best effort: a failure to reach Google is ignored, a cancellation is not. */
     suspend fun revoke(token: String) {
-        runCatching { poster.post(REVOKE_URL, mapOf("token" to token), emptyMap()) }
+        try {
+            poster.post(REVOKE_URL, mapOf("token" to token), emptyMap())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
     }
 
     /** The signed-in account's channel name ("Connected as …"). */
