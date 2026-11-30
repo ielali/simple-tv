@@ -88,6 +88,12 @@ S4, 5 is A3, 5b is S5, 6 is A4, 7 is A5, 8 is A6.
 ## Layout
 
 ```
+shared/                   Kotlin Multiplatform core for Android, iOS and tvOS (ADR-035, M1b). Same
+                          packages as the app: a file listed below lives here, under
+                          src/commonMain/kotlin/com/ielali/simpletv/, once it has moved; its tests
+                          are in src/commonTest/ (kotlin.test). Moved so far: data/Channel,
+                          data/TextClean, data/TvLanguage, player/TrackPicker, player/TuneTracker,
+                          tv/ChannelNavigator, tv/ChannelTuner
 app/src/main/kotlin/com/ielali/simpletv/
   SimpleTvApp.kt          Application: owns ChannelRepository and starts ConfigServer
   MainActivity.kt         Fullscreen activity; dispatchKeyEvent routes all remote keys to TvViewModel
@@ -223,6 +229,7 @@ docs/                                   Feasibility, architecture, decisions, ba
 
 ```bash
 ./gradlew testDebugUnitTest      # JVM unit tests (fast, run before every commit)
+./gradlew :shared:iosSimulatorArm64Test # the shared core's tests on the iOS simulator (macOS)
 ./gradlew assembleDebug          # debug APK -> app/build/outputs/apk/debug/
 ./gradlew lintDebug              # Android lint
 bash tools/test/tv-admin.test.sh # admin script against a fake adb

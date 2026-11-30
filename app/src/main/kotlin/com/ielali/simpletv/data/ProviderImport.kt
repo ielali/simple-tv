@@ -19,7 +19,7 @@ object ProviderImport {
         val added = mutableListOf<Channel>()
         var skipped = 0
         for (c in parsed) {
-            val duplicate = (c.sourceId != null && !knownIds.add(c.sourceId)) || !knownUrls.add(c.url)
+            val duplicate = (c.sourceId?.let { !knownIds.add(it) } == true) || !knownUrls.add(c.url)
             if (duplicate) { skipped++; continue }
             added += c.copy(
                 number = next++,

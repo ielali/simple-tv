@@ -1,7 +1,7 @@
 package com.ielali.simpletv.player
 
-import org.junit.Assert.assertEquals
-import org.junit.Test
+import kotlin.test.assertEquals
+import kotlin.test.Test
 
 class TuneTrackerTest {
 
@@ -15,7 +15,7 @@ class TuneTrackerTest {
     }
 
     @Test
-    fun `a stall after playing is rebuffering, not tuning`() {
+    fun `a stall after playing is rebuffering not tuning`() {
         val t = TuneTracker()
         t.onTune(); t.onPhase(PlayerPhase.READY)
         assertEquals(PlaybackState.REBUFFERING, t.onPhase(PlayerPhase.BUFFERING))

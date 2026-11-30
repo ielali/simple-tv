@@ -2,9 +2,9 @@ package com.ielali.simpletv.player
 
 import com.ielali.simpletv.player.TrackPicker.Choice
 import com.ielali.simpletv.player.TrackPicker.Track
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.Test
 
 class TrackPickerTest {
 

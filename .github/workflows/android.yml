@@ -58,3 +58,25 @@ jobs:
             --prerelease \
             --title "Latest build 0.1.${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7})" \
             --notes "Debug build of ${GITHUB_SHA::7}. Install with: adb install -r simple-tv.apk"
+
+  # The shared core must keep building for Apple platforms (ADR-035): compile it for iOS and tvOS
+  # devices and run its common tests on the iOS and tvOS simulators.
+  apple:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Shared core on iOS and tvOS
+        run: >
+          ./gradlew --no-daemon
+          :shared:iosSimulatorArm64Test :shared:tvosSimulatorArm64Test
+          :shared:compileKotlinIosArm64 :shared:compileKotlinTvosArm64
+
