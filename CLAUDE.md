@@ -1,7 +1,8 @@
 # Telly (formerly Simple TV) — guide for AI developers
 
 Telly (code name Simple TV, package `com.ielali.simpletv`) is an IPTV player for Android TV and
-Google TV. Each TV runs in one of two modes (ADR-033):
+Google TV, with Apple TV and iPhone/iPad apps planned on a shared Kotlin core (ADR-035). Each TV
+runs in one of two modes (ADR-033); phones and tablets get Full mode only:
 
 - **Simple mode**, the original product: a modern set-top box behaves like a 1990s television for
   elderly viewers with no digital background. One remote, numbered channels, nothing else on screen.
@@ -22,7 +23,7 @@ This file is the contract for any AI agent working in this repository. Read it f
 
 ### All modes
 
-A1. **The remote is the TV's input.** No touch, no cursor. Volume, mute and power keys pass through
+A1. **On a TV, the remote is the input.** No touch, no cursor. Volume, mute and power keys pass through
     to the system untouched (`TvViewModel.handles`).
 A2. **Never blank on a stream error.** Stream errors show "No signal" and keep retrying.
 A3. **Every word on the TV screen is translated.** Put on-screen text in `values/strings.xml` and the
@@ -188,6 +189,12 @@ docs/                                   Feasibility, architecture, decisions, ba
   `youtube/`, `guard/HomeGuardPolicy`, `guard/GuardKeys`, `guard/AccessibilityServiceList`, `guard/KeyLog`
   must compile without Android so it is unit-testable on the JVM. Put Android calls in the
   ViewModel, Activity, Compose or engine classes.
+- **From M1b, pure logic lives in `:shared`'s common code** (ADR-035) and must also build for iOS
+  and tvOS: no `java.*`, no Android imports. Use the Ktor client, `kotlinx-datetime`, `okio` and
+  `kotlinx.serialization`. Each screen's state and input handling is a plain controller in
+  `:shared` with two entry points, remote keys (Telly's own key names, not Android key codes) and
+  touch actions; Compose and SwiftUI screens only draw its state. A macOS CI job keeps the Apple
+  targets compiling.
 - **Unit tests compile against android.jar, not the full JDK.** JDK-only APIs such as
   `com.sun.net.httpserver` fail in CI even when a plain JVM run passes. Fake `TextFetcher` for HTTP
   logic; use `java.net.ServerSocket` when real sockets are needed (see `HttpFetcherTest`).

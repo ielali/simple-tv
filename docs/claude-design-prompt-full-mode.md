@@ -67,6 +67,9 @@ data missing for many channels.
   rails, rows, progress bars and arrows flip; video and clocks do not. Leave room for longer strings.
 - **Built with Jetpack Compose and `androidx.tv` Material** (navigation drawer, cards, immersive list,
   carousel, chips, buttons). Prefer layouts those components can express. No Leanback look.
+- **An Apple TV version will follow in SwiftUI**, and an iPhone/iPad version with touch. Prefer
+  patterns that also work with tvOS's focus engine (focusable cards and rows, no custom cursor), and
+  note where an iPhone layout would differ. Do not draw the Apple versions now.
 - **Performance on a cheap box.** The reference device is a slow Google TV dongle. Avoid designs that
   need blur, large translucent layers over playing video, or many animated elements at once. Poster
   grids must page or virtualise.

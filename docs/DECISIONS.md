@@ -1053,7 +1053,7 @@ Decision:
 - **Parental**: adult categories are recognised by name and hidden by default in Full mode; the PIN
   shows them for the session, and the web page can hide or show any category. Film rating rules stay
   as they are. Simple mode plays only My channels, so it needs nothing new.
-- **Scope**: Android TV and Google TV. Fire TV is a likely follow-up (same APK, guard unchecked
+- **Scope**: Android TV and Google TV (widened to Apple TV and iPhone/iPad by ADR-035). Fire TV is a likely follow-up (same APK, guard unchecked
   there). YouTube stays a channel source through the official player in both modes; no YouTube
   browsing or search in Full mode. Catch-up is left out of the first release.
 - **Order**: the open Kogan checks and playback fixes first (both modes share the engine), then
@@ -1084,3 +1084,51 @@ list, focus indication). Simple mode's screens stay on plain Compose and Materia
 change cannot touch them. The dependency is added in its own commit with M3.
 
 Consequences: one more library to keep current. Leanback fragments and XML layouts stay out.
+
+## ADR-035 Ready for Apple platforms: a shared Kotlin core
+
+Context: Apple TV and iPhone/iPad apps will follow the Android TV app. About 5,300 lines of the
+pure logic (`data/`, `youtube/`, the tuner, navigator and `TvController`) are already Android-free
+and unit tested, but they lean on the JVM: `java.io.File` in 13 files, `HttpURLConnection`,
+`java.time` in the guide, and `XmlPullParser` in `Guide.kt`. M2 is about to add a database and M3–M7
+a lot of screen logic; building that straight into shared code costs less than moving it later.
+
+Decision:
+- **Platforms**: Apple TV first, iPhone and iPad second. Simple mode is for TVs only (Android TV and
+  Apple TV); phones and tablets get Full mode. A1 now reads "On a TV, the remote is the input".
+- **A Kotlin Multiplatform `:shared` module** holds the pure logic, built for Android, iOS and tvOS.
+  It uses multiplatform libraries: the Ktor client (behind `TextFetcher`), `kotlinx-datetime`,
+  `okio`, `kotlinx.serialization`, coroutines, and a multiplatform XML reader for the guide. M1b
+  moves today's pure code there with no change in behaviour, before M2.
+- **M2 uses Room's multiplatform version** with the bundled SQLite driver, in `:shared`. Room and
+  `androidx.sqlite` publish tvOS and iOS builds (checked on Google's Maven, November 2026).
+- **Screens only draw.** Each screen's state and input handling is a controller in `:shared` with
+  two entry points: remote keys, as Telly's own key names (Android TV, Apple TV), and touch actions
+  (iPhone, iPad). Compose on Android, SwiftUI on Apple.
+- **SwiftUI for both Apple platforms.** Compose Multiplatform does not run on tvOS, and there is no
+  Android phone app whose screens it would let us share. Swift reaches the shared core through SKIE
+  (coroutines and flows as Swift async), added with the first Apple app.
+- **The iPhone/iPad app** is a Full-mode player and a companion: "TVs at home" finds Telly TVs by
+  Bonjour (as `telly.local` already answers mDNS), opens each one's existing setup page in the app,
+  and sends Play on TV. No second setup interface.
+- **CI**: a macOS job compiles `:shared` for the Apple targets and runs the common tests, so the
+  core cannot drift back to JVM-only code.
+
+Open questions, for the Apple TV spike (backlog "Later") and not blocking Android work:
+- The player: AVPlayer plays HLS well but not raw MPEG-TS or MKV, which many providers and films
+  use. VLCKit (LGPL, check the App Store terms) or mpv.
+- Whether the setup page's server (Ktor) runs on tvOS, and the fact that it would only run while
+  Telly is open.
+- YouTube: tvOS has no WebView, so YouTube channels hand off to the YouTube app; iPhone can embed.
+- Simple mode on Apple TV: Single App Mode on a supervised device in place of the home guard.
+- Translations: a format Android and Apple both read, when the first Apple screen needs it.
+- The App Store's stance on IPTV players.
+
+Consequences: ADR-033's scope ("Android TV and Google TV") widens to these platforms; Android stays
+first and nothing on it waits for Apple. New pure logic goes in `:shared` with no `java.*` or Android
+imports (CLAUDE.md). Android phones and tablets become cheap later (the iPhone screens in Compose).
+
+Not adopted: Compose Multiplatform for the iPhone (two Apple UI toolkits, since tvOS needs
+SwiftUI); writing the Apple apps natively in Swift from scratch (the catalog, guide, subscription
+and queue logic would be written and tested twice); a Simple mode for touch screens (a different
+product, kept for later if ever).

@@ -154,12 +154,20 @@ Each milestone has a GitHub issue in the "Full mode" milestone; a PR that finish
     it is encrypted with a passphrase typed at export (a 4–6 digit PIN is too weak for a file that
     can be copied); record the format in an ADR.
     Then move the Kogan to the new key: export, uninstall, install, import. CI builds both flavours.
+18b. **M1b Shared core (#13).** Move the existing pure logic into a Kotlin Multiplatform `:shared`
+    module with no change in behaviour, building for Android, iOS and tvOS (ADR-035). Replace the
+    JVM-only APIs it uses: the Ktor client behind `TextFetcher` for `HttpURLConnection`,
+    `kotlinx-datetime` for `java.time`, `okio` for `java.io.File`, a multiplatform XML reader for
+    the guide's `XmlPullParser`. Remote keys reach shared code as Telly's own key names. Add a macOS
+    CI job that compiles `:shared` for the Apple targets and runs the common tests. SKIE (Swift
+    interop) waits for the first Apple app.
 19. **M2 Catalog and guide in SQLite (#5).** Starts after item 0 has measured the JSON catalog's size
-    and read time on the Kogan. Room for the catalog (live channels, films, series, categories) and
+    and read time on the Kogan. Room (its multiplatform version, with the bundled SQLite driver, in
+    `:shared`; ADR-035) for the catalog (live channels, films, series, categories) and
     the guide, so Full mode can search and page 10,000+ entries. Keep the guide for every channel
     for 24 hours (replacing ADR-020's lineup-only 36 hours); measure size and read time on the Kogan
-    with the household's provider, and fall back to My channels plus the browsed category if it is too much. Lineup,
-    subscriptions and settings stay JSON. Existing caches are rebuilt from the provider, not migrated.
+    with the household's provider, and fall back to My channels plus the browsed category if it is
+    too much. Lineup, subscriptions and settings stay JSON. Existing caches are rebuilt from the provider, not migrated.
 20. **M3 The two modes and Full mode's shell (#6).** A mode setting (existing installs: Simple). Simple
     to Full from the web page, or hold MENU for 5 s and type the PIN with the number keys (off with
     no PIN). Over YouTube the guard notices the 5 s hold and passes it to Telly; a short MENU press
@@ -218,6 +226,17 @@ Each milestone has a GitHub issue in the "Full mode" milestone; a PR that finish
 - Local videos channel type ("media vault", idea from tv-vibehack): family videos pushed to the device
   and played full screen with the remote; ExoPlayer already plays files.
 - App allow-list on the config page, for households that do use Netflix or Prime through the guard.
+
+- Apple TV spike (ADR-035): a SwiftUI shell over `:shared` that tunes My channels on a real Apple
+  TV. Settle the open questions first: the player for MPEG-TS and MKV (AVPlayer cannot; VLCKit's
+  LGPL terms on the App Store, or mpv), whether the setup page's server runs on tvOS (and only
+  while Telly is open), YouTube by hand-off to the YouTube app (no WebView on tvOS), Simple mode
+  through Single App Mode on a supervised Apple TV, and the App Store's stance on IPTV players.
+- iPhone/iPad app (ADR-035): Full mode in SwiftUI over `:shared` with touch, plus "TVs at home"
+  (find Telly TVs by Bonjour, open each one's setup page in the app, Play on TV). No Simple mode.
+- Android phones and tablets: the iPhone app's screens in Compose over the same `:shared` core.
+- Shared translations: move on-screen strings out of Android `strings.xml` into a format both
+  Android and Apple apps read, when the first Apple screen needs them.
 
 - Tizen (Samsung) / webOS (LG) web-app port sharing the channel model and config page; needs the
   hosted-config item below first. See DEPLOYMENT.md.
