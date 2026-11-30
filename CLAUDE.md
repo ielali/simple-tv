@@ -165,6 +165,8 @@ app/src/main/kotlin/com/ielali/simpletv/
   data/SettingsMerge.kt   Partial PUT /api/settings; also sanitizes blocked keys
 app/src/main/assets/config/index.html   Caregiver web UI (vanilla JS, one file, no build step);
                                         built from docs/design/handoff/Main.dc.html
+docs/design/full-mode-handover/          Full mode's TV design, Simple-mode changes and the page's update
+                                        (ADR-036); port the boards, do not run them
 app/src/main/assets/config/hls.min.js   hls.js 1.7.4 for the page's preview player (ADR-029), as
                                         published; its licence is beside it
 tools/tv-admin.sh                       adb admin: status, install, guard-on/off, stock, debloat, restore

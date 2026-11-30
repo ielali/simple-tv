@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Telly Live TV, Direction C: Numbered list and preview</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit;border:0;background:none;padding:0}
+</style>
+</helmet>
+<div style="width:960px;height:540px;box-sizing:border-box;position:relative;overflow:hidden;background:#1c1c1c;color:#fcfcfc;font-family:Inter,system-ui,sans-serif;font-weight:500;display:flex">
+
+  <!-- List column -->
+  <section style="width:456px;flex-shrink:0;box-sizing:border-box;padding:27px 24px 27px 48px;display:flex;flex-direction:column">
+    <div style="display:flex;align-items:center;gap:12px">
+      <h1 style="margin:0;font-size:32px;line-height:40px;font-weight:600">Live TV</h1>
+      <span style="margin-inline-start:auto;font-size:24px;line-height:32px;font-weight:600" dir="ltr">20:41</span>
+    </div>
+
+    <nav aria-label="Categories" style="display:flex;gap:8px;margin-top:12px;align-items:center">
+      <button style="height:40px;padding:0 16px;border-radius:999px;background:#fcfcfc;color:#1c1c1c;font-size:18px;font-weight:600">My channels</button>
+      <button style="height:40px;padding:0 14px;border-radius:999px;background:#2a2a31;font-size:18px;font-weight:600">News</button>
+      <button style="height:40px;padding:0 14px;border-radius:999px;background:#2a2a31;font-size:18px;font-weight:600">Kids</button>
+      <button style="height:40px;padding:0 14px;border-radius:999px;background:#2a2a31;font-size:18px;font-weight:600">Sport</button>
+      <button aria-label="More categories" style="height:40px;width:40px;border-radius:999px;background:#2a2a31;color:#b4b4c2;display:flex;align-items:center;justify-content:center">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+      </button>
+    </nav>
+
+    <ul style="list-style:none;margin:12px 0 0;padding:0;display:flex;flex-direction:column;gap:6px">
+      <sc-for list="{{ rows }}" as="r" hint-placeholder-count="5">
+        <li style="{{ r.rowStyle }}">
+          <span style="{{ r.numStyle }}">{{ r.n }}</span>
+          <span style="{{ r.logoStyle }}"><span style="{{ r.glyphStyle }}"></span></span>
+          <span style="flex:1;min-width:0;display:flex;flex-direction:column">
+            <span style="font-size:20px;line-height:24px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.name }}</span>
+            <span style="{{ r.subStyle }}">{{ r.now }}</span>
+          </span>
+          <span style="{{ r.leftStyle }}" dir="ltr">{{ r.left }}</span>
+        </li>
+      </sc-for>
+      <li aria-hidden="true" style="height:8px;line-height:8px;text-align:start;padding-inline-start:22px;color:#8a8a9a;font-size:18px;font-weight:700;letter-spacing:2px;list-style:none">···</li>
+      <li style="height:56px;box-sizing:border-box;border-radius:16px;border:2px dashed #5a5a6a;display:flex;align-items:center;gap:10px;padding:0 10px">
+        <span style="width:40px;text-align:center;background:#fcd444;color:#1c1c1c;font-size:20px;line-height:28px;font-weight:700;border-radius:999px">25</span>
+        <span style="width:36px;height:36px;border-radius:10px;border:2px solid #5a5a6a;display:flex;align-items:center;justify-content:center;color:#b4b4c2">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </span>
+        <span style="font-size:20px;line-height:24px;font-weight:600">Add a channel</span>
+      </li>
+    </ul>
+  </section>
+
+  <!-- Preview column -->
+  <section style="flex:1;min-width:0;box-sizing:border-box;padding:27px 48px 27px 0;display:flex;flex-direction:column">
+    <div style="position:relative;height:216px;border-radius:16px;overflow:hidden;background:linear-gradient(135deg,#2b3a67 0%,#3b2f6b 100%)" aria-hidden="true">
+      <div style="position:absolute;right:-30px;top:-20px;width:200px;height:200px;border-radius:50%;background:#ac8cfc;opacity:0.4"></div>
+      <div style="position:absolute;left:60px;bottom:-60px;width:180px;height:180px;border-radius:50%;background:#8cbcfc;opacity:0.4"></div>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px;margin-top:12px">
+      <span style="background:#8cbcfc;color:#1c1c1c;font-size:16px;line-height:24px;font-weight:700;padding:0 10px;border-radius:999px">3</span>
+      <span style="background:#dcfcec;color:#0f7a43;font-size:16px;line-height:24px;font-weight:700;padding:0 10px;border-radius:999px">LIVE</span>
+      <span style="font-size:18px;line-height:24px;color:#e4e4ee;font-weight:600">Sahara Cinema</span>
+    </div>
+    <h2 style="margin:6px 0 0;font-size:28px;line-height:36px;font-weight:700">The Lantern Road</h2>
+    <div style="font-size:18px;line-height:24px;color:#d4d4e0">20:15 to 22:05 · Drama</div>
+
+    <div style="display:flex;gap:6px;margin-top:14px">
+      <div style="flex:1.2;min-width:0;box-sizing:border-box;border-radius:10px;background:#2464ec;color:#ffffff;padding:6px 10px">
+        <div style="font-size:16px;line-height:20px;font-weight:700">Now · 20:15</div>
+        <div style="font-size:16px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">The Lantern Road</div>
+      </div>
+      <div style="flex:1;min-width:0;box-sizing:border-box;border-radius:10px;background:#ac8cfc;color:#1c1c1c;padding:6px 10px">
+        <div style="font-size:16px;line-height:20px;font-weight:700">22:05</div>
+        <div style="font-size:16px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Midnight Tide</div>
+      </div>
+      <div style="flex:1;min-width:0;box-sizing:border-box;border-radius:10px;background:#8cbcfc;color:#1c1c1c;padding:6px 10px">
+        <div style="font-size:16px;line-height:20px;font-weight:700">23:40</div>
+        <div style="font-size:16px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Salt and Smoke</div>
+      </div>
+    </div>
+
+    <div style="margin-top:auto;display:flex;flex-direction:column;gap:6px;font-size:16px;line-height:24px;color:#b4b4c2">
+      <div style="display:flex;align-items:center;gap:8px">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+        <span>Some categories are hidden</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:16px">
+        <span style="display:flex;align-items:center;gap:8px"><b style="background:#3a3a46;color:#fcfcfc;border-radius:8px;padding:0 8px;font-weight:700">OK</b>Watch</span>
+        <span style="display:flex;align-items:center;gap:8px"><b style="background:#3a3a46;color:#fcfcfc;border-radius:8px;padding:0 8px;font-weight:700">MENU</b>Options</span>
+      </div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":960,"height":540}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const focusAt = 2;
+    const raw = [
+      { n: '1', name: 'Harbour One', now: 'Evening Bulletin', left: '19m', tint: '#8cbcfc', shape: 'circle' },
+      { n: '2', name: 'Maple Kids', now: 'Brook and Bean', left: '12m', tint: '#fcd444', shape: 'square' },
+      { n: '3', name: 'Sahara Cinema', now: 'The Lantern Road', left: '1h 10m', tint: '#ac8cfc', shape: 'diamond' },
+      { n: '4', name: 'Noor Music', now: 'Oud Sessions', left: '8m', tint: '#dcfcec', shape: 'circle' },
+      { n: '5', name: 'Pixel Sports', now: 'Match Night', left: '1h 32m', tint: '#8cbcfc', shape: 'square' },
+      { n: '6', name: 'Oasis | الواحة', now: 'Weeknight Dinners', left: '24m', tint: '#ac8cfc', shape: 'diamond' }
+    ].slice(0, 6);
+    const rows = raw.slice(0, 5).map((c, i) => {
+      const f = i === focusAt;
+      const r = c.shape === 'circle' ? '50%' : c.shape === 'square' ? '4px' : '3px';
+      const rot = c.shape === 'diamond' ? 'transform:rotate(45deg);' : '';
+      const rowBase = 'height:56px;box-sizing:border-box;border-radius:16px;display:flex;align-items:center;gap:10px;padding:0 10px;list-style:none;';
+      return {
+        n: c.n, name: c.name, now: c.now, left: c.left,
+        rowStyle: f
+          ? rowBase + 'background:#2464ec;color:#ffffff;box-shadow:0 0 0 3px #fcfcfc;position:relative;'
+          : rowBase + 'background:#2a2a31;',
+        numStyle: f
+          ? 'width:40px;text-align:center;background:#fcfcfc;color:#1c1c1c;font-size:20px;line-height:28px;font-weight:700;border-radius:999px'
+          : 'width:40px;text-align:center;background:#8cbcfc;color:#1c1c1c;font-size:20px;line-height:28px;font-weight:700;border-radius:999px',
+        logoStyle: 'width:36px;height:36px;flex-shrink:0;border-radius:10px;display:flex;align-items:center;justify-content:center;background:' + c.tint,
+        glyphStyle: 'width:16px;height:16px;background:#1c1c1c;border-radius:' + r + ';' + rot,
+        subStyle: 'font-size:16px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:' + (f ? '#e6eeff' : '#b4b4c2'),
+        leftStyle: 'font-size:16px;line-height:20px;flex-shrink:0;color:' + (f ? '#e6eeff' : '#b4b4c2')
+      };
+    });
+    return { rows };
+  }
+}
+</script>
+</body>
+</html>

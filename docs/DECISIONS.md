@@ -999,9 +999,9 @@ what the current viewer relies on.
 
 Decision:
 - One app, two modes, chosen per TV. **Simple mode** is today's product and keeps its rules unchanged
-  (CLAUDE.md, S1–S8). **Full mode** is a household player: a side rail with Live TV (start screen),
-  Guide, Films, Series, Search and Settings, and full-screen playback with channel up/down, digits and
-  an info banner. No per-person profiles at start; a profile picker would put a menu in front of the
+  (CLAUDE.md, S1–S8). **Full mode** is a household player: a side rail (a tab row since ADR-036)
+  with Live TV (start screen), Guide, Films, Series, Search and Settings, and full-screen playback
+  with channel up/down, digits and an info banner. No per-person profiles at start; a profile picker would put a menu in front of the
   Simple-mode viewer.
 - **My channels** is the lineup under a new name: the numbered list Simple mode plays, Full mode's
   first Live TV category, and what number keys tune in both modes. One list, edited from the TV or
@@ -1132,3 +1132,42 @@ Not adopted: Compose Multiplatform for the iPhone (two Apple UI toolkits, since 
 SwiftUI); writing the Apple apps natively in Swift from scratch (the catalog, guide, subscription
 and queue logic would be written and tested twice); a Simple mode for touch screens (a different
 product, kept for later if ever).
+
+## ADR-036 Full mode's design: a tab row, one focus look, video in its own window
+
+Context: Claude Design answered the Full mode brief with three directions (a drawer with rails, pill
+tabs with a hero, a numbered list with a preview) and then the full set of TV screens, the four
+Simple-mode screens that change and the setup page's update. The handover is in
+`docs/design/full-mode-handover`; it was reviewed against Apple's accessibility, colour, focus and
+right-to-left guidance before it came in.
+
+Decision:
+- **Direction B, pill tabs and a hero.** Full mode's sections are a tab row along the top (Live TV,
+  Guide, Films, Series, Search, then Settings as the last item), not ADR-033's side rail. It maps to
+  a tvOS tab bar and an iPhone bottom tab bar (ADR-035).
+- **Video plays in its own window** (384×216 dp on Home). No text, gradient or scrim over video
+  anywhere; dialogs and the now-playing banner are solid. This also suits the slow dongle.
+- **One focus look**: the focused item turns white with dark text and lifts 6%, blue buttons
+  included; no rings. On tvOS the system focus effect replaces it.
+- **Colour roles**: gold is "your place" (channel numbers, Resume, the next free number, the
+  Guide's now line); blue is the main action only; slate (`#3C557A`) is "selected"; sky a live
+  source, violet YouTube, mint "on now", red a wrong PIN or an offline source. Cards `#1F2C4A` on
+  `#0B1220`. Tokens in `kotlin/theme/Tokens.kt`.
+- **Text**: nothing under 16 sp, 18 sp in Arabic. Rows have minimum heights so font scale 1.3 works.
+- **Long lists** page by 50; holding the D-pad accelerates, channel up/down pages, a Filter button
+  narrows the open category by name. Provider prefixes ("AR |", "FHD") become chips.
+- **A failing channel** shows the "No signal" banner and keeps retrying, never a dialog (A2);
+  loading turns into it after 15 s.
+- **PIN**: the pad shows six slots whatever the length, so the length is not given away. First run
+  asks for it twice, with no skip. Hidden categories stay shown until Telly closes or the TV sleeps.
+- **Simple mode** (M3): the MENU overlay keeps only the address and QR code; the leave-PIN band takes
+  number keys only, does not say what it unlocks, and returns to the channel after 20 s without a
+  key; the one-time code drains for 2 minutes; the first play after switching shows only the
+  ordinary channel banner, held 8 s.
+- Not adopted: direction A (drawer and rails: heavier on the dongle, a drawer is foreign to tvOS) and
+  C (numbered list: fine for My channels, weak for films and series).
+
+Consequences: the handover's open questions (its section 8: what BACK does on Home, whether number
+keys tune from every screen, the one-time code and now-playing API, the guide's paging) are decided
+in the milestone that builds each screen and recorded here. Sizes are drawn, not yet seen on a TV:
+each screen is checked at 1080p on the Kogan. The Arabic strings are a draft.

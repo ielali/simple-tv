@@ -144,6 +144,10 @@ Full mode. Merge `main` into `full-mode` after every fix that lands on `main`, a
 Each milestone has a GitHub issue in the "Full mode" milestone; a PR that finishes one says
 "Closes #n" and still moves the item to Done here.
 
+Screens follow the design handover in `docs/design/full-mode-handover` (ADR-036): `HANDOVER.md`
+lists each screen's board, landing focus and component. The milestone that builds a screen settles
+the handover's open questions for it (section 8) and records them in ADR-036.
+
 18. **M1 Release key, build flavours, export and import (#4).** A release keystore held in GitHub Actions
     secrets, never in the repo; CI signs release builds with it. Debug builds keep the shared key
     and get a `.debug` package suffix so they install beside the release app; update DEPLOYMENT.md. `sideload` and `play` flavours: `play` leaves out
@@ -174,8 +178,9 @@ Each milestone has a GitHub issue in the "Full mode" milestone; a PR that finish
     there still does nothing. Full to Simple from Settings or the page, no PIN; it turns the web
     server back on. The TV stops showing the PIN in the MENU overlay; the page gets "Forgot PIN?",
     which shows a one-time sign-in code on the TV for 2 minutes (ADR-033). Add
-    `androidx.tv:tv-material` in its own commit (ADR-034). The side rail, Live TV (subscriptions when there are several, categories, channels, a preview
-    window, now and next) and full-screen playback with up/down, digits and the info banner. Decide
+    `androidx.tv:tv-material` in its own commit (ADR-034). The theme from the design's tokens, the tab
+    row (ADR-036), Live TV (subscriptions when there are several, categories, channels, video in its
+    own window, now and next) and full-screen playback with up/down, digits and the info banner. Decide
     what BACK does at the top level of Full mode and record it.
 21. **M4 My channels on the TV, Search, parental hiding (#7).** Add, remove and reorder My channels with
     the remote. Search across live channels, films and series of every subscription. Adult categories
