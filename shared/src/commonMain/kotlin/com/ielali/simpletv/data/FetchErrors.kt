@@ -1,8 +1,6 @@
 package com.ielali.simpletv.data
 
-import java.io.IOException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
+import okio.IOException
 
 /**
  * Caregiver-readable explanations for provider failures. Never include a URL: Xtream URLs carry the
@@ -20,10 +18,10 @@ object FetchErrors {
         else -> "The provider answered with an error (HTTP $code)."
     }
 
-    fun forNetwork(e: IOException): String = when (e) {
-        is UnknownHostException -> "The server address could not be found. Check it for typos."
-        is SocketTimeoutException -> "The provider did not answer in time. Try again, or check the TV's internet."
-        else -> "The provider could not be reached (${e.javaClass.simpleName}). Check the server address and port."
+    fun forNetwork(e: IOException): String = when {
+        isHostNotFound(e) -> "The server address could not be found. Check it for typos."
+        isTimeout(e) -> "The provider did not answer in time. Try again, or check the TV's internet."
+        else -> "The provider could not be reached (${e::class.simpleName}). Check the server address and port."
     }
 
     private val queryCredential = Regex("""(?i)((?:username|password|user|pass|token|api_key)=)[^&\s]*""")
@@ -36,3 +34,12 @@ object FetchErrors {
         .replace(xtreamPath, "$1***/***/")
         .replace(userInfo, "$1***@")
 }
+
+/** The server's name did not resolve (the platform's own exception is also recognised). */
+class HostNotFoundException(message: String?) : IOException(message)
+
+/** The server took too long to connect or answer. */
+class TimedOutException(message: String?) : IOException(message)
+
+internal expect fun isHostNotFound(e: IOException): Boolean
+internal expect fun isTimeout(e: IOException): Boolean

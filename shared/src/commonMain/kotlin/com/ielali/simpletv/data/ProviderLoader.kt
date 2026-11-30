@@ -1,6 +1,6 @@
 package com.ielali.simpletv.data
 
-import java.io.IOException
+import okio.IOException
 
 /**
  * Downloads a provider's channel list, trying in order:
@@ -41,7 +41,7 @@ class ProviderLoader(private val fetcher: TextFetcher) {
      * The whole offer for the catalog cache: live channels (as [load]) plus, when the provider has the
      * Xtream API, its films and series. Films or series failing to load never fails the refresh.
      */
-    fun loadCatalog(provider: Provider, now: Long = System.currentTimeMillis()): CatalogResult {
+    fun loadCatalog(provider: Provider, now: Long = kotlinx.datetime.Clock.System.now().toEpochMilliseconds()): CatalogResult {
         val live = when (val r = load(provider)) {
             is Result.Failed -> return CatalogResult.Failed(r.message)
             is Result.Loaded -> r
@@ -99,7 +99,7 @@ class ProviderLoader(private val fetcher: TextFetcher) {
     }
 
     /** The provider's own details for a film or series (Xtream only); null when it has none. */
-    fun loadInfo(provider: Provider, type: CatalogType, itemId: String, ua: String? = null, now: Long = System.currentTimeMillis()): FilmMeta? {
+    fun loadInfo(provider: Provider, type: CatalogType, itemId: String, ua: String? = null, now: Long = kotlinx.datetime.Clock.System.now().toEpochMilliseconds()): FilmMeta? {
         if (provider.kind != ProviderKind.XTREAM) return null
         val user = provider.username.orEmpty(); val pass = provider.password.orEmpty()
         val url = if (type == CatalogType.SERIES) XtreamApi.seriesInfoUrl(provider.url, user, pass, itemId)
@@ -228,7 +228,7 @@ class ProviderLoader(private val fetcher: TextFetcher) {
             (listOfNotNull(provider.userAgent?.trim()?.takeIf { it.isNotEmpty() }) + USER_AGENTS).distinct()
         private const val GENERIC = "The channel list could not be downloaded."
 
-        fun accountProblem(account: XtreamApi.Account, nowEpochSeconds: Long = System.currentTimeMillis() / 1000): String? = when {
+        fun accountProblem(account: XtreamApi.Account, nowEpochSeconds: Long = kotlinx.datetime.Clock.System.now().toEpochMilliseconds() / 1000): String? = when {
             !account.authenticated -> "The provider did not accept this username and password."
             !account.active -> "The provider says this account is ${account.status}. Contact the provider."
             (account.expiresAt ?: Long.MAX_VALUE) < nowEpochSeconds ->

@@ -1,5 +1,7 @@
 package com.ielali.simpletv.youtube
 
+import com.ielali.simpletv.data.Portable
+
 import com.ielali.simpletv.data.FormPoster
 import com.ielali.simpletv.data.HttpResult
 import com.ielali.simpletv.data.TextFetcher
@@ -10,8 +12,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import java.io.IOException
-import java.net.URLEncoder
+import okio.IOException
 
 /**
  * The household's YouTube account, read-only (ADR-021): sign-in on the TV with Google's device flow
@@ -43,7 +44,7 @@ class YouTubeAccount(private val fetcher: TextFetcher, private val poster: FormP
     }
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
-    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+    private fun enc(s: String) = Portable.formEncode(s)
     private fun obj(body: String) = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull()
     private fun JsonElement?.str(): String? = (this as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
     private fun bearer(token: String) = mapOf("Authorization" to "Bearer $token", "Accept" to "application/json")

@@ -242,6 +242,10 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 - Shared core on Apple: audit the regexes in `:shared` for `\s`, `\w` and `\d`, which match
   Unicode on the TV (ICU) but only ASCII on Apple (M1b moved them unchanged; `TextClean` already
   spells its classes out). Before the Apple TV spike shows provider names.
+- Shared core on Apple, HTTP (`KtorTransport`, M1b slice 3): run its wire behaviour on the Darwin
+  engine in CI's simulator job (today `HttpFetcherParityTest` runs it on Android's engine only),
+  and handle a redirect it will not follow whose body stalls: Darwin hands over the response only
+  with the first body bytes, so the call waits for the read timeout instead of returning the 3xx.
 - Android phones and tablets: the iPhone app's screens in Compose over the same `:shared` core.
 - Shared translations: move on-screen strings out of Android `strings.xml` into a format both
   Android and Apple apps read, when the first Apple screen needs them.

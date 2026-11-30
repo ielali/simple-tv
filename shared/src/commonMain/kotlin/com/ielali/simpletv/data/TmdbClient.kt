@@ -1,6 +1,6 @@
 package com.ielali.simpletv.data
 
-import java.io.IOException
+import okio.IOException
 
 /** Talks to TMDB with the household's key. No Android, so it is tested with a fake [TextFetcher]. */
 class TmdbClient(private val fetcher: TextFetcher) {
