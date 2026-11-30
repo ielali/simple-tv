@@ -223,7 +223,7 @@ class GuideService(
         val idx = index ?: return Match()
         val k = GuideMatch.match(ch, idx) ?: return Match()
         val gc = channelNamed(k)
-        return Match(k, gc?.names?.firstOrNull() ?: gc?.id, gc?.let { data[it.source]?.label }, if (ch.epgId != null && idx.byId[ch.epgId.lowercase()] == k) "id" else "name")
+        return Match(k, gc?.names?.firstOrNull() ?: gc?.id, gc?.let { data[it.source]?.label }, if (ch.epgId?.let { idx.byId[it.lowercase()] } == k) "id" else "name")
     }
 
     /** The logo the TV guide gives the guide channel matched to [ch], if any (ADR-027). */

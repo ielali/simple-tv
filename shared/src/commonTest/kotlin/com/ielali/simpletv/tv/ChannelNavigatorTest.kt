@@ -1,9 +1,9 @@
 package com.ielali.simpletv.tv
 
 import com.ielali.simpletv.data.Channel
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.Test
 
 class ChannelNavigatorTest {
 
@@ -42,7 +42,7 @@ class ChannelNavigatorTest {
         val failed = setOf("c2", "c3")
         assertEquals(4, ChannelNavigator.next(list[0], list) { it.id in failed }?.number)
         assertEquals(1, ChannelNavigator.previous(list[3], list) { it.id in failed }?.number)
-        assertEquals("all others failed: plain next", 2, ChannelNavigator.next(list[0], list) { it.id != "c1" }?.number)
+        assertEquals(2, ChannelNavigator.next(list[0], list) { it.id != "c1" }?.number, "all others failed: plain next")
         assertEquals(1, ChannelNavigator.next(null, list) { false }?.number)
         assertEquals(4, ChannelNavigator.previous(null, list) { false }?.number)
     }
