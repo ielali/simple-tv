@@ -1179,8 +1179,13 @@ Moving the code (M1b) settled how a JVM call is replaced without changing the TV
   the same way when it gets configurable buttons.
 - The YouTube hand-off: `TvController` reports the apps it opened through `HandOffState`, which the
   app's `GuardState` implements, instead of writing the guard's object itself. Its `@Volatile`
-  fields use `kotlin.concurrent.Volatile`, and its clock is `kotlinx-datetime`'s (the same epoch
-  millis as `System.currentTimeMillis`).
+  fields use `kotlin.concurrent.Volatile`. Its clock is a required parameter, and Android passes
+  `System::currentTimeMillis` as before: kotlinx-datetime's `Clock.System` is `java.time` on Android,
+  which API 24 and 25 lack while desugaring is off.
+- The screen's order of decisions for a key (caregiver button, list, settings card, film or playlist
+  keys, channel control) is `ScreenKeys.onKeyDown`, pure; `TvViewModel` performs its answer. A key
+  with no name reaches `onRemoteKey`/`onListKey` as null and is treated as the old "any other code"
+  was: an empty, open list closes on it.
 
 ## ADR-036 Full mode's design: a tab row, one focus look, video in its own window
 

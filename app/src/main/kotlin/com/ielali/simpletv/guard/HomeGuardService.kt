@@ -356,8 +356,7 @@ class HomeGuardService : AccessibilityService() {
                 true
             }
             KeyAction.ROUTE -> {
-                // Every code the policy routes has a name in Telly (RemoteKeysEquivalenceTest).
-                if (firstDown) RemoteKeys.of(code)?.let(tv::onRemoteKey)
+                if (firstDown) tv.onRemoteKey(RemoteKeys.of(code))
                 true
             }
             // Works over YouTube and from any other screen: Simple TV comes forward with the list open.

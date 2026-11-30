@@ -1,10 +1,12 @@
 package com.ielali.simpletv.tv
 
+import com.ielali.simpletv.guard.ButtonRoles
 import com.ielali.simpletv.player.QueueKeys
 
 /**
- * Which remote keys Telly's TV screen keeps. Everything else (volume, mute, power) must reach the
- * system untouched (A1). Pure, so the screen adapter and its tests agree.
+ * Which remote keys Telly's TV screen keeps, and what the first press of a kept key does. Everything
+ * else (volume, mute, power) must reach the system untouched (A1). Pure, so the screen adapter only
+ * performs the answer and the tests check the order of the decisions.
  */
 object ScreenKeys {
     /** Keys the screen always keeps: number keys, channel and arrow keys, OK, INFO, GUIDE, MENU, BACK. */
@@ -35,4 +37,67 @@ object ScreenKeys {
                 (key in QueueKeys.KEYS && movesWithin) ||
                 key in ALWAYS
             )
+
+    /** What the first press of a kept key does on the TV screen, in the order the screen decides it. */
+    sealed interface KeyDown {
+        /** A caregiver's list button: open or close the channel list (and hide the settings card). */
+        data object ToggleList : KeyDown
+        /** A caregiver's previous-channel button (and hide the settings card). */
+        data object PreviousChannel : KeyDown
+        /** MENU or SETTINGS over the list: close it and show the settings card. */
+        data object ListToSettings : KeyDown
+        /** Any other key while the list is open: TvController.onListKey decides. */
+        data object ListKey : KeyDown
+        /** BACK or MENU on the settings card closes it. */
+        data object CloseSettings : KeyDown
+        /** Any other key on the settings card is consumed and does nothing. */
+        data object Swallow : KeyDown
+        /** Moving within a film or series channel playing here. */
+        data class Film(val action: QueueKeys.Action) : KeyDown
+        /** Moving within a YouTube playlist channel playing here. */
+        data class Playlist(val action: QueueKeys.Action) : KeyDown
+        /** MENU or SETTINGS: show the settings card. */
+        data object OpenSettings : KeyDown
+        /** Channel control: TvController.onRemoteKey decides (false for a key with no name). */
+        data object Remote : KeyDown
+    }
+
+    /**
+     * The first press of a key [handles] kept. [role] is the caregiver's job for the button, read again
+     * now; [filmChannel] and [playlistChannel] are a film/series or YouTube playlist channel playing on
+     * this screen; the positions are read only when a film or playlist key needs them.
+     */
+    fun onKeyDown(
+        key: RemoteKey?,
+        role: ButtonRoles.Role?,
+        listOpen: Boolean,
+        settingsVisible: Boolean,
+        digitsPending: Boolean,
+        filmChannel: Boolean,
+        playlistChannel: Boolean,
+        filmPositionMs: () -> Long,
+        playlistPositionMs: () -> Long,
+    ): KeyDown {
+        when (role) {
+            ButtonRoles.Role.CHANNEL_LIST -> return KeyDown.ToggleList
+            ButtonRoles.Role.PREVIOUS_CHANNEL -> return KeyDown.PreviousChannel
+            null -> Unit
+        }
+        if (listOpen) {
+            return if (key == RemoteKey.MENU || key == RemoteKey.SETTINGS) KeyDown.ListToSettings else KeyDown.ListKey
+        }
+        if (settingsVisible) {
+            return if (key == RemoteKey.BACK || key == RemoteKey.MENU) KeyDown.CloseSettings else KeyDown.Swallow
+        }
+        if (key != null && filmChannel && !digitsPending) {
+            QueueKeys.action(key, filmPositionMs())?.let { return KeyDown.Film(it) }
+        }
+        if (key != null && playlistChannel && !digitsPending) {
+            QueueKeys.action(key, playlistPositionMs())?.let { return KeyDown.Playlist(it) }
+        }
+        return if (key == RemoteKey.MENU || key == RemoteKey.SETTINGS) KeyDown.OpenSettings else KeyDown.Remote
+    }
+
+    /** A held key, after its first press: whether it moves through the open channel list. */
+    fun repeatsInList(key: RemoteKey?, listOpen: Boolean): Boolean = key != null && listOpen && key in LIST_REPEAT
 }

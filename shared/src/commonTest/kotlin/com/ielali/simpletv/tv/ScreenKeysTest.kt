@@ -1,5 +1,7 @@
 package com.ielali.simpletv.tv
 
+import com.ielali.simpletv.guard.ButtonRoles
+import com.ielali.simpletv.player.QueueKeys
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -35,5 +37,43 @@ class ScreenKeysTest {
         assertFalse(ScreenKeys.handles(RemoteKey.HOME, hasRole = false, listOpen = true, movesWithin = true))
         assertFalse(ScreenKeys.handles(RemoteKey.ESCAPE, hasRole = false, listOpen = false, movesWithin = true))
         assertTrue(ScreenKeys.handles(RemoteKey.ESCAPE, hasRole = false, listOpen = true, movesWithin = false))
+    }
+
+    private fun down(
+        key: RemoteKey?, role: ButtonRoles.Role? = null, list: Boolean = false, overlay: Boolean = false,
+        digits: Boolean = false, film: Boolean = false, playlist: Boolean = false,
+    ) = ScreenKeys.onKeyDown(key, role, list, overlay, digits, film, playlist, { 60_000L }, { 0L })
+
+    @Test
+    fun `a caregiver's button wins over everything else`() {
+        assertEquals(ScreenKeys.KeyDown.ToggleList, down(null, ButtonRoles.Role.CHANNEL_LIST, list = true, overlay = true))
+        assertEquals(ScreenKeys.KeyDown.PreviousChannel, down(RemoteKey.OK, ButtonRoles.Role.PREVIOUS_CHANNEL, film = true))
+    }
+
+    @Test
+    fun `the list then the settings card then film keys then channel control`() {
+        assertEquals(ScreenKeys.KeyDown.ListToSettings, down(RemoteKey.SETTINGS, list = true, overlay = true))
+        assertEquals(ScreenKeys.KeyDown.ListKey, down(null, list = true))
+        assertEquals(ScreenKeys.KeyDown.CloseSettings, down(RemoteKey.BACK, overlay = true))
+        assertEquals(ScreenKeys.KeyDown.Swallow, down(RemoteKey.SETTINGS, overlay = true), "settings does not close the card")
+        assertEquals(ScreenKeys.KeyDown.Film(QueueKeys.Action.RESTART), down(RemoteKey.LEFT, film = true))
+        assertEquals(ScreenKeys.KeyDown.Playlist(QueueKeys.Action.PREVIOUS), down(RemoteKey.LEFT, playlist = true))
+        assertEquals(ScreenKeys.KeyDown.Remote, down(RemoteKey.OK, film = true, digits = true), "typed digits tune on OK")
+        assertEquals(ScreenKeys.KeyDown.OpenSettings, down(RemoteKey.MENU))
+        assertEquals(ScreenKeys.KeyDown.Remote, down(null))
+    }
+
+    @Test
+    fun `held arrow and channel keys move through the open list only`() {
+        assertTrue(ScreenKeys.repeatsInList(RemoteKey.RIGHT, listOpen = true))
+        assertFalse(ScreenKeys.repeatsInList(RemoteKey.RIGHT, listOpen = false))
+        assertFalse(ScreenKeys.repeatsInList(RemoteKey.OK, listOpen = true))
+        assertFalse(ScreenKeys.repeatsInList(null, listOpen = true))
+    }
+
+    @Test
+    fun `a key with no name closes an empty list and passes a full one`() {
+        assertEquals(ChannelListNav.Step.Close, ChannelListNav.onKey(null, 0, 0, 5))
+        assertEquals(ChannelListNav.Step.Pass, ChannelListNav.onKey(null, 3, 12, 5))
     }
 }

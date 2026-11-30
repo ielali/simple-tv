@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.datetime.Clock
 import kotlin.concurrent.Volatile
 
 /** Opens channels outside Simple TV (the YouTube app) and brings Simple TV back. Android side: ExternalPlayer. */
@@ -61,7 +60,11 @@ class TvController(
     private val launcher: ExternalLauncher,
     private val lastChannel: LastChannelStore,
     private val handOff: HandOffState,
-    private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    /**
+     * Epoch millis. Required, not defaulted: kotlinx-datetime's Clock.System uses java.time on Android,
+     * which API 24-25 lack (minSdk 24, no desugaring); Android passes System::currentTimeMillis.
+     */
+    private val clock: () -> Long,
     entryTimeoutMs: Long = 1500L,
     private val bannerMs: Long = 6000L,
     private val reopenGraceMs: Long = 5000L,
@@ -135,8 +138,9 @@ class TvController(
      * Remote keys for channel control, from Simple TV's screen or (via the guard) from over YouTube.
      * Returns true when consumed. MENU/SETTINGS are screen-specific and handled by the caller.
      */
-    fun onRemoteKey(key: RemoteKey): Boolean = if (_listIndex.value != null) onListKey(key) else when (key) {
-        in RemoteKey.DIGITS -> { tuner.onDigit(key.digit!!); true }
+    fun onRemoteKey(key: RemoteKey?): Boolean = if (_listIndex.value != null) onListKey(key) else when (val k = key) {
+        null -> false // a button with no name in Telly
+        in RemoteKey.DIGITS -> { tuner.onDigit(k.digit!!); true }
         RemoteKey.CHANNEL_UP, RemoteKey.UP, RemoteKey.PAGE_UP -> { channelUp(); true }
         RemoteKey.CHANNEL_DOWN, RemoteKey.DOWN, RemoteKey.PAGE_DOWN -> { channelDown(); true }
         RemoteKey.OK -> {
@@ -181,8 +185,11 @@ class TvController(
         if (_appVisible.value && ch != null && usesExternalPlayer(ch)) openExternal(ch)
     }
 
-    /** A key while the list is open. Returns false for keys that are not the list's (volume, power...). */
-    fun onListKey(key: RemoteKey): Boolean {
+    /**
+     * A key while the list is open. Returns false for keys that are not the list's (volume, power...).
+     * [key] is null for a button with no name in Telly: an empty list closes on it, as on any key.
+     */
+    fun onListKey(key: RemoteKey?): Boolean {
         val index = _listIndex.value ?: return false
         val sorted = sortedChannels
         return when (val step = ChannelListNav.onKey(key, index, sorted.size, listPage.coerceAtLeast(1))) {

@@ -105,7 +105,8 @@ class SimpleTvApp : Application() {
         providers = ProviderRepository(this)
         pickerReference = PickerReferenceStore(this)
         GuardSetup.ensureEnabledIfWanted(this, settings.current().guardEnabled)
-        tv = TvController(appScope, channels.channels, settings.settings, ExternalPlayer(this), PrefsLastChannelStore(this), GuardState)
+        tv = TvController(appScope, channels.channels, settings.settings, ExternalPlayer(this), PrefsLastChannelStore(this), GuardState,
+            clock = System::currentTimeMillis)
         secrets = SecretsStore(this)
         loader = ProviderLoader(HttpFetcher())
         catalogs = CatalogRepository(this)

@@ -441,39 +441,35 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Central remote handler for the first DOWN of a handled key. Returns true when consumed. */
     fun onKeyDown(key: RemoteKey?, keyCode: Int): Boolean {
-        // A button the caregiver gave a job (the Live TV button opens the channel list).
-        when (controller.roleOf(keyCode)) {
-            com.ielali.simpletv.guard.ButtonRoles.Role.CHANNEL_LIST -> { settingsVisible.value = false; controller.toggleList(); return true }
-            com.ielali.simpletv.guard.ButtonRoles.Role.PREVIOUS_CHANNEL -> { settingsVisible.value = false; controller.previousChannel(); return true }
-            null -> Unit
-        }
-        if (controller.isListOpen()) {
-            if (key == RemoteKey.MENU || key == RemoteKey.SETTINGS) {
-                controller.closeList(); settingsVisible.value = true; return true
-            }
-            return key != null && controller.onListKey(key)
-        }
-        if (settingsVisible.value) {
-            if (key == RemoteKey.BACK || key == RemoteKey.MENU) settingsVisible.value = false
-            return true
-        }
-        if (key == null) return false
         val q = queueChannel()
-        if (q != null && controller.tuner.pendingDigits.value.isEmpty()) {
-            QueueKeys.action(key, engine.positionMs())?.let { queueAction(q, it); return true }
-        }
-        if (ytPlaylistChannel() != null && controller.tuner.pendingDigits.value.isEmpty()) {
-            QueueKeys.action(key, ytPositionMs)?.let { ytAction(it); return true }
-        }
-        return when (key) {
-            RemoteKey.MENU, RemoteKey.SETTINGS -> { settingsVisible.value = true; true }
-            else -> controller.onRemoteKey(key)
+        val decision = ScreenKeys.onKeyDown(
+            key,
+            role = controller.roleOf(keyCode),
+            listOpen = controller.isListOpen(),
+            settingsVisible = settingsVisible.value,
+            digitsPending = controller.tuner.pendingDigits.value.isNotEmpty(),
+            filmChannel = q != null,
+            playlistChannel = ytPlaylistChannel() != null,
+            filmPositionMs = { engine.positionMs() },
+            playlistPositionMs = { ytPositionMs },
+        )
+        return when (decision) {
+            ScreenKeys.KeyDown.ToggleList -> { settingsVisible.value = false; controller.toggleList(); true }
+            ScreenKeys.KeyDown.PreviousChannel -> { settingsVisible.value = false; controller.previousChannel(); true }
+            ScreenKeys.KeyDown.ListToSettings -> { controller.closeList(); settingsVisible.value = true; true }
+            ScreenKeys.KeyDown.ListKey -> controller.onListKey(key)
+            ScreenKeys.KeyDown.CloseSettings -> { settingsVisible.value = false; true }
+            ScreenKeys.KeyDown.Swallow -> true
+            is ScreenKeys.KeyDown.Film -> { queueAction(q!!, decision.action); true }
+            is ScreenKeys.KeyDown.Playlist -> { ytAction(decision.action); true }
+            ScreenKeys.KeyDown.OpenSettings -> { settingsVisible.value = true; true }
+            ScreenKeys.KeyDown.Remote -> controller.onRemoteKey(key)
         }
     }
 
     /** A held arrow or channel key keeps moving through the list. */
     fun onKeyRepeat(key: RemoteKey?) {
-        if (key != null && controller.isListOpen() && key in ScreenKeys.LIST_REPEAT) controller.onListKey(key)
+        if (ScreenKeys.repeatsInList(key, controller.isListOpen())) controller.onListKey(key)
     }
 
     private companion object {

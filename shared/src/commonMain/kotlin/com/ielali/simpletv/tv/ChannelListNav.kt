@@ -24,8 +24,10 @@ object ChannelListNav {
     fun start(current: Channel?, sorted: List<Channel>): Int =
         sorted.indexOfFirst { it.id == current?.id }.coerceAtLeast(0)
 
-    fun onKey(key: RemoteKey, index: Int, size: Int, page: Int): Step {
+    /** [key] is null for a button with no name in Telly: it closes an empty list, like any key, and is not the list's otherwise. */
+    fun onKey(key: RemoteKey?, index: Int, size: Int, page: Int): Step {
         if (size <= 0) return Step.Close
+        if (key == null) return Step.Pass
         key.digit?.let { return Step.Digit(it) }
         return when (key) {
             RemoteKey.UP -> Step.Highlight(step(index, size, -1))

@@ -6,6 +6,7 @@ import com.ielali.simpletv.data.Channel
 import com.ielali.simpletv.data.ChannelList
 import com.ielali.simpletv.data.SourceType
 import com.ielali.simpletv.data.YouTubePlayback
+import com.ielali.simpletv.guard.ButtonRoles
 import com.ielali.simpletv.guard.GuardConfig
 import com.ielali.simpletv.guard.GuardKeys
 import com.ielali.simpletv.guard.HomeGuardPolicy
@@ -99,6 +100,41 @@ class RemoteKeysEquivalenceTest {
         KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN,
     )
 
+    /**
+     * Old TvViewModel.onKeyDown, verbatim but for names: its effects are replaced by the decision they
+     * stood for. ListKey and Remote went on to onListKey/onRemoteKey with the code (compared below).
+     */
+    private fun oldKeyDown(
+        keyCode: Int, role: ButtonRoles.Role?, listOpen: Boolean, settingsVisible: Boolean, digitsPending: Boolean,
+        film: Boolean, playlist: Boolean, filmPos: Long, playlistPos: Long,
+    ): ScreenKeys.KeyDown {
+        when (role) {
+            ButtonRoles.Role.CHANNEL_LIST -> return ScreenKeys.KeyDown.ToggleList
+            ButtonRoles.Role.PREVIOUS_CHANNEL -> return ScreenKeys.KeyDown.PreviousChannel
+            null -> Unit
+        }
+        if (listOpen) {
+            if (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_SETTINGS) {
+                return ScreenKeys.KeyDown.ListToSettings
+            }
+            return ScreenKeys.KeyDown.ListKey
+        }
+        if (settingsVisible) {
+            return if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_MENU) ScreenKeys.KeyDown.CloseSettings
+            else ScreenKeys.KeyDown.Swallow
+        }
+        if (film && !digitsPending) {
+            oldQueueAction(keyCode, filmPos)?.let { return ScreenKeys.KeyDown.Film(it) }
+        }
+        if (playlist && !digitsPending) {
+            oldQueueAction(keyCode, playlistPos)?.let { return ScreenKeys.KeyDown.Playlist(it) }
+        }
+        return when (keyCode) {
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS -> ScreenKeys.KeyDown.OpenSettings
+            else -> ScreenKeys.KeyDown.Remote
+        }
+    }
+
     /** Old TvController.onRemoteKey with the list closed, through the controller's public calls. */
     private fun oldRemoteKey(c: TvController, keyCode: Int): Boolean = when (keyCode) {
         in GuardKeys.DIGIT_0..GuardKeys.DIGIT_9 -> { c.tuner.onDigit(keyCode - GuardKeys.DIGIT_0); true }
@@ -116,24 +152,18 @@ class RemoteKeysEquivalenceTest {
 
     // ---- The new path, as MainActivity and the guard take it ----
 
-    private fun newRemoteKey(c: TvController, keyCode: Int): Boolean = RemoteKeys.of(keyCode)?.let(c::onRemoteKey) ?: false
+    private fun newRemoteKey(c: TvController, keyCode: Int): Boolean = c.onRemoteKey(RemoteKeys.of(keyCode))
     private fun newListKey(keyCode: Int, index: Int, size: Int, page: Int): Step =
-        RemoteKeys.of(keyCode)?.let { ChannelListNav.onKey(it, index, size, page) } ?: Step.Pass
+        ChannelListNav.onKey(RemoteKeys.of(keyCode), index, size, page)
 
     // ---- Pure decisions ----
 
     @Test
     fun `the channel list does the same with every key code`() {
         for (code in codes) for (size in listOf(0, 1, 2, 12)) for (index in listOf(0, 1, 5, 11)) for (page in listOf(1, 5)) {
-            val where = "code $code index $index size $size page $page"
-            if (RemoteKeys.of(code) == null) {
-                // A code with no name never reached the list, then or now: the screen passes on only keys
-                // handles() keeps (all named, or a caregiver's button, handled first) and the guard routes
-                // only named keys. With channels in the list the old code let it through anyway.
-                if (size > 0) assertEquals(where, Step.Pass, oldListKey(code, index, size, page))
-                continue
-            }
-            assertEquals(where, oldListKey(code, index, size, page), newListKey(code, index, size, page))
+            // Codes with no name included: an empty list closes on them as on any code.
+            assertEquals("code $code index $index size $size page $page",
+                oldListKey(code, index, size, page), newListKey(code, index, size, page))
         }
     }
 
@@ -157,8 +187,42 @@ class RemoteKeysEquivalenceTest {
         }
         for (code in codes) {
             val key = RemoteKeys.of(code)
-            assertEquals("repeat $code", code in oldListRepeat, key != null && key in ScreenKeys.LIST_REPEAT)
+            for (open in listOf(false, true)) {
+                assertEquals("repeat $code list $open", open && code in oldListRepeat, ScreenKeys.repeatsInList(key, open))
+            }
         }
+    }
+
+    /** Caregiver button settings: none, out of the box, and spare buttons with no name in Telly. */
+    private val buttonSettings = listOf(
+        emptyList<Int>() to emptyList(),
+        ButtonRoles.DEFAULT_LIST to emptyList(),
+        listOf(GuardKeys.BOOKMARK, GuardKeys.INFO) to listOf(GuardKeys.FEATURED_APP_1, GuardKeys.PROG_BLUE, GuardKeys.DIGIT_0 + 5),
+    )
+
+    @Test
+    fun `the screen dispatches every key code as it did`() {
+        val bools = listOf(false, true)
+        var calls = 0
+        // Settings may change between handles() and onKeyDown() reading the button's job (a page save).
+        for ((atHandles, atKeyDown) in buttonSettings.flatMap { a -> buttonSettings.map { b -> a to b } })
+        for (code in codes) {
+            val key = RemoteKeys.of(code)
+            val roleH = ButtonRoles.roleOf(code, atHandles.first, atHandles.second)
+            val roleK = ButtonRoles.roleOf(code, atKeyDown.first, atKeyDown.second)
+            for (list in bools) for (overlay in bools) for (digits in bools) for (film in bools) for (playlist in bools)
+            for ((filmPos, ytPos) in listOf(0L to 60_000L, 60_000L to 4_000L)) {
+                val where = "code $code roles $roleH/$roleK list $list overlay $overlay digits $digits film $film playlist $playlist at $filmPos/$ytPos"
+                val moves = film || playlist
+                val old = if (!oldHandles(code, roleH != null, list, moves)) null
+                    else oldKeyDown(code, roleK, list, overlay, digits, film, playlist, filmPos, ytPos)
+                val new = if (!ScreenKeys.handles(key, roleH != null, list, moves)) null
+                    else ScreenKeys.onKeyDown(key, roleK, list, overlay, digits, film, playlist, { filmPos }, { ytPos })
+                assertEquals(where, old, new)
+                calls++
+            }
+        }
+        assertTrue(calls > 100_000)
     }
 
     @Test
@@ -231,7 +295,7 @@ class RemoteKeysEquivalenceTest {
 
     private enum class State { STREAM, STREAM_DIGIT, OVER_YOUTUBE, OVER_YOUTUBE_DIGIT }
 
-    private fun TestScope.rig(state: State): Rig {
+    private fun TestScope.rig(state: State, channels: MutableStateFlow<ChannelList> = MutableStateFlow(lineup)): Rig {
         val job = Job()
         val scope = CoroutineScope(backgroundScope.coroutineContext + job)
         val launcher = FakeLauncher()
@@ -243,7 +307,7 @@ class RemoteKeysEquivalenceTest {
             override fun put(number: Int) { v = number }
         }
         val c = TvController(
-            scope, MutableStateFlow(lineup), MutableStateFlow(AppSettings(youtubePlayback = YouTubePlayback.YOUTUBE_APP)),
+            scope, channels, MutableStateFlow(AppSettings(youtubePlayback = YouTubePlayback.YOUTUBE_APP)),
             launcher, store, handOff, clock = { testScheduler.currentTime },
             entryTimeoutMs = 1500, bannerMs = 3500, reopenGraceMs = 5000,
         )
@@ -321,6 +385,33 @@ class RemoteKeysEquivalenceTest {
                 }
             }
             r.job.cancel()
+        }
+    }
+
+    @Test
+    fun `an open list whose channels all went closes on any key code`() = runTest {
+        for (code in codes) {
+            val channels = MutableStateFlow(lineup)
+            val r = rig(State.STREAM, channels)
+            r.c.openList()
+            channels.value = ChannelList(channels = emptyList()) // the last channel removed on the page
+            runCurrent()
+            assertTrue("code $code", r.c.isListOpen())
+            // The old onListKey(code) gave Close for every code here, named or not.
+            assertEquals("code $code", Step.Close, oldListKey(code, 0, 0, 5))
+            // Through the guard (onRemoteKey) here, and through the screen (ListKey -> onListKey) below.
+            assertTrue("code $code", newRemoteKey(r.c, code))
+            assertFalse("code $code", r.c.isListOpen())
+            r.job.cancel()
+
+            val screenChannels = MutableStateFlow(lineup)
+            val viaScreen = rig(State.STREAM, screenChannels)
+            viaScreen.c.openList()
+            screenChannels.value = ChannelList(channels = emptyList())
+            runCurrent()
+            assertTrue("code $code via the screen", viaScreen.c.onListKey(RemoteKeys.of(code)))
+            assertFalse("code $code via the screen", viaScreen.c.isListOpen())
+            viaScreen.job.cancel()
         }
     }
 }
