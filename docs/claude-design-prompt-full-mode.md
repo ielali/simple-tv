@@ -135,6 +135,23 @@ pressed); how strong the gold accent is. Include one frame of each in Arabic.
 For each screen: the frame in English, the key frames in Arabic, the focus path, and a note on which
 `androidx.tv` component it maps to.
 
+## Step 3: the few Simple-mode screens that change
+
+Simple mode stays as it is, but four of its screens change with Full mode. Draw them in Simple
+mode's own style, not Full mode's: banner number 96sp, names 48sp, nothing below 32sp, near-black
+band at 80% over the video, gold number, no menus, no on-screen keyboard.
+
+1. **The MENU overlay** today shows the setup page's address, a QR code and the PIN. It loses the
+   PIN: address and QR code only, read-only.
+2. **Leaving Simple mode**: after MENU is held for 5 s, a PIN prompt typed with the remote's number
+   keys only (Simple-mode remotes have them). Dots for digits, wrong PIN, locked for 5 minutes. It must
+   not look inviting to a viewer who wanders into it; BACK cancels it.
+3. **The one-time sign-in code** (the same card as Full mode's, at Simple mode's sizes) over the
+   video.
+4. **"Switched to Simple mode"**: what the TV shows the first time it plays in Simple mode, if
+   anything at all. A plain channel banner may be the right answer.
+
+
 ## Tone of the words
 
 Short, warm and concrete. "Your subscription ended on 12 March" not "Account expired". "This
@@ -143,6 +160,6 @@ channel isn't answering. Still trying." not "Error 503". Never show "M3U", "Xtre
 
 ## Out of scope
 
-Simple mode's screens (already built; only its look should stay in the family), the caregiver web
-page (its own brief), YouTube browsing (YouTube channels just play), catch-up and recordings,
+Simple mode's screens other than the four in Step 3, the caregiver web page (its own brief, with an
+update section for Full mode), YouTube browsing (YouTube channels just play), catch-up and recordings,
 profiles, and anything needing a cloud account.
