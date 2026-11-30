@@ -47,6 +47,12 @@ object Portable {
     fun strictUtf8(bytes: ByteArray): String? =
         try { bytes.decodeToString(throwOnInvalidSequence = true) } catch (e: CharacterCodingException) { null }
 
+    /**
+     * Epoch millis: `System.currentTimeMillis()` on Android itself. kotlinx-datetime's Clock.System
+     * goes through java.time there, which Android 7 (API 24-25, still in minSdk) does not have.
+     */
+    fun nowMillis(): Long = platformNowMillis()
+
     /** `Math.round(x)`: halves round up, NaN gives 0. */
     fun roundHalfUp(x: Double): Long = if (x.isNaN()) 0L else kotlin.math.floor(x + 0.5).toLong()
 
@@ -63,3 +69,5 @@ object Portable {
     private const val HEX_UPPER = "0123456789ABCDEF"
     private const val HEX_LOWER = "0123456789abcdef"
 }
+
+internal expect fun platformNowMillis(): Long

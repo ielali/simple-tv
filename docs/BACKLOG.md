@@ -257,8 +257,8 @@ the handover's open questions for it (section 8) and records them in ADR-036.
   `RefreshSchedule` and `CatalogService` already were, so lint no longer sees it. Turn on
   desugaring or raise `minSdk` to 26 before an Android 7 box is supported.
   Until then, shared code must not call kotlinx-datetime's `Clock.System` on a path the TV runs (it
-  is `java.time` underneath): Android passes `System::currentTimeMillis` instead, as it does for
-  `TvController`'s clock.
+  is `java.time` underneath): use `Portable.nowMillis()` (`System.currentTimeMillis()` on
+  Android), or let Android pass `System::currentTimeMillis`, as it does for `TvController`.
 - Shared core on Apple, remote keys (M1b slice 5): map the Siri Remote's presses to `RemoteKey`
   in the tvOS app, and decide what the caregiver's list and previous-channel buttons mean there
   (settings.json holds Android key codes; `ButtonRoles` and `SavedKeyCodes` assume them).
