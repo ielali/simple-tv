@@ -5,8 +5,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import java.net.URLEncoder
-import java.security.MessageDigest
 
 /**
  * Logos from Wikidata (ADR-027), for channels the TV guide and iptv-org don't know, such as a
@@ -59,10 +57,10 @@ object WikiLogos {
 
     fun searchUrl(q: String): String =
         "https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&type=item&limit=7&uselang=en&language=" +
-            language(q) + "&search=" + URLEncoder.encode(q, "UTF-8")
+            language(q) + "&search=" + Portable.formEncode(q)
 
     fun claimsUrl(entity: String): String =
-        "https://www.wikidata.org/w/api.php?action=wbgetclaims&format=json&property=P154&entity=" + URLEncoder.encode(entity, "UTF-8")
+        "https://www.wikidata.org/w/api.php?action=wbgetclaims&format=json&property=P154&entity=" + Portable.formEncode(entity)
 
     private fun same(a: String, b: String) = GuideMatch.normalise(a) == GuideMatch.normalise(b) && GuideMatch.normalise(a).isNotEmpty()
 
@@ -105,10 +103,10 @@ object WikiLogos {
      */
     fun imageUrl(file: String, width: Int = 330): String {
         val name = file.trim().replace(' ', '_')
-        val md5 = MessageDigest.getInstance("MD5").digest(name.toByteArray()).joinToString("") { "%02x".format(it) }
-        val path = "${md5[0]}/${md5.substring(0, 2)}/" + URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+        val md5 = Portable.hex(Portable.md5(name))
+        val path = "${md5[0]}/${md5.substring(0, 2)}/" + Portable.formEncode(name).replace("+", "%20")
         return if (name.endsWith(".svg", ignoreCase = true)) {
-            "https://upload.wikimedia.org/wikipedia/commons/thumb/$path/${width}px-" + URLEncoder.encode(name, "UTF-8").replace("+", "%20") + ".png"
+            "https://upload.wikimedia.org/wikipedia/commons/thumb/$path/${width}px-" + Portable.formEncode(name).replace("+", "%20") + ".png"
         } else {
             "https://upload.wikimedia.org/wikipedia/commons/$path"
         }

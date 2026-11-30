@@ -171,7 +171,7 @@ class GuideService(
                 val parser = Xml.newPullParser()
                 parser.setInput(input, null)
                 XmltvReader.read(
-                    parser, now - HOUR, now + 36 * HOUR,
+                    AndroidXmlPull(parser), now - HOUR, now + 36 * HOUR,
                     keep = { id -> id in keepIds },
                     onChannel = { id, n ->
                         channelsSeen += GuideChannel(s.id + "|" + id, id, n, s.id)

@@ -246,6 +246,16 @@ the handover's open questions for it (section 8) and records them in ADR-036.
   engine in CI's simulator job (today `HttpFetcherParityTest` runs it on Android's engine only),
   and handle a redirect it will not follow whose body stalls: Darwin hands over the response only
   with the first body bytes, so the call waits for the read timeout instead of returning the 3xx.
+- Shared core on Apple, guide (`XmlPull`, M1b slice 4): an Apple implementation of `XmlPull`
+  (xmlutil's streaming reader or `NSXMLParser`) when an Apple app first reads guides. It must
+  stream a large XMLTV file (tens of MB, gzipped) without loading it whole, and pass the same
+  tests `XmltvReaderTest` runs on Android's parser today (moved to common, with the adapter as
+  the only platform part).
+- `java.time` below Android 8: `minSdk` is 24, but `java.time` needs API 26 or core library
+  desugaring, which is off. The guide's times used it directly (lint's six `NewApi` errors);
+  since M1b they go through `kotlinx-datetime`, which on Android is `java.time` underneath, as
+  `RefreshSchedule` and `CatalogService` already were, so lint no longer sees it. Turn on
+  desugaring or raise `minSdk` to 26 before an Android 7 box is supported.
 - Android phones and tablets: the iPhone app's screens in Compose over the same `:shared` core.
 - Shared translations: move on-screen strings out of Android `strings.xml` into a format both
   Android and Apple apps read, when the first Apple screen needs them.

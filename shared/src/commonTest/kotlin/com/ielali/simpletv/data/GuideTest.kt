@@ -1,11 +1,10 @@
 package com.ielali.simpletv.data
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
-import org.kxml2.io.KXmlParser
-import java.io.StringReader
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class GuideTest {
 
@@ -19,41 +18,37 @@ class GuideTest {
         assertNull(XmltvTime.parse("soon"))
     }
 
-    private val xml = """<?xml version="1.0" encoding="UTF-8"?>
-        <tv>
-          <channel id="ABC.au"><display-name>ABC TV Sydney</display-name><display-name>ABC</display-name></channel>
-          <channel id="Seven.au"><display-name>7 Sydney</display-name><icon src="https://img.example/7.png"/><icon src="https://img.example/7b.png"/></channel>
-          <channel id="Other.us"><display-name>Other</display-name></channel>
-          <programme start="20261124180000 +1100" stop="20261124190000 +1100" channel="ABC.au">
-            <title lang="en">ABC News</title><desc>The day's news.</desc><category>News</category>
-          </programme>
-          <programme start="20261124190000 +1100" stop="20261124193000 +1100" channel="ABC.au">
-            <title>Gardening Australia</title><episode-num system="xmltv_ns">35.3.0/1</episode-num><icon src="x"/>
-          </programme>
-          <programme start="20261130190000 +1100" stop="20261130193000 +1100" channel="ABC.au"><title>Too far ahead</title></programme>
-          <programme start="20261124180000 +1100" stop="20261124190000 +1100" channel="Other.us"><title>Not wanted</title></programme>
-        </tv>"""
-
     @Test
-    fun `xmltv reader keeps wanted channels inside the window`() {
-        val parser = KXmlParser().apply { setInput(StringReader(xml)) }
-        val channels = mutableMapOf<String, List<String>>()
-        val progs = mutableListOf<Pair<String, Programme>>()
-        XmltvReader.read(parser, t("20261124060000"), t("20261126000000"), { it != "Other.us" }, { id, n -> channels[id] = n }, { c, p -> progs += c to p })
-        assertEquals(listOf("ABC TV Sydney", "ABC"), channels["ABC.au"])
-        assertEquals(3, channels.size)
-        assertEquals(listOf("ABC News", "Gardening Australia"), progs.map { it.second.title })
-        assertEquals("News", progs[0].second.category)
-        assertEquals("The day's news.", progs[0].second.desc)
-        assertEquals("S36 E4", progs[1].second.episode)
+    fun `xmltv times are read as java time's smart resolver read them`() {
+        assertEquals(t("20261124083000 +0000"), t("202611240830"))
+        assertEquals(t("20240229120000"), t("20240230120000"))
+        assertEquals(t("20250228120000"), t("20250229120000"))
+        assertEquals(t("20260430120000"), t("20260431120000"))
+        assertEquals(t("20261125000000"), t("20261124240000"))
+        assertEquals(t("20261124083000 +0000"), t("20261124193000 +1100 (AEDT)"))
+        assertEquals(0L, t("19700101000000"))
+        assertEquals(1795509000000L, t("20261124193000 +1100"))
+        assertNull(XmltvTime.parse("00001124120000"))
+        assertNull(XmltvTime.parse("20261324120000"))
+        assertNull(XmltvTime.parse("20261132120000"))
+        assertNull(XmltvTime.parse("20261124240100"))
+        assertNull(XmltvTime.parse("20261124126000"))
+        assertNull(XmltvTime.parse("2026-11-24 19:30"))
+        assertEquals(t("20261124120000 +1800"), t("20261123180000"))
+        assertFailsWith<IllegalArgumentException> { XmltvTime.parse("20261124120000 +1900") }
+        assertFailsWith<IllegalArgumentException> { XmltvTime.parse("20261124120000 +1801") }
+        assertFailsWith<IllegalArgumentException> { XmltvTime.parse("20261124120000 -0060") }
     }
 
     @Test
-    fun `xmltv reader keeps a channel's first web logo`() {
-        val parser = KXmlParser().apply { setInput(StringReader(xml)) }
-        val icons = mutableMapOf<String, String>()
-        XmltvReader.read(parser, t("20261124060000"), t("20261126000000"), { true }, { _, _ -> }, { _, _ -> }, { id, url -> icons[id] = url })
-        assertEquals(mapOf("Seven.au" to "https://img.example/7.png"), icons)
+    fun `base64 decoding and the strict UTF-8 check`() {
+        assertEquals("ABC", Base64Lite.decode("QUJD")?.decodeToString())
+        assertEquals("AB", Base64Lite.decode("QUI=")?.decodeToString())
+        assertNull(Base64Lite.decode("QUJD!"))
+        assertEquals("محمد", XtreamGuide.maybeBase64("2YXYrdmF2K8="))
+        assertEquals("wMA=", XtreamGuide.maybeBase64("wMA="), "invalid UTF-8 stays as it came")
+        assertEquals("SGVsbG8Ad29ybGQ=", XtreamGuide.maybeBase64("SGVsbG8Ad29ybGQ="), "control characters: not text")
+        assertEquals("Hello\nWorld", XtreamGuide.maybeBase64("SGVsbG8KV29ybGQ="))
     }
 
     @Test
@@ -113,7 +108,7 @@ class GuideTest {
     }
 
     @Test
-    fun `xtream stream id comes from the source id, else from the end of the stream address`() {
+    fun `xtream stream id comes from the source id else from the end of the stream address`() {
         assertEquals("1234", XtreamGuide.streamId("1234", "http://h/live/u/p/1234.ts"))
         assertEquals("5678", XtreamGuide.streamId("u0a1b2c3d4e5f6a7b", "http://h:8080/live/u/p/5678.m3u8"))
         assertEquals("91", XtreamGuide.streamId(null, "http://h/u/p/91"))
