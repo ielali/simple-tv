@@ -1,6 +1,5 @@
 package com.ielali.simpletv.data
 
-import java.net.URI
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.Base64
@@ -51,34 +50,5 @@ class PortableParityTest {
         val id = Portable.newId()
         assertEquals(UUID.fromString(id).toString(), id)
         assertTrue(Portable.newId() != id)
-    }
-
-    private val addresses = listOf(
-        "http://example.com", "http://example.com/", "https://Example.COM:8080/path?q=1#frag", "http://10.0.2.15:8080",
-        "http://192.168.1.20", "http://user:pw@host.tv:25461/get.php?username=a&password=b", "http://host.tv:/x",
-        "http://ex_ample.com/", "http://myhost.123/", "http://-bad.com/", "http://[::1]:8080/x", "http://bad host/",
-        "http://host/%zz", "http://host/a%20b/%D9%85", "http://مثال.com/", "http://", "mailto:x@y",
-        "https://www.youtube.com/watch?v=abc&list=PL1", "https://youtu.be/abcdefghijk?t=3", "https://m.youtube.com/@name",
-        "https://www.youtube.com/live/abc?si=x", "youtube.com/watch?v=x", "http://host:99999/", "http://host:12ab/",
-        "http://a.b.c.d.e/x/y/../z", "http://host/path with space", "http://host/{x}", "ftp://files.example.org/a",
-        "http://1.2.3.4.5/", "http://256.1.1.1/", "http://host./", "http://h/?", "http://h/#", "http://h?q", "http://h#f",
-    )
-
-    @Test
-    fun `address parts match java net URI`() {
-        for (a in addresses) {
-            val old = runCatching { URI(a) }.getOrNull()
-            val new = UriParts.parse(a)
-            if (old == null || old.scheme == null) {
-                assertEquals(null, new, a)
-                continue
-            }
-            requireNotNull(new) { "parsed by URI but not here: $a" }
-            assertEquals(old.scheme, new.scheme, a)
-            assertEquals(old.host, new.host, a)
-            assertEquals(old.port, new.port, a)
-            assertEquals(old.path ?: "", new.path, a)
-            assertEquals(old.rawQuery, new.rawQuery, a)
-        }
     }
 }

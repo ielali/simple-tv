@@ -42,7 +42,7 @@ object YouTubeEmbed {
         if (handleRegex.matches(s)) return s
         val url = UriParts.parse(s) ?: return null
         if (url.host?.lowercase()?.endsWith("youtube.com") != true) return null
-        val first = url.path.split('/').getOrNull(1) ?: return null
+        val first = url.path?.split('/')?.getOrNull(1) ?: return null
         return first.takeIf { handleRegex.matches(it) }
     }
 
@@ -53,7 +53,7 @@ object YouTubeEmbed {
         if (playlistIdRegex.matches(s)) return Target.Playlist(s)
         val url = UriParts.parse(s) ?: return null
         val host = url.host?.lowercase() ?: return null
-        val path = url.path
+        val path = url.path ?: ""
         val query = url.rawQuery?.split('&')?.mapNotNull {
             val kv = it.split('=', limit = 2)
             if (kv.size == 2) kv[0] to kv[1] else null
