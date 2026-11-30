@@ -1163,6 +1163,24 @@ Moving the code (M1b) settled how a JVM call is replaced without changing the TV
 - Numbers the code writes for itself (times, ids, log lines) use ASCII digits whatever the system
   locale. The refresh time used `"%02d"`, which wrote Arabic-Indic digits under an Arabic system
   locale and then failed to parse; it no longer does.
+- Remote keys: shared code takes `RemoteKey`, Telly's name for a button (digits, arrows, OK, BACK,
+  MENU, channel and page keys, media keys...). The app turns Android key codes into names in one
+  place, `RemoteKeys`, called by `MainActivity` and the home guard; codes that act alike everywhere
+  share a name (numpad digits are digits, ENTER is OK), and codes no shared logic reacts to have no
+  name, so volume, mute and power still reach the system (A1). `RemoteKeysEquivalenceTest` runs every
+  code from 0 to 320 through the old code-based logic, kept in the test, and the new path.
+- Buttons with a job (the channel list, previous channel) stay Android key codes in settings.json,
+  as the page chose them from keys pressed on the TV, so saved settings load unchanged (S8). The role
+  check therefore takes the raw code beside the `RemoteKey` (`TvController.roleOf(code)`), rather
+  than `RemoteKey` carrying its code: only the role check and the settings sanitiser read codes, and a
+  key the caregiver picked that has no name (FEATURED_APP_1, BOOKMARK) still works. The sanitiser's
+  table of protected codes moved to the shared core as `SavedKeyCodes`, a copy of the guard's
+  `GuardKeys` that a test keeps equal; the guard keeps its own. An Apple TV will store its own codes
+  the same way when it gets configurable buttons.
+- The YouTube hand-off: `TvController` reports the apps it opened through `HandOffState`, which the
+  app's `GuardState` implements, instead of writing the guard's object itself. Its `@Volatile`
+  fields use `kotlin.concurrent.Volatile`, and its clock is `kotlinx-datetime`'s (the same epoch
+  millis as `System.currentTimeMillis`).
 
 ## ADR-036 Full mode's design: a tab row, one focus look, video in its own window
 

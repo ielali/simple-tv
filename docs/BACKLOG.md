@@ -256,6 +256,9 @@ the handover's open questions for it (section 8) and records them in ADR-036.
   since M1b they go through `kotlinx-datetime`, which on Android is `java.time` underneath, as
   `RefreshSchedule` and `CatalogService` already were, so lint no longer sees it. Turn on
   desugaring or raise `minSdk` to 26 before an Android 7 box is supported.
+- Shared core on Apple, remote keys (M1b slice 5): map the Siri Remote's presses to `RemoteKey`
+  in the tvOS app, and decide what the caregiver's list and previous-channel buttons mean there
+  (settings.json holds Android key codes; `ButtonRoles` and `SavedKeyCodes` assume them).
 - Android phones and tablets: the iPhone app's screens in Compose over the same `:shared` core.
 - Shared translations: move on-screen strings out of Android `strings.xml` into a format both
   Android and Apple apps read, when the first Apple screen needs them.

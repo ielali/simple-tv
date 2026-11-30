@@ -96,16 +96,21 @@ shared/                   Kotlin Multiplatform core for Android, iOS and tvOS (A
                           TvLanguage, Catalog, CatalogQuery, CatalogSort, PlaylistQueue, Years,
                           FilmMeta, M3uParser, Provider, ProviderImport, XtreamApi, TmdbApi,
                           RefreshSchedule; player/TrackPicker, TuneTracker, PlaybackStats;
-                          tv/ChannelNavigator, ChannelTuner; youtube/YouTubeEmbed, YouTubeAccount, YouTubeLookup;
+                          tv/ChannelNavigator, ChannelTuner, ChannelListNav, TvController;
+                          player/QueueKeys; data/AppSettings, SettingsMerge; guard/ButtonRoles;
+                          youtube/YouTubeEmbed, YouTubeAccount, YouTubeLookup;
                           data/HttpFetcher (HttpURLConnection on Android, KtorTransport on Apple),
                           FetchErrors, ProviderLoader, TmdbClient, Guide, ChannelLogos,
                           WikiLogos. Shared-only:
-                          data/Portable (stand-ins for JVM calls), data/UriParts (java.net.URI
+                          tv/RemoteKey (Telly's key names), tv/ScreenKeys (which keys the TV
+                          screen keeps), data/Portable (stand-ins for JVM calls), data/UriParts (java.net.URI
                           on Android, PortableUriParser on Apple) and data/XmlPull (the guide's
                           pull parser: AndroidXmlPull wraps Android's; none on Apple yet)
 app/src/main/kotlin/com/ielali/simpletv/
   SimpleTvApp.kt          Application: owns ChannelRepository and starts ConfigServer
-  MainActivity.kt         Fullscreen activity; dispatchKeyEvent routes all remote keys to TvViewModel
+  MainActivity.kt         Fullscreen activity; dispatchKeyEvent names each remote key (RemoteKeys)
+                          and routes it to TvViewModel
+  tv/RemoteKeys.kt        The one map from Android key codes to RemoteKey (ADR-035); the guard uses it too
   tv/ChannelTuner.kt      Pure Kotlin digit-entry state machine (timeout / max digits / OK)
   tv/ChannelNavigator.kt  Pure functions: resolve number, next, previous
   tv/ChannelListNav.kt    Pure: the channel list's keys, wrap and paging, visible window (ADR-022)
@@ -117,7 +122,7 @@ app/src/main/kotlin/com/ielali/simpletv/
   data/LogoService.kt     Finds logos for channels without one: guide, iptv-org, Wikidata, YouTube (ADR-027)
   data/WikiLogos.kt       Pure: Wikidata look-ups by name or brand and Commons picture addresses (ADR-027)
   tv/TvController.kt      App-scoped TV state: current channel, digits, banner, YouTube-app hand-off.
-                          Android-free; driven by the screen and, over YouTube, by the guard
+                          Takes RemoteKey; driven by the screen and, over YouTube, by the guard
   tv/ExternalPlayer.kt    Opens the YouTube app / brings Telly forward from app context
   tv/TvViewModel.kt       Screen adapter: video surface + settings overlay, exposes TvUiState
   tv/LocaleSupport.kt     Applies the config page's TV language to Telly's screen only
@@ -209,8 +214,8 @@ docs/                                   Feasibility, architecture, decisions, ba
 - **From M1b, pure logic lives in `:shared`'s common code** (ADR-035) and must also build for iOS
   and tvOS: no `java.*`, no Android imports. Use the Ktor client, `kotlinx-datetime`, `okio` and
   `kotlinx.serialization`. Each screen's state and input handling is a plain controller in
-  `:shared` with two entry points, remote keys (Telly's own key names, not Android key codes) and
-  touch actions; Compose and SwiftUI screens only draw its state. A macOS CI job keeps the Apple
+  `:shared` with two entry points, remote keys (Telly's own key names, `RemoteKey`, which the app
+  maps from Android key codes in `tv/RemoteKeys` only) and touch actions; Compose and SwiftUI screens only draw its state. A macOS CI job keeps the Apple
   targets compiling.
   Regex `\s`, `\w` and `\d` mean Unicode classes on the TV (Android's ICU) but ASCII on the JVM and
   on Apple: where non-ASCII text matters (names, Arabic), spell the class out, as `TextClean` does.

@@ -1,10 +1,10 @@
 package com.ielali.simpletv.data
 
-import com.ielali.simpletv.guard.GuardKeys
+import com.ielali.simpletv.guard.SavedKeyCodes
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import org.junit.Assert.assertEquals
-import org.junit.Test
+import kotlin.test.Test
+import kotlin.test.assertEquals
 
 class SettingsMergeTest {
 
@@ -27,7 +27,7 @@ class SettingsMergeTest {
     fun `blocked keys are sanitized`() {
         val merged = SettingsMerge.merge(
             AppSettings(),
-            patch("""{"guardBlockedKeys": [${GuardKeys.VOLUME_UP}, 1000, 1000, ${GuardKeys.HOME}, 999]}"""),
+            patch("""{"guardBlockedKeys": [${SavedKeyCodes.VOLUME_UP}, 1000, 1000, ${SavedKeyCodes.HOME}, 999]}"""),
         )
         assertEquals(listOf(999, 1000), merged.guardBlockedKeys)
     }
@@ -36,16 +36,17 @@ class SettingsMergeTest {
     fun `button jobs are sanitized and a button with a job is not blocked`() {
         val merged = SettingsMerge.merge(
             AppSettings(),
-            patch("""{"listButtons": [${GuardKeys.GUIDE}, ${GuardKeys.HOME}], "previousButtons": [${GuardKeys.GUIDE}, 1000], "guardBlockedKeys": [1000, 999]}"""),
+            patch("""{"listButtons": [${SavedKeyCodes.GUIDE}, ${SavedKeyCodes.HOME}], "previousButtons": [${SavedKeyCodes.GUIDE}, 1000], "guardBlockedKeys": [1000, 999]}"""),
         )
-        assertEquals(listOf(GuardKeys.GUIDE), merged.listButtons)
+        assertEquals(listOf(SavedKeyCodes.GUIDE), merged.listButtons)
         assertEquals(listOf(1000), merged.previousButtons)
         assertEquals(listOf(999), merged.guardBlockedKeys)
-        assertEquals(listOf(GuardKeys.TV, GuardKeys.GUIDE, GuardKeys.FEATURED_APP_1), AppSettings().listButtons)
+        assertEquals(listOf(SavedKeyCodes.TV, SavedKeyCodes.GUIDE, SavedKeyCodes.FEATURED_APP_1), AppSettings().listButtons)
+        assertEquals(listOf(170, 172, 297), AppSettings().listButtons, "the stored codes never change (S8)")
     }
 
     @Test
-    fun `the clock is small until the page asks for large, and other changes leave it alone`() {
+    fun `the clock is small until the page asks for large and other changes leave it alone`() {
         assertEquals(ClockSize.SMALL, AppSettings().clockSize)
         val large = SettingsMerge.merge(AppSettings(), patch("""{"showClock": true, "clockSize": "LARGE"}"""))
         assertEquals(ClockSize.LARGE, large.clockSize)
@@ -61,7 +62,7 @@ class SettingsMergeTest {
     }
 
     @Test
-    fun `the preview's length is the page's choice, with 0 for no limit`() {
+    fun `the preview's length is the page's choice with 0 for no limit`() {
         assertEquals(15, AppSettings().previewMinutes)
         assertEquals(60, SettingsMerge.merge(AppSettings(), patch("""{"previewMinutes": 60}""")).previewMinutes)
         assertEquals(0, SettingsMerge.merge(AppSettings(), patch("""{"previewMinutes": 0}""")).previewMinutes)

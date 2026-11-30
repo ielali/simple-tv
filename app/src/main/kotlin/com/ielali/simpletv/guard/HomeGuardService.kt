@@ -13,6 +13,7 @@ import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import com.ielali.simpletv.MainActivity
 import com.ielali.simpletv.SimpleTvApp
+import com.ielali.simpletv.tv.RemoteKeys
 import com.ielali.simpletv.tv.TvController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -355,7 +356,8 @@ class HomeGuardService : AccessibilityService() {
                 true
             }
             KeyAction.ROUTE -> {
-                if (firstDown) tv.onRemoteKey(code)
+                // Every code the policy routes has a name in Telly (RemoteKeysEquivalenceTest).
+                if (firstDown) RemoteKeys.of(code)?.let(tv::onRemoteKey)
                 true
             }
             // Works over YouTube and from any other screen: Simple TV comes forward with the list open.

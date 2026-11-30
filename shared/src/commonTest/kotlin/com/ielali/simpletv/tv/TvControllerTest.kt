@@ -5,19 +5,18 @@ import com.ielali.simpletv.data.Channel
 import com.ielali.simpletv.data.ChannelList
 import com.ielali.simpletv.data.SourceType
 import com.ielali.simpletv.data.YouTubePlayback
-import com.ielali.simpletv.guard.GuardKeys
-import com.ielali.simpletv.guard.GuardState
+import com.ielali.simpletv.guard.ButtonRoles
+import com.ielali.simpletv.guard.SavedKeyCodes
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
-import org.junit.Before
-import org.junit.Test
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TvControllerTest {
@@ -37,14 +36,23 @@ class TvControllerTest {
     private fun yt(n: Int) = Channel(id = "y$n", number = n, name = "YT $n", type = SourceType.YOUTUBE, url = "dQw4w9WgXc$n")
     private fun stream(n: Int) = Channel(id = "s$n", number = n, name = "TV $n", url = "http://x/$n.m3u8")
 
+    /** Android's KEYCODE_BOOKMARK, a spare button settings.json may hold. */
+    private val BOOKMARK = 174
+
     private val list = ChannelList(channels = listOf(stream(1), yt(2), yt(3), stream(4)))
     private val appMode = AppSettings(youtubePlayback = YouTubePlayback.YOUTUBE_APP)
+
+    private class FakeHandOff : HandOffState {
+        override var allowedExternalPackages: Set<String> = emptySet()
+        override var externalLaunchedAt: Long = 0L
+    }
 
     private class Rig(
         val controller: TvController,
         val launcher: FakeLauncher,
         val store: FakeStore,
         val settings: MutableStateFlow<AppSettings>,
+        val handOff: FakeHandOff,
     )
 
     private fun TestScope.rig(
@@ -54,23 +62,21 @@ class TvControllerTest {
     ): Rig {
         val s = MutableStateFlow(settings)
         val store = FakeStore(last)
+        val handOff = FakeHandOff()
         val c = TvController(
-            backgroundScope, MutableStateFlow(list), s, launcher, store,
+            backgroundScope, MutableStateFlow(list), s, launcher, store, handOff,
             clock = { testScheduler.currentTime }, entryTimeoutMs = 1500, bannerMs = 3500, reopenGraceMs = 5000,
         )
         runCurrent()
-        return Rig(c, launcher, store, s)
+        return Rig(c, launcher, store, s, handOff)
     }
-
-    @Before
-    fun reset() { GuardState.allowedExternalPackages = emptySet() }
 
     @Test
     fun `restores the last channel silently`() = runTest {
         val r = rig(last = 3)
         assertEquals(3, r.controller.current.value?.number)
         assertTrue(r.launcher.opened.isEmpty())
-        assertEquals(TvController.YOUTUBE_PACKAGES, GuardState.allowedExternalPackages)
+        assertEquals(TvController.YOUTUBE_PACKAGES, r.handOff.allowedExternalPackages)
     }
 
     @Test
@@ -91,7 +97,7 @@ class TvControllerTest {
         val r = rig(last = 2)
         r.controller.onAppVisible(true); r.controller.onAppVisible(false) // YouTube now in front
         assertTrue(r.controller.isExternalFront())
-        r.controller.onRemoteKey(GuardKeys.DIGIT_0 + 3)
+        r.controller.onRemoteKey(RemoteKey.digit(3))
         advanceTimeBy(1501)
         assertEquals(3, r.controller.current.value?.number)
         assertEquals(listOf(2, 3), r.launcher.opened)
@@ -102,10 +108,10 @@ class TvControllerTest {
     fun `channel up from youtube to a stream brings simple tv forward`() = runTest {
         val r = rig(last = 3)
         r.controller.onAppVisible(true); r.controller.onAppVisible(false)
-        r.controller.onRemoteKey(GuardKeys.CHANNEL_UP)
+        r.controller.onRemoteKey(RemoteKey.CHANNEL_UP)
         assertEquals(4, r.controller.current.value?.number)
         assertEquals(1, r.launcher.broughtToFront)
-        assertTrue(GuardState.allowedExternalPackages.isEmpty())
+        assertTrue(r.handOff.allowedExternalPackages.isEmpty())
         assertFalse(r.controller.isExternalFront())
     }
 
@@ -113,27 +119,27 @@ class TvControllerTest {
     fun `stream to youtube while on screen opens youtube without bouncing`() = runTest {
         val r = rig(last = 1)
         r.controller.onAppVisible(true)
-        r.controller.onRemoteKey(GuardKeys.DPAD_UP)
+        r.controller.onRemoteKey(RemoteKey.UP)
         assertEquals(listOf(2), r.launcher.opened)
         assertEquals(0, r.launcher.broughtToFront)
-        assertEquals(TvController.YOUTUBE_PACKAGES, GuardState.allowedExternalPackages)
+        assertEquals(TvController.YOUTUBE_PACKAGES, r.handOff.allowedExternalPackages)
     }
 
     @Test
     fun `failed youtube open falls back to the embed`() = runTest {
         val r = rig(last = 1, launcher = FakeLauncher(opens = false))
         r.controller.onAppVisible(true)
-        r.controller.onRemoteKey(GuardKeys.CHANNEL_UP)
+        r.controller.onRemoteKey(RemoteKey.CHANNEL_UP)
         assertTrue(r.controller.externalUnavailable.value)
         assertFalse(r.controller.usesExternalPlayer(r.controller.current.value))
-        assertTrue(GuardState.allowedExternalPackages.isEmpty())
+        assertTrue(r.handOff.allowedExternalPackages.isEmpty())
     }
 
     @Test
     fun `embedded mode never opens the youtube app`() = runTest {
         val r = rig(settings = AppSettings(), last = 1)
         r.controller.onAppVisible(true)
-        r.controller.onRemoteKey(GuardKeys.CHANNEL_UP)
+        r.controller.onRemoteKey(RemoteKey.CHANNEL_UP)
         assertEquals(2, r.controller.current.value?.number)
         assertTrue(r.launcher.opened.isEmpty())
     }
@@ -150,14 +156,14 @@ class TvControllerTest {
     @Test
     fun `home over youtube shows the banner and back cancels digits`() = runTest {
         val r = rig(last = 2)
-        r.controller.onRemoteKey(GuardKeys.HOME)
+        r.controller.onRemoteKey(RemoteKey.HOME)
         runCurrent()
         assertTrue(r.controller.bannerVisible.value)
         advanceTimeBy(3501); runCurrent()
         assertFalse(r.controller.bannerVisible.value)
 
-        r.controller.onRemoteKey(GuardKeys.DIGIT_0 + 4)
-        r.controller.onRemoteKey(GuardKeys.BACK)
+        r.controller.onRemoteKey(RemoteKey.digit(4))
+        r.controller.onRemoteKey(RemoteKey.BACK)
         advanceTimeBy(2000)
         assertEquals(2, r.controller.current.value?.number)
     }
@@ -166,7 +172,7 @@ class TvControllerTest {
     fun `switching remembers the channel`() = runTest {
         val r = rig(last = 1)
         r.controller.onAppVisible(true)
-        r.controller.onRemoteKey(GuardKeys.CHANNEL_DOWN)
+        r.controller.onRemoteKey(RemoteKey.CHANNEL_DOWN)
         assertEquals(4, r.store.value)
     }
 
@@ -200,12 +206,13 @@ class TvControllerTest {
         r.controller.onAppVisible(true)
         r.controller.toggleList()
         assertEquals(0, r.controller.listIndex.value)
-        r.controller.onListKey(GuardKeys.DPAD_UP) // wraps to the last channel
+        r.controller.onListKey(RemoteKey.UP) // wraps to the last channel
         assertEquals(3, r.controller.listIndex.value)
-        assertTrue(r.controller.onListKey(GuardKeys.DPAD_CENTER))
+        assertTrue(r.controller.onListKey(RemoteKey.OK))
         assertEquals(null, r.controller.listIndex.value)
         assertEquals(4, r.controller.current.value?.number)
-        assertFalse("volume is not the list's", r.controller.onListKey(GuardKeys.VOLUME_UP))
+        // Volume has no RemoteKey at all (RemoteKeysEquivalenceTest); MENU is a named key the list passes on.
+        assertFalse(r.controller.onListKey(RemoteKey.MENU), "menu is not the list's")
     }
 
     @Test
@@ -216,7 +223,7 @@ class TvControllerTest {
         r.controller.openList()
         advanceTimeBy(59_000)
         assertTrue(r.controller.isListOpen())
-        r.controller.onListKey(GuardKeys.DPAD_DOWN) // any key keeps it open longer
+        r.controller.onListKey(RemoteKey.DOWN) // any key keeps it open longer
         advanceTimeBy(59_000)
         assertTrue(r.controller.isListOpen())
         advanceTimeBy(1_001)
@@ -231,8 +238,8 @@ class TvControllerTest {
         r.controller.toggleList()
         assertEquals(1, r.launcher.broughtToFront)
         r.controller.onAppVisible(true)
-        assertTrue("youtube stays closed while the list is up", r.launcher.opened.isEmpty())
-        r.controller.onRemoteKey(GuardKeys.BACK)
+        assertTrue(r.launcher.opened.isEmpty(), "youtube stays closed while the list is up")
+        r.controller.onRemoteKey(RemoteKey.BACK)
         assertFalse(r.controller.isListOpen())
         assertEquals(listOf(2), r.launcher.opened)
     }
@@ -242,7 +249,7 @@ class TvControllerTest {
         val r = rig(last = 1)
         r.controller.onAppVisible(true)
         r.controller.openList()
-        r.controller.onRemoteKey(GuardKeys.DIGIT_0 + 4)
+        r.controller.onRemoteKey(RemoteKey.digit(4))
         assertFalse(r.controller.isListOpen())
         assertEquals("4", r.controller.tuner.pendingDigits.value)
         advanceTimeBy(1501)
@@ -253,11 +260,11 @@ class TvControllerTest {
     fun `a lone zero goes back to the previous channel and back again`() = runTest {
         val r = rig(last = 1)
         r.controller.onAppVisible(true)
-        r.controller.onRemoteKey(GuardKeys.DIGIT_0 + 4); advanceTimeBy(1501)
+        r.controller.onRemoteKey(RemoteKey.digit(4)); advanceTimeBy(1501)
         assertEquals(4, r.controller.current.value?.number)
-        r.controller.onRemoteKey(GuardKeys.DIGIT_0); advanceTimeBy(1501)
+        r.controller.onRemoteKey(RemoteKey.DIGIT_0); advanceTimeBy(1501)
         assertEquals(1, r.controller.current.value?.number)
-        r.controller.onRemoteKey(GuardKeys.DIGIT_0); advanceTimeBy(1501)
+        r.controller.onRemoteKey(RemoteKey.DIGIT_0); advanceTimeBy(1501)
         assertEquals(4, r.controller.current.value?.number)
         assertTrue(r.controller.previousChannel())
         assertEquals(1, r.controller.current.value?.number)
@@ -268,43 +275,43 @@ class TvControllerTest {
         val r = rig(last = 4)
         r.controller.onAppVisible(true)
         assertFalse(r.controller.previousChannel())
-        r.controller.onRemoteKey(GuardKeys.DIGIT_0); advanceTimeBy(1501)
+        r.controller.onRemoteKey(RemoteKey.DIGIT_0); advanceTimeBy(1501)
         assertEquals(1, r.controller.current.value?.number)
     }
 
     @Test
     fun `buttons get their jobs from the settings`() = runTest {
         val r = rig()
-        assertEquals(com.ielali.simpletv.guard.ButtonRoles.Role.CHANNEL_LIST, r.controller.roleOf(GuardKeys.GUIDE))
-        r.settings.value = r.settings.value.copy(listButtons = emptyList(), previousButtons = listOf(GuardKeys.BOOKMARK))
-        assertEquals(null, r.controller.roleOf(GuardKeys.GUIDE))
-        assertEquals(com.ielali.simpletv.guard.ButtonRoles.Role.PREVIOUS_CHANNEL, r.controller.roleOf(GuardKeys.BOOKMARK))
+        assertEquals(ButtonRoles.Role.CHANNEL_LIST, r.controller.roleOf(SavedKeyCodes.GUIDE))
+        r.settings.value = r.settings.value.copy(listButtons = emptyList(), previousButtons = listOf(BOOKMARK))
+        assertEquals(null, r.controller.roleOf(SavedKeyCodes.GUIDE))
+        assertEquals(ButtonRoles.Role.PREVIOUS_CHANNEL, r.controller.roleOf(BOOKMARK))
     }
 
     @Test
-    fun `ok while watching shows the banner and ends typed digits, never opens the list`() = runTest {
+    fun `ok while watching shows the banner and ends typed digits and never opens the list`() = runTest {
         val r = rig(last = 1)
         r.controller.onAppVisible(true)
-        r.controller.onRemoteKey(GuardKeys.DPAD_CENTER)
+        r.controller.onRemoteKey(RemoteKey.OK)
         runCurrent()
         assertFalse(r.controller.isListOpen())
         assertTrue(r.controller.bannerVisible.value)
-        r.controller.onRemoteKey(GuardKeys.DIGIT_0 + 4)
-        r.controller.onRemoteKey(GuardKeys.DPAD_CENTER)
+        r.controller.onRemoteKey(RemoteKey.digit(4))
+        r.controller.onRemoteKey(RemoteKey.OK)
         runCurrent()
         assertFalse(r.controller.isListOpen())
         assertEquals(4, r.controller.current.value?.number)
     }
 
     @Test
-    fun `left alone, the list closes and the channel that was on stays on`() = runTest {
+    fun `left alone the list closes and the channel that was on stays on`() = runTest {
         val r = rig(last = 1)
         r.controller.onAppVisible(true)
         r.controller.openList()
-        r.controller.onListKey(GuardKeys.DPAD_UP) // channel 4, a stream, in the preview window
+        r.controller.onListKey(RemoteKey.UP) // channel 4, a stream, in the preview window
         advanceTimeBy(60_001)
         assertFalse(r.controller.isListOpen())
-        assertEquals("only OK changes channel", 1, r.controller.current.value?.number)
+        assertEquals(1, r.controller.current.value?.number, "only OK changes channel")
     }
 
     @Test

@@ -21,6 +21,7 @@ import com.ielali.simpletv.data.SecretsStore
 import com.ielali.simpletv.data.ProviderRepository
 import com.ielali.simpletv.data.SettingsRepository
 import com.ielali.simpletv.guard.GuardSetup
+import com.ielali.simpletv.guard.GuardState
 import com.ielali.simpletv.guard.PickerReferenceStore
 import com.ielali.simpletv.tv.ExternalPlayer
 import com.ielali.simpletv.tv.PrefsLastChannelStore
@@ -104,7 +105,7 @@ class SimpleTvApp : Application() {
         providers = ProviderRepository(this)
         pickerReference = PickerReferenceStore(this)
         GuardSetup.ensureEnabledIfWanted(this, settings.current().guardEnabled)
-        tv = TvController(appScope, channels.channels, settings.settings, ExternalPlayer(this), PrefsLastChannelStore(this))
+        tv = TvController(appScope, channels.channels, settings.settings, ExternalPlayer(this), PrefsLastChannelStore(this), GuardState)
         secrets = SecretsStore(this)
         loader = ProviderLoader(HttpFetcher())
         catalogs = CatalogRepository(this)
