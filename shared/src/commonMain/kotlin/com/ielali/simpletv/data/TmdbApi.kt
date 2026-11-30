@@ -8,7 +8,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
-import java.net.URLEncoder
 
 /**
  * The Movie Database (TMDB) API v3: details with official ratings, trailers and cast, title search,
@@ -20,7 +19,7 @@ object TmdbApi {
     const val BASE = "https://api.themoviedb.org/3"
     private const val IMAGES = "https://image.tmdb.org/t/p/"
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
-    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+    private fun enc(s: String) = Portable.formEncode(s)
 
     /** A read access token is a JWT ("eyJ…"); anything else is treated as a v3 API key. */
     fun isToken(key: String) = key.trim().startsWith("eyJ")
@@ -122,7 +121,7 @@ object TmdbApi {
         .replace(Regex("""\s*[\[(][^\])]*[\])]\s*"""), " ")
         .replace(Regex("""\s+"""), " ").trim()
 
-    private fun normaliseTitle(s: String) = searchTitle(s).lowercase().replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim()
+    private fun normaliseTitle(s: String) = lettersAndNumbers(searchTitle(s).lowercase()).trim()
 
     fun parseCertList(body: String): Map<String, List<Cert>> {
         val o = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return emptyMap()

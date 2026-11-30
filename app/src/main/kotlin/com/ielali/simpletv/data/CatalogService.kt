@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.ZoneId
+import kotlinx.datetime.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -25,7 +25,7 @@ class CatalogService(
     private val repo: CatalogRepository,
     private val loader: ProviderLoader,
     private val clock: () -> Long = System::currentTimeMillis,
-    private val zone: () -> ZoneId = { ZoneId.systemDefault() },
+    private val zone: () -> TimeZone = { TimeZone.currentSystemDefault() },
 ) {
     private val running = ConcurrentHashMap.newKeySet<String>()
 

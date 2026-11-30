@@ -1,5 +1,7 @@
 package com.ielali.simpletv.youtube
 
+import com.ielali.simpletv.data.UriParts
+
 /**
  * Builds the HTML page loaded into a WebView for YOUTUBE channels.
  *
@@ -38,7 +40,7 @@ object YouTubeEmbed {
     fun handleOf(source: String): String? {
         val s = source.trim()
         if (handleRegex.matches(s)) return s
-        val url = runCatching { java.net.URI(s) }.getOrNull() ?: return null
+        val url = UriParts.parse(s) ?: return null
         if (url.host?.lowercase()?.endsWith("youtube.com") != true) return null
         val first = url.path?.split('/')?.getOrNull(1) ?: return null
         return first.takeIf { handleRegex.matches(it) }
@@ -49,7 +51,7 @@ object YouTubeEmbed {
         if (channelIdRegex.matches(s)) return Target.ChannelLive(s)
         if (videoIdRegex.matches(s)) return Target.Video(s)
         if (playlistIdRegex.matches(s)) return Target.Playlist(s)
-        val url = runCatching { java.net.URI(s) }.getOrNull() ?: return null
+        val url = UriParts.parse(s) ?: return null
         val host = url.host?.lowercase() ?: return null
         val path = url.path ?: ""
         val query = url.rawQuery?.split('&')?.mapNotNull {

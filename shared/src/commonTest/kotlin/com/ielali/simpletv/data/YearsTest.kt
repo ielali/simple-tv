@@ -1,10 +1,10 @@
 package com.ielali.simpletv.data
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.test.Test
 
 class YearsTest {
 
@@ -12,18 +12,18 @@ class YearsTest {
         CatalogItem(id = id, name = name, type = CatalogType.FILM, group = group, url = "http://x/$id.mp4", year = year)
 
     @Test
-    fun `a title's year comes from the catalog, its details, then its name`() {
+    fun `a title's year comes from the catalog its details then its name`() {
         assertEquals(2019, Years.of(film("1", "Heat", year = "2019-05-04")))
         assertEquals(1995, Years.of(film("1", "Heat"), FilmMeta("1", CatalogType.FILM, year = "1995")))
         assertEquals(1995, Years.of(film("1", "Heat (1995)")))
         assertEquals(1995, Years.of(film("1", "Heat - 1995")))
         assertEquals(2001, Years.of(film("1", "Ali [2001] HD")))
-        assertNull("a number inside the name is not a year", Years.of(film("1", "Film 2012 Part 2")))
+        assertNull(Years.of(film("1", "Film 2012 Part 2")), "a number inside the name is not a year")
         assertNull(Years.of(film("1", "Heat", year = "0")))
     }
 
     @Test
-    fun `ranges can be open at either end, and unknown years play unless left out`() {
+    fun `ranges can be open at either end and unknown years play unless left out`() {
         assertTrue(Years.inRange(1990, null, null))
         assertTrue(Years.inRange(1990, 1980, 1999))
         assertFalse(Years.inRange(2005, 1980, 1999))

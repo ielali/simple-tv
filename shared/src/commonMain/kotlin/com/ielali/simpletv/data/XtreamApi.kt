@@ -8,8 +8,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
-import java.net.URLEncoder
-import java.util.UUID
 
 /**
  * The Xtream Codes player API (`player_api.php`), which IPTV apps use. Many providers disable the
@@ -32,7 +30,7 @@ object XtreamApi {
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+    private fun enc(s: String) = Portable.formEncode(s)
 
     fun accountUrl(server: String, username: String, password: String): String =
         "${XtreamCodes.baseUrl(server)}/player_api.php?username=${enc(username.trim())}&password=${enc(password)}"
@@ -95,7 +93,7 @@ object XtreamApi {
             val categoryId = o["category_id"].asString()
             val order = o["num"].asInt() ?: Int.MAX_VALUE
             order to Channel(
-                id = UUID.randomUUID().toString(),
+                id = Portable.newId(),
                 number = 0,
                 name = name,
                 type = SourceType.STREAM,
@@ -179,7 +177,7 @@ object XtreamApi {
     private fun scoreOf(o: JsonObject): Double? =
         (o["rating"].asString()?.toDoubleOrNull()?.takeIf { it in 0.1..10.0 }
             ?: o["rating_5based"].asString()?.toDoubleOrNull()?.takeIf { it in 0.1..5.0 }?.times(2))
-            ?.let { Math.round(it * 10) / 10.0 }
+            ?.let { Portable.roundHalfUp(it * 10) / 10.0 }
 
     /** A unix time in seconds as the provider sends it, as epoch millis; nonsense is ignored. */
     private fun timeOf(s: String?): Long? = s?.trim()?.toLongOrNull()?.takeIf { it in 946_684_800L..4_102_444_800L }?.times(1000)

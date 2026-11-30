@@ -91,9 +91,14 @@ S4, 5 is A3, 5b is S5, 6 is A4, 7 is A5, 8 is A6.
 shared/                   Kotlin Multiplatform core for Android, iOS and tvOS (ADR-035, M1b). Same
                           packages as the app: a file listed below lives here, under
                           src/commonMain/kotlin/com/ielali/simpletv/, once it has moved; its tests
-                          are in src/commonTest/ (kotlin.test). Moved so far: data/Channel,
-                          data/TextClean, data/TvLanguage, player/TrackPicker, player/TuneTracker,
-                          tv/ChannelNavigator, tv/ChannelTuner
+                          are in src/commonTest/ (kotlin.test; JVM-only checks in
+                          src/androidUnitTest/). Moved so far: data/Channel, TextClean,
+                          TvLanguage, Catalog, CatalogQuery, CatalogSort, PlaylistQueue, Years,
+                          FilmMeta, M3uParser, Provider, ProviderImport, XtreamApi, TmdbApi,
+                          RefreshSchedule; player/TrackPicker, TuneTracker, PlaybackStats;
+                          tv/ChannelNavigator, ChannelTuner; youtube/YouTubeEmbed. Shared-only:
+                          data/Portable (stand-ins for JVM calls) and data/UriParts (java.net.URI
+                          on Android, PortableUriParser on Apple)
 app/src/main/kotlin/com/ielali/simpletv/
   SimpleTvApp.kt          Application: owns ChannelRepository and starts ConfigServer
   MainActivity.kt         Fullscreen activity; dispatchKeyEvent routes all remote keys to TvViewModel
@@ -203,6 +208,9 @@ docs/                                   Feasibility, architecture, decisions, ba
   `:shared` with two entry points, remote keys (Telly's own key names, not Android key codes) and
   touch actions; Compose and SwiftUI screens only draw its state. A macOS CI job keeps the Apple
   targets compiling.
+  Regex `\s`, `\w` and `\d` mean Unicode classes on the TV (Android's ICU) but ASCII on the JVM and
+  on Apple: where non-ASCII text matters (names, Arabic), spell the class out, as `TextClean` does.
+  A JVM call gets a stand-in in `Portable` with a parity test against the JVM in `androidUnitTest`.
 - **Unit tests compile against android.jar, not the full JDK.** JDK-only APIs such as
   `com.sun.net.httpserver` fail in CI even when a plain JVM run passes. Fake `TextFetcher` for HTTP
   logic; use `java.net.ServerSocket` when real sockets are needed (see `HttpFetcherTest`).

@@ -239,6 +239,9 @@ the handover's open questions for it (section 8) and records them in ADR-036.
   through Single App Mode on a supervised Apple TV, and the App Store's stance on IPTV players.
 - iPhone/iPad app (ADR-035): Full mode in SwiftUI over `:shared` with touch, plus "TVs at home"
   (find Telly TVs by Bonjour, open each one's setup page in the app, Play on TV). No Simple mode.
+- Shared core on Apple: audit the regexes in `:shared` for `\s`, `\w` and `\d`, which match
+  Unicode on the TV (ICU) but only ASCII on Apple (M1b moved them unchanged; `TextClean` already
+  spells its classes out). Before the Apple TV spike shows provider names.
 - Android phones and tablets: the iPhone app's screens in Compose over the same `:shared` core.
 - Shared translations: move on-screen strings out of Android `strings.xml` into a format both
   Android and Apple apps read, when the first Apple screen needs them.

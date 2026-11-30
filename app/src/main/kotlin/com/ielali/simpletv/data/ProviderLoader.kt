@@ -231,7 +231,7 @@ class ProviderLoader(private val fetcher: TextFetcher) {
         fun accountProblem(account: XtreamApi.Account, nowEpochSeconds: Long = System.currentTimeMillis() / 1000): String? = when {
             !account.authenticated -> "The provider did not accept this username and password."
             !account.active -> "The provider says this account is ${account.status}. Contact the provider."
-            account.expiresAt != null && account.expiresAt < nowEpochSeconds ->
+            (account.expiresAt ?: Long.MAX_VALUE) < nowEpochSeconds ->
                 "This subscription has expired. Renew it with the provider."
             else -> null
         }
