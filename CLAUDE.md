@@ -96,7 +96,9 @@ shared/                   Kotlin Multiplatform core for Android, iOS and tvOS (A
                           TvLanguage, Catalog, CatalogQuery, CatalogSort, PlaylistQueue, Years,
                           FilmMeta, M3uParser, Provider, ProviderImport, XtreamApi, TmdbApi,
                           RefreshSchedule; player/TrackPicker, TuneTracker, PlaybackStats;
-                          tv/ChannelNavigator, ChannelTuner; youtube/YouTubeEmbed. Shared-only:
+                          tv/ChannelNavigator, ChannelTuner; youtube/YouTubeEmbed, YouTubeAccount, YouTubeLookup;
+                          data/HttpFetcher (HttpURLConnection on Android, KtorTransport on Apple),
+                          FetchErrors, ProviderLoader, TmdbClient. Shared-only:
                           data/Portable (stand-ins for JVM calls) and data/UriParts (java.net.URI
                           on Android, PortableUriParser on Apple)
 app/src/main/kotlin/com/ielali/simpletv/

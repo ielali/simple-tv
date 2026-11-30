@@ -1141,6 +1141,15 @@ Moving the code (M1b) settled how a JVM call is replaced without changing the TV
   `URI` accepts host names the JDK's refuses.
 - Where the answer is plain arithmetic or a standard encoding, one common stand-in in `Portable`
   replaces the call, with a parity test against the JVM.
+- HTTP: on the TV, `HttpFetcher` is `HttpURLConnection` as before (`UrlConnectionTransport`), so
+  its requests cannot change; Ktor on Android's engine re-implements that stack and differed in
+  ways that mattered (credentials kept across a redirect to another server, repeated query keys
+  regrouped, POST redirects, retries). Apple uses `KtorTransport` on the Darwin engine, which
+  follows Android's rules: the caller's headers only, the query as written, same-protocol
+  redirects up to 20 with Authorization dropped on leaving the server, POST 300 to 303 as a GET,
+  bodies as UTF-8, every failure an IOException. `HttpFetcherParityTest` runs KtorTransport on
+  Android's engine against the TV's fetcher on every build. Switching the TV to Ktor later is
+  possible, behind a setting tried on the Kogan first.
 - Numbers the code writes for itself (times, ids, log lines) use ASCII digits whatever the system
   locale. The refresh time used `"%02d"`, which wrote Arabic-Indic digits under an Arabic system
   locale and then failed to parse; it no longer does.

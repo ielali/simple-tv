@@ -1,31 +1,22 @@
 package com.ielali.simpletv.data
 
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.android.Android
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
-/** One HTTP GET's outcome. Non-2xx responses are results, not exceptions, so callers can explain them. */
-data class HttpResult(val code: Int, val body: String) {
-    val ok: Boolean get() = code in 200..299
-}
+internal actual fun platformTransport(connectTimeoutMs: Int, readTimeoutMs: Int): HttpTransport =
+    UrlConnectionTransport(connectTimeoutMs, readTimeoutMs)
 
-/** Fetches text over HTTP. An interface so provider loading can be tested against fakes or a local server. */
-fun interface TextFetcher {
-    /** Throws [IOException] only when the server cannot be reached at all. */
-    fun get(url: String, headers: Map<String, String>): HttpResult
-}
-
-/** Sends a form POST (OAuth sign-in). Credentials go in the body, never in the address. */
-fun interface FormPoster {
-    fun post(url: String, form: Map<String, String>, headers: Map<String, String>): HttpResult
-}
-
-class HttpFetcher(
-    private val connectTimeoutMs: Int = 10_000,
-    private val readTimeoutMs: Int = 45_000,
-) : TextFetcher, FormPoster {
+/** The TV's HTTP stack since before M1b, unchanged: HttpURLConnection. */
+class UrlConnectionTransport(
+    private val connectTimeoutMs: Int,
+    private val readTimeoutMs: Int,
+) : HttpTransport {
     override fun post(url: String, form: Map<String, String>, headers: Map<String, String>): HttpResult {
-        val body = form.entries.joinToString("&") { java.net.URLEncoder.encode(it.key, "UTF-8") + "=" + java.net.URLEncoder.encode(it.value, "UTF-8") }
+        val body = form.entries.joinToString("&") { URLEncoder.encode(it.key, "UTF-8") + "=" + URLEncoder.encode(it.value, "UTF-8") }
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = connectTimeoutMs
             readTimeout = readTimeoutMs
@@ -44,6 +35,7 @@ class HttpFetcher(
         }
     }
 
+    /** Throws [IOException] only when the server cannot be reached at all. */
     override fun get(url: String, headers: Map<String, String>): HttpResult {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = connectTimeoutMs
@@ -61,3 +53,24 @@ class HttpFetcher(
         }
     }
 }
+
+/**
+ * A Ktor client on Android's engine, for testing [KtorTransport] here (and for a later, opt-in
+ * switch of the TV).
+ */
+fun androidKtorClient(connectTimeoutMs: Int, readTimeoutMs: Int): HttpClient = HttpClient(Android) {
+    engine {
+        connectTimeout = connectTimeoutMs
+        socketTimeout = readTimeoutMs
+        // Ktor turns caching off, which adds Cache-Control and Pragma headers HttpURLConnection never sent.
+        requestConfig = { useCaches = defaultUseCaches }
+    }
+}
+
+/** What HttpURLConnection sends by itself: "Dalvik/…" on the TV, "Java/…" on a desktop JVM. */
+fun androidDefaultUserAgent(): String = System.getProperty("http.agent") ?: ("Java/" + System.getProperty("java.version"))
+
+/** HttpURLConnection's own exceptions are already what FetchErrors reads. */
+internal actual fun platformNetworkError(e: Throwable): Throwable = e
+
+internal actual fun <T> blockingIo(block: suspend () -> T): T = kotlinx.coroutines.runBlocking { block() }

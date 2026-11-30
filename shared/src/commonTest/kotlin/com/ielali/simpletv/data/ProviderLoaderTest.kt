@@ -1,11 +1,9 @@
 package com.ielali.simpletv.data
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
-import org.junit.Test
-import java.net.ConnectException
-import java.net.URI
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlin.test.Test
 
 /**
  * Runs ProviderLoader against an in-memory fake Xtream panel. (Android unit tests compile against
@@ -43,9 +41,9 @@ class ProviderLoaderTest {
 
     /** Routes like the real panel; "unreachable" host throws like a refused connection. */
     private val panel = TextFetcher { url, headers ->
-        val uri = URI(url)
-        if (uri.host == "unreachable.test") throw ConnectException("Connection refused")
-        val target = uri.rawPath + (uri.rawQuery?.let { "?$it" } ?: "")
+        val uri = requireNotNull(UriParts.parse(url))
+        if (uri.host == "unreachable.test") throw okio.IOException("Connection refused")
+        val target = (uri.path ?: "") + (uri.rawQuery?.let { "?$it" } ?: "")
         val ua = headers["User-Agent"]
         requests += target to ua
         val (code, body) = when {
@@ -72,7 +70,7 @@ class ProviderLoaderTest {
     private fun load(p: Provider) = ProviderLoader(panel).load(p)
 
     @Test
-    fun `xtream api import names, groups and orders channels`() {
+    fun `xtream api import names groups and orders channels`() {
         val r = load(xtream()) as ProviderLoader.Result.Loaded
         assertEquals("Xtream API", r.source)
         assertEquals(listOf("News 24", "Sport 1", "Mystery"), r.channels.map { it.name })
@@ -95,7 +93,7 @@ class ProviderLoaderTest {
     fun `wrong login is explained without trying further`() {
         accountBody = """{"user_info":{"auth":0}}"""
         val r = load(xtream()) as ProviderLoader.Result.Failed
-        assertTrue(r.message, r.message.contains("did not accept this username and password"))
+        assertTrue(r.message.contains("did not accept this username and password"), r.message)
         assertFalse(requests.any { it.first.startsWith("/get.php") })
     }
 
@@ -127,7 +125,7 @@ class ProviderLoaderTest {
     fun `nothing available gives a clear message with no credentials in it`() {
         apiEnabled = false; playlistEnabled = false
         val r = load(xtream()) as ProviderLoader.Result.Failed
-        assertTrue(r.message, r.message.contains("HTTP 404"))
+        assertTrue(r.message.contains("HTTP 404"), r.message)
         assertFalse(r.message.contains("s3cret"))
         assertFalse(r.message.contains("user"))
     }
@@ -136,7 +134,7 @@ class ProviderLoaderTest {
     fun `unreachable server is reported as such`() {
         val closed = Provider(id = "p", name = "P", url = "http://unreachable.test:8080", username = "user", password = "pw")
         val r = load(closed) as ProviderLoader.Result.Failed
-        assertTrue(r.message, r.message.contains("could not be reached"))
+        assertTrue(r.message.contains("could not be reached"), r.message)
     }
 
     @Test
@@ -153,7 +151,7 @@ class ProviderLoaderTest {
     }
 
     @Test
-    fun `catalog holds live channels, films and series with ids and categories`() {
+    fun `catalog holds live channels films and series with ids and categories`() {
         val r = ProviderLoader(panel).loadCatalog(xtream(), now = 1000) as ProviderLoader.CatalogResult.Loaded
         val c = r.catalog
         assertEquals(listOf("101", "202", "303"), c.of(CatalogType.LIVE).map { it.id })

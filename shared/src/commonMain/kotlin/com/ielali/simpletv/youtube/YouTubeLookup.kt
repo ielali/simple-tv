@@ -1,5 +1,7 @@
 package com.ielali.simpletv.youtube
 
+import com.ielali.simpletv.data.Portable
+
 import com.ielali.simpletv.data.TextFetcher
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -7,8 +9,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import java.io.IOException
-import java.net.URLEncoder
+import okio.IOException
 
 /**
  * Preview for "Add from YouTube" (ADR-014). Video and live links use YouTube's public oEmbed endpoint,
@@ -66,7 +67,7 @@ class YouTubeLookup(private val fetcher: TextFetcher) {
     /** A playlist's name from oEmbed (no key); with the key, also how many videos and its picture. */
     private fun playlist(target: YouTubeEmbed.Target.Playlist, apiKey: String?): Result {
         val page = "https://www.youtube.com/playlist?list=${target.listId}"
-        val o = (get("https://www.youtube.com/oembed?format=json&url=" + URLEncoder.encode(page, "UTF-8"), null) as? Lookup.Ok)?.value?.let(::obj)
+        val o = (get("https://www.youtube.com/oembed?format=json&url=" + Portable.formEncode(page), null) as? Lookup.Ok)?.value?.let(::obj)
         var preview = Preview(
             source = YouTubeEmbed.playlistSource(target.listId, target.startVideo, target.shuffle), kind = "playlist",
             title = o.str("title"), thumbnail = o.str("thumbnail_url"), author = o.str("author_name"),
@@ -95,7 +96,7 @@ class YouTubeLookup(private val fetcher: TextFetcher) {
 
     private fun video(id: String, apiKey: String?): Result {
         val watch = "https://www.youtube.com/watch?v=$id"
-        val oembed = get("https://www.youtube.com/oembed?format=json&url=" + URLEncoder.encode(watch, "UTF-8"), null)
+        val oembed = get("https://www.youtube.com/oembed?format=json&url=" + Portable.formEncode(watch), null)
         val o = (oembed as? Lookup.Ok)?.value?.let(::obj)
         var preview = Preview(
             source = watch, kind = "video",
@@ -177,7 +178,7 @@ class YouTubeLookup(private val fetcher: TextFetcher) {
     } catch (e: IOException) { null }
 
     private fun channelIdForHandle(handle: String, apiKey: String): Lookup<String?> =
-        when (val r = get("$API/channels?part=id&forHandle=" + URLEncoder.encode(handle, "UTF-8"), apiKey)) {
+        when (val r = get("$API/channels?part=id&forHandle=" + Portable.formEncode(handle), apiKey)) {
             is Lookup.Fail -> r
             is Lookup.Ok -> Lookup.Ok(((obj(r.value)?.get("items") as? JsonArray)?.firstOrNull() as? JsonObject).str("id"))
         }

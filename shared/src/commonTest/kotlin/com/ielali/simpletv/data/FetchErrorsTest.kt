@@ -1,9 +1,8 @@
 package com.ielali.simpletv.data
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
-import org.junit.Test
-import java.net.UnknownHostException
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.test.Test
 
 class FetchErrorsTest {
 
@@ -22,6 +21,6 @@ class FetchErrorsTest {
         assertTrue(FetchErrors.forHttp(403).contains("username and password"))
         assertTrue(FetchErrors.forHttp(404).contains("M3U link"))
         assertTrue(FetchErrors.forHttp(503).contains("Try again later"))
-        assertTrue(FetchErrors.forNetwork(UnknownHostException("x")).contains("could not be found"))
+        assertTrue(FetchErrors.forNetwork(HostNotFoundException("x")).contains("could not be found"))
     }
 }

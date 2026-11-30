@@ -3,11 +3,11 @@ package com.ielali.simpletv.data
 import com.ielali.simpletv.youtube.YouTubeEmbed
 import com.ielali.simpletv.youtube.YouTubeLookup
 import com.ielali.simpletv.youtube.YouTubeLookup.Result
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.test.Test
 
 class YouTubeLookupTest {
 
@@ -53,7 +53,7 @@ class YouTubeLookupTest {
     }
 
     @Test
-    fun `handles need a key, then resolve to the channel`() {
+    fun `handles need a key then resolve to the channel`() {
         assertEquals(YouTubeLookup.NEEDS_KEY, (lookup.preview("@skynews", null) as Result.Problem).code)
         val p = (lookup.preview("https://www.youtube.com/@skynews", "k") as Result.Found).preview
         assertEquals(channelId, p.source)
@@ -61,7 +61,7 @@ class YouTubeLookupTest {
     }
 
     @Test
-    fun `the key travels in a header, never in the address`() {
+    fun `the key travels in a header never in the address`() {
         lookup.preview(channelId, "secret-key")
         val api = seen.filter { it.first.contains("googleapis") }
         assertTrue(api.isNotEmpty())
@@ -85,7 +85,7 @@ class YouTubeLookupTest {
     }
 
     @Test
-    fun `playlist links preview with their name, and the number of videos with a key`() {
+    fun `playlist links preview with their name and the number of videos with a key`() {
         val link = "https://www.youtube.com/watch?v=PbL-BAeRDMQ&list=PLVVfonyXVJI3lLAOb1_wDrgBonbhI6gEK"
         val bare = (lookup.preview(link, null) as Result.Found).preview
         assertEquals("playlist", bare.kind)
@@ -100,7 +100,7 @@ class YouTubeLookupTest {
     }
 
     @Test
-    fun `channel pictures for live channels, videos and playlists, batched`() {
+    fun `channel pictures for live channels videos and playlists batched`() {
         val calls = mutableListOf<String>()
         val api = TextFetcher { url, headers ->
             calls += url
@@ -122,7 +122,7 @@ class YouTubeLookupTest {
             mapOf("Authorization" to "Bearer t"),
         )
         assertEquals(mapOf("live" to "http://i/a800.jpg", "vid" to "http://i/b.jpg", "list" to "http://i/a800.jpg"), pics)
-        assertEquals("one call per kind", 3, calls.size)
+        assertEquals(3, calls.size, "one call per kind")
         assertTrue(calls.last().contains("id=UCa,UCgone,UCb") || calls.last().contains("UCa") && calls.last().contains("UCb"))
     }
 }
