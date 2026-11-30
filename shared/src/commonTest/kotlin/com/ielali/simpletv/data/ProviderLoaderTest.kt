@@ -1,6 +1,7 @@
 package com.ielali.simpletv.data
 
 import kotlin.test.assertEquals
+import kotlinx.coroutines.test.runTest
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.test.Test
@@ -67,10 +68,10 @@ class ProviderLoaderTest {
     private fun xtream(password: String = "s3cret!") =
         Provider(id = "p", name = "P", kind = ProviderKind.XTREAM, url = base, username = "user", password = password)
 
-    private fun load(p: Provider) = ProviderLoader(panel).load(p)
+    private suspend fun load(p: Provider) = ProviderLoader(panel).load(p)
 
     @Test
-    fun `xtream api import names groups and orders channels`() {
+    fun `xtream api import names groups and orders channels`() = runTest {
         val r = load(xtream()) as ProviderLoader.Result.Loaded
         assertEquals("Xtream API", r.source)
         assertEquals(listOf("News 24", "Sport 1", "Mystery"), r.channels.map { it.name })
@@ -83,14 +84,14 @@ class ProviderLoaderTest {
     }
 
     @Test
-    fun `ts is used when the account does not allow hls`() {
+    fun `ts is used when the account does not allow hls`() = runTest {
         accountBody = """{"user_info":{"auth":"1","status":"Active","allowed_output_formats":["ts"]}}"""
         val r = load(xtream()) as ProviderLoader.Result.Loaded
         assertTrue(r.channels[0].url.endsWith(".ts"))
     }
 
     @Test
-    fun `wrong login is explained without trying further`() {
+    fun `wrong login is explained without trying further`() = runTest {
         accountBody = """{"user_info":{"auth":0}}"""
         val r = load(xtream()) as ProviderLoader.Result.Failed
         assertTrue(r.message.contains("did not accept this username and password"), r.message)
@@ -98,7 +99,7 @@ class ProviderLoaderTest {
     }
 
     @Test
-    fun `expired or disabled accounts are explained`() {
+    fun `expired or disabled accounts are explained`() = runTest {
         accountBody = """{"user_info":{"auth":1,"status":"Active","exp_date":"1000"}}"""
         assertTrue((load(xtream()) as ProviderLoader.Result.Failed).message.contains("expired"))
         accountBody = """{"user_info":{"auth":1,"status":"Banned"}}"""
@@ -106,7 +107,7 @@ class ProviderLoaderTest {
     }
 
     @Test
-    fun `falls back to the playlist when the api is disabled`() {
+    fun `falls back to the playlist when the api is disabled`() = runTest {
         apiEnabled = false
         val r = load(xtream()) as ProviderLoader.Result.Loaded
         assertEquals("M3U playlist", r.source)
@@ -114,7 +115,7 @@ class ProviderLoaderTest {
     }
 
     @Test
-    fun `retries with a player user agent and keeps it for playback`() {
+    fun `retries with a player user agent and keeps it for playback`() = runTest {
         refuseUserAgent = ProviderLoader.DEFAULT_USER_AGENT
         val r = load(xtream()) as ProviderLoader.Result.Loaded
         assertEquals("Xtream API", r.source)
@@ -122,7 +123,7 @@ class ProviderLoaderTest {
     }
 
     @Test
-    fun `nothing available gives a clear message with no credentials in it`() {
+    fun `nothing available gives a clear message with no credentials in it`() = runTest {
         apiEnabled = false; playlistEnabled = false
         val r = load(xtream()) as ProviderLoader.Result.Failed
         assertTrue(r.message.contains("HTTP 404"), r.message)
@@ -131,27 +132,27 @@ class ProviderLoaderTest {
     }
 
     @Test
-    fun `unreachable server is reported as such`() {
+    fun `unreachable server is reported as such`() = runTest {
         val closed = Provider(id = "p", name = "P", url = "http://unreachable.test:8080", username = "user", password = "pw")
         val r = load(closed) as ProviderLoader.Result.Failed
         assertTrue(r.message.contains("could not be reached"), r.message)
     }
 
     @Test
-    fun `m3u provider link works`() {
+    fun `m3u provider link works`() = runTest {
         val m3u = Provider(id = "m", name = "M", kind = ProviderKind.M3U, url = "$base/list.m3u")
         val r = load(m3u) as ProviderLoader.Result.Loaded
         assertEquals(1, r.channels.size)
     }
 
     @Test
-    fun `groups are counted largest first with uncategorised last among equals`() {
+    fun `groups are counted largest first with uncategorised last among equals`() = runTest {
         val chs = listOf("A", "B", "B", null).mapIndexed { i, g -> Channel(id = "$i", number = 0, name = "$i", url = "u", group = g) }
         assertEquals(listOf("B" to 2, "" to 1, "A" to 1), ProviderLoader.groups(chs))
     }
 
     @Test
-    fun `catalog holds live channels films and series with ids and categories`() {
+    fun `catalog holds live channels films and series with ids and categories`() = runTest {
         val r = ProviderLoader(panel).loadCatalog(xtream(), now = 1000) as ProviderLoader.CatalogResult.Loaded
         val c = r.catalog
         assertEquals(listOf("101", "202", "303"), c.of(CatalogType.LIVE).map { it.id })
@@ -167,14 +168,14 @@ class ProviderLoaderTest {
     }
 
     @Test
-    fun `episodes come back in season and episode order`() {
+    fun `episodes come back in season and episode order`() = runTest {
         val eps = ProviderLoader(panel).loadEpisodes(xtream(), "77")!!
         assertEquals(listOf("801", "802", "902"), eps.map { it.id })
         assertEquals(30, eps.first().minutes)
     }
 
     @Test
-    fun `playlist-only providers get live channels and no films`() {
+    fun `playlist-only providers get live channels and no films`() = runTest {
         apiEnabled = false
         val r = ProviderLoader(panel).loadCatalog(xtream()) as ProviderLoader.CatalogResult.Loaded
         assertEquals(1, r.catalog.of(CatalogType.LIVE).size)
@@ -183,14 +184,14 @@ class ProviderLoaderTest {
     }
 
     @Test
-    fun `identify-as override is tried first`() {
+    fun `identify-as override is tried first`() = runTest {
         val p = xtream().copy(userAgent = "MyPlayer/1.0")
         ProviderLoader(panel).load(p)
         assertEquals("MyPlayer/1.0", requests.first().second)
     }
 
     @Test
-    fun `test connection reports the account or the problem`() {
+    fun `test connection reports the account or the problem`() = runTest {
         val ok = ProviderLoader(panel).test(xtream()) as ProviderLoader.Result.Loaded
         assertEquals(4102444800L, ok.account?.expiresAt)
         accountBody = """{"user_info":{"auth":0}}"""

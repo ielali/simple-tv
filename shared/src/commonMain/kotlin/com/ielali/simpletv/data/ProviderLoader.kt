@@ -26,7 +26,7 @@ class ProviderLoader(private val fetcher: TextFetcher) {
         data class Failed(val message: String) : Result
     }
 
-    fun load(provider: Provider): Result = when (provider.kind) {
+    suspend fun load(provider: Provider): Result = when (provider.kind) {
         ProviderKind.XTREAM -> loadXtream(provider)
         ProviderKind.M3U -> loadPlaylist(provider, provider.playlistUrl(), provider.authHeaders())
             .let { it.result ?: Result.Failed(it.failure ?: GENERIC) }
@@ -41,7 +41,7 @@ class ProviderLoader(private val fetcher: TextFetcher) {
      * The whole offer for the catalog cache: live channels (as [load]) plus, when the provider has the
      * Xtream API, its films and series. Films or series failing to load never fails the refresh.
      */
-    fun loadCatalog(provider: Provider, now: Long = kotlinx.datetime.Clock.System.now().toEpochMilliseconds()): CatalogResult {
+    suspend fun loadCatalog(provider: Provider, now: Long = kotlinx.datetime.Clock.System.now().toEpochMilliseconds()): CatalogResult {
         val live = when (val r = load(provider)) {
             is Result.Failed -> return CatalogResult.Failed(r.message)
             is Result.Loaded -> r
@@ -65,12 +65,12 @@ class ProviderLoader(private val fetcher: TextFetcher) {
         return CatalogResult.Loaded(Catalog(provider.id, now, live.source, liveItems + extra, live.guideUrl), live.account)
     }
 
-    private fun loadVodAndSeries(provider: Provider, ua: String): List<CatalogItem> {
+    private suspend fun loadVodAndSeries(provider: Provider, ua: String): List<CatalogItem> {
         val server = provider.url
         val user = provider.username.orEmpty()
         val pass = provider.password.orEmpty()
         val headers = mapOf("User-Agent" to ua)
-        fun get(url: String): String? = try {
+        suspend fun get(url: String): String? = try {
             fetcher.get(url, headers).takeIf { it.ok }?.body
         } catch (e: IOException) { null }
         val films = get(XtreamApi.vodStreamsUrl(server, user, pass))?.let { body ->
@@ -86,7 +86,7 @@ class ProviderLoader(private val fetcher: TextFetcher) {
     }
 
     /** Episodes of a series, fetched on demand when a series channel is created or played. */
-    fun loadEpisodes(provider: Provider, seriesId: String, ua: String? = null): List<Episode>? {
+    suspend fun loadEpisodes(provider: Provider, seriesId: String, ua: String? = null): List<Episode>? {
         val agent = ua ?: agentsFor(provider).first()
         return try {
             fetcher.get(
@@ -99,7 +99,7 @@ class ProviderLoader(private val fetcher: TextFetcher) {
     }
 
     /** The provider's own details for a film or series (Xtream only); null when it has none. */
-    fun loadInfo(provider: Provider, type: CatalogType, itemId: String, ua: String? = null, now: Long = kotlinx.datetime.Clock.System.now().toEpochMilliseconds()): FilmMeta? {
+    suspend fun loadInfo(provider: Provider, type: CatalogType, itemId: String, ua: String? = null, now: Long = kotlinx.datetime.Clock.System.now().toEpochMilliseconds()): FilmMeta? {
         if (provider.kind != ProviderKind.XTREAM) return null
         val user = provider.username.orEmpty(); val pass = provider.password.orEmpty()
         val url = if (type == CatalogType.SERIES) XtreamApi.seriesInfoUrl(provider.url, user, pass, itemId)
@@ -113,7 +113,7 @@ class ProviderLoader(private val fetcher: TextFetcher) {
     }
 
     /** "Test connection": the account check alone, in plain words. */
-    fun test(provider: Provider): Result = when (provider.kind) {
+    suspend fun test(provider: Provider): Result = when (provider.kind) {
         ProviderKind.M3U -> load(provider)
         ProviderKind.XTREAM -> {
             val user = provider.username.orEmpty()
@@ -142,7 +142,7 @@ class ProviderLoader(private val fetcher: TextFetcher) {
         }
     }
 
-    private fun loadXtream(provider: Provider): Result {
+    private suspend fun loadXtream(provider: Provider): Result {
         val server = provider.url
         val user = provider.username.orEmpty()
         val pass = provider.password.orEmpty()
@@ -172,7 +172,7 @@ class ProviderLoader(private val fetcher: TextFetcher) {
         return Result.Failed(failure ?: GENERIC)
     }
 
-    private fun loadApiStreams(server: String, user: String, pass: String, account: XtreamApi.Account, ua: String): Result? {
+    private suspend fun loadApiStreams(server: String, user: String, pass: String, account: XtreamApi.Account, ua: String): Result? {
         val headers = mapOf("User-Agent" to ua)
         return try {
             val streams = fetcher.get(XtreamApi.liveStreamsUrl(server, user, pass), headers)
@@ -188,7 +188,7 @@ class ProviderLoader(private val fetcher: TextFetcher) {
 
     private data class Attempt(val result: Result.Loaded?, val failure: String?)
 
-    private fun loadPlaylist(provider: Provider, url: String, headers: Map<String, String>, ua: String? = null): Attempt {
+    private suspend fun loadPlaylist(provider: Provider, url: String, headers: Map<String, String>, ua: String? = null): Attempt {
         val agents = if (ua != null) listOf(ua) else agentsFor(provider)
         var failure: String? = null
         for (agent in agents) {

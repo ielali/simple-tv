@@ -49,7 +49,7 @@ class YouTubeAccount(private val fetcher: TextFetcher, private val poster: FormP
     private fun JsonElement?.str(): String? = (this as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
     private fun bearer(token: String) = mapOf("Authorization" to "Bearer $token", "Accept" to "application/json")
 
-    fun start(clientId: String): Outcome<DeviceCode> = call {
+    suspend fun start(clientId: String): Outcome<DeviceCode> = call {
         val r = poster.post(DEVICE_URL, mapOf("client_id" to clientId.trim(), "scope" to SCOPE), emptyMap())
         val o = obj(r.body)
         if (!r.ok || o == null) return@call Outcome.Problem(googleError(o, r.code))
@@ -63,7 +63,7 @@ class YouTubeAccount(private val fetcher: TextFetcher, private val poster: FormP
         Outcome.Ok(dc)
     }
 
-    fun poll(clientId: String, secret: String, deviceCode: String): Poll = try {
+    suspend fun poll(clientId: String, secret: String, deviceCode: String): Poll = try {
         val r = poster.post(
             TOKEN_URL,
             mapOf("client_id" to clientId.trim(), "client_secret" to secret.trim(), "device_code" to deviceCode,
@@ -92,7 +92,7 @@ class YouTubeAccount(private val fetcher: TextFetcher, private val poster: FormP
         "If you pressed Cancel, press Connect to try again."
 
     /** A fresh access token from the stored refresh token; [Outcome.Problem.signedOut] when Google revoked it. */
-    fun refresh(clientId: String, secret: String, refreshToken: String): Outcome<Pair<String, Int>> = call {
+    suspend fun refresh(clientId: String, secret: String, refreshToken: String): Outcome<Pair<String, Int>> = call {
         val r = poster.post(TOKEN_URL, mapOf("client_id" to clientId.trim(), "client_secret" to secret.trim(),
             "refresh_token" to refreshToken, "grant_type" to "refresh_token"), emptyMap())
         val o = obj(r.body)
@@ -104,12 +104,18 @@ class YouTubeAccount(private val fetcher: TextFetcher, private val poster: FormP
         }
     }
 
-    fun revoke(token: String) {
-        runCatching { poster.post(REVOKE_URL, mapOf("token" to token), emptyMap()) }
+    /** Best effort: a failure to reach Google is ignored, a cancellation is not. */
+    suspend fun revoke(token: String) {
+        try {
+            poster.post(REVOKE_URL, mapOf("token" to token), emptyMap())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
     }
 
     /** The signed-in account's channel name ("Connected as …"). */
-    fun accountName(access: String): Outcome<String> = call {
+    suspend fun accountName(access: String): Outcome<String> = call {
         val r = fetcher.get("$API/channels?part=snippet&mine=true", bearer(access))
         val items = (obj(r.body)?.get("items") as? JsonArray).orEmpty()
         if (!r.ok) return@call apiProblem(r)
@@ -117,7 +123,7 @@ class YouTubeAccount(private val fetcher: TextFetcher, private val poster: FormP
     }
 
     /** Every subscription, alphabetically, up to [max]. */
-    fun subscriptions(access: String, max: Int = 500): Outcome<List<SubChannel>> = call {
+    suspend fun subscriptions(access: String, max: Int = 500): Outcome<List<SubChannel>> = call {
         val out = ArrayList<SubChannel>()
         var page: String? = null
         do {
@@ -137,7 +143,7 @@ class YouTubeAccount(private val fetcher: TextFetcher, private val poster: FormP
     }
 
     /** Each channel's uploads playlist, 50 channels per call (1 quota unit each). */
-    fun uploadsPlaylists(access: String, channelIds: List<String>): Outcome<Map<String, String>> = call {
+    suspend fun uploadsPlaylists(access: String, channelIds: List<String>): Outcome<Map<String, String>> = call {
         val out = HashMap<String, String>()
         for (batch in channelIds.chunked(50)) {
             val r = fetcher.get("$API/channels?part=contentDetails&maxResults=50&id=${enc(batch.joinToString(","))}", bearer(access))
@@ -153,7 +159,7 @@ class YouTubeAccount(private val fetcher: TextFetcher, private val poster: FormP
     }
 
     /** The latest few videos of one uploads playlist (1 unit). */
-    fun latestVideos(access: String, playlistId: String, max: Int = 3): Outcome<List<String>> = call {
+    suspend fun latestVideos(access: String, playlistId: String, max: Int = 3): Outcome<List<String>> = call {
         val r = fetcher.get("$API/playlistItems?part=contentDetails&maxResults=$max&playlistId=${enc(playlistId)}", bearer(access))
         if (r.code == 404) return@call Outcome.Ok(emptyList())
         if (!r.ok) return@call apiProblem(r)
@@ -161,7 +167,7 @@ class YouTubeAccount(private val fetcher: TextFetcher, private val poster: FormP
     }
 
     /** Which of these videos are live right now, 50 per call (1 unit each). */
-    fun liveNow(access: String, videoIds: List<String>): Outcome<List<LiveVideo>> = call {
+    suspend fun liveNow(access: String, videoIds: List<String>): Outcome<List<LiveVideo>> = call {
         val out = ArrayList<LiveVideo>()
         for (batch in videoIds.distinct().chunked(50)) {
             val r = fetcher.get("$API/videos?part=snippet&maxResults=50&id=${enc(batch.joinToString(","))}", bearer(access))

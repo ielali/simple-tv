@@ -1,6 +1,7 @@
 package com.ielali.simpletv.data
 
 import org.junit.Assert.assertEquals
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -37,7 +38,7 @@ class HttpFetcherTest {
     }
 
     @Test
-    fun `returns body and sends headers on success`() {
+    fun `returns body and sends headers on success`() = runBlocking<Unit> {
         val seen = mutableListOf<String>()
         val port = serveOnce("200 OK", "#EXTM3U", seen)
         val r = HttpFetcher(2_000, 5_000).get("http://127.0.0.1:$port/list.m3u", mapOf("User-Agent" to "UA-test"))
@@ -47,7 +48,7 @@ class HttpFetcherTest {
     }
 
     @Test
-    fun `error statuses are results, not exceptions`() {
+    fun `error statuses are results, not exceptions`() = runBlocking<Unit> {
         val port = serveOnce("403 Forbidden", "blocked", mutableListOf())
         val r = HttpFetcher(2_000, 5_000).get("http://127.0.0.1:$port/get.php", emptyMap())
         assertFalse(r.ok)
@@ -56,7 +57,7 @@ class HttpFetcherTest {
     }
 
     @Test(expected = IOException::class)
-    fun `unreachable servers throw`() {
+    fun `unreachable servers throw`() = runBlocking<Unit> {
         val free = ServerSocket(0).use { it.localPort } // closed again: nothing listens there
         HttpFetcher(1_000, 1_000).get("http://127.0.0.1:$free/", emptyMap())
     }

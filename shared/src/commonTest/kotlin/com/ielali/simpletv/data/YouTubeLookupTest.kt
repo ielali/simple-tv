@@ -1,6 +1,7 @@
 package com.ielali.simpletv.data
 
 import com.ielali.simpletv.youtube.YouTubeEmbed
+import kotlinx.coroutines.test.runTest
 import com.ielali.simpletv.youtube.YouTubeLookup
 import com.ielali.simpletv.youtube.YouTubeLookup.Result
 import kotlin.test.assertEquals
@@ -34,7 +35,7 @@ class YouTubeLookupTest {
     private val channelId = "UCoMdktPbSTixAyNGwb-UYkQ"
 
     @Test
-    fun `video links preview without a key`() {
+    fun `video links preview without a key`() = runTest {
         val p = (lookup.preview("https://youtu.be/dQw4w9WgXcQ", null) as Result.Found).preview
         assertEquals("Morning news", p.title)
         assertEquals("https://www.youtube.com/watch?v=dQw4w9WgXcQ", p.source)
@@ -43,7 +44,7 @@ class YouTubeLookupTest {
     }
 
     @Test
-    fun `channel ids work without a key and get name and live state with one`() {
+    fun `channel ids work without a key and get name and live state with one`() = runTest {
         val bare = (lookup.preview(channelId, null) as Result.Found).preview
         assertEquals(channelId to null, bare.source to bare.title)
         val full = (lookup.preview(channelId, "k") as Result.Found).preview
@@ -53,7 +54,7 @@ class YouTubeLookupTest {
     }
 
     @Test
-    fun `handles need a key then resolve to the channel`() {
+    fun `handles need a key then resolve to the channel`() = runTest {
         assertEquals(YouTubeLookup.NEEDS_KEY, (lookup.preview("@skynews", null) as Result.Problem).code)
         val p = (lookup.preview("https://www.youtube.com/@skynews", "k") as Result.Found).preview
         assertEquals(channelId, p.source)
@@ -61,7 +62,7 @@ class YouTubeLookupTest {
     }
 
     @Test
-    fun `the key travels in a header never in the address`() {
+    fun `the key travels in a header never in the address`() = runTest {
         lookup.preview(channelId, "secret-key")
         val api = seen.filter { it.first.contains("googleapis") }
         assertTrue(api.isNotEmpty())
@@ -69,7 +70,7 @@ class YouTubeLookupTest {
     }
 
     @Test
-    fun `key and quota problems are explained`() {
+    fun `key and quota problems are explained`() = runTest {
         keyOk = false
         assertEquals(YouTubeLookup.KEY_REJECTED, (lookup.preview(channelId, "bad") as Result.Problem).code)
         keyOk = true; quota = true
@@ -79,13 +80,13 @@ class YouTubeLookupTest {
     }
 
     @Test
-    fun `garbage is rejected kindly`() {
+    fun `garbage is rejected kindly`() = runTest {
         assertEquals(YouTubeLookup.INVALID, (lookup.preview("hello world", null) as Result.Problem).code)
         assertEquals(YouTubeLookup.INVALID, (lookup.preview(" ", null) as Result.Problem).code)
     }
 
     @Test
-    fun `playlist links preview with their name and the number of videos with a key`() {
+    fun `playlist links preview with their name and the number of videos with a key`() = runTest {
         val link = "https://www.youtube.com/watch?v=PbL-BAeRDMQ&list=PLVVfonyXVJI3lLAOb1_wDrgBonbhI6gEK"
         val bare = (lookup.preview(link, null) as Result.Found).preview
         assertEquals("playlist", bare.kind)
@@ -100,7 +101,7 @@ class YouTubeLookupTest {
     }
 
     @Test
-    fun `channel pictures for live channels videos and playlists batched`() {
+    fun `channel pictures for live channels videos and playlists batched`() = runTest {
         val calls = mutableListOf<String>()
         val api = TextFetcher { url, headers ->
             calls += url

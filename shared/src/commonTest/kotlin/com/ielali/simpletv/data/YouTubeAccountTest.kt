@@ -1,6 +1,7 @@
 package com.ielali.simpletv.data
 
 import com.ielali.simpletv.youtube.YouTubeAccount
+import kotlinx.coroutines.test.runTest
 import com.ielali.simpletv.youtube.YouTubeAccount.Outcome
 import com.ielali.simpletv.youtube.YouTubeAccount.Poll
 import kotlin.test.assertEquals
@@ -41,7 +42,7 @@ class YouTubeAccountTest {
     )
 
     @Test
-    fun `device sign-in asks for read-only YouTube and waits for the phone`() {
+    fun `device sign-in asks for read-only YouTube and waits for the phone`() = runTest {
         val dc = (google.start("client") as Outcome.Ok).value
         assertEquals("ABCD-EFGH", dc.userCode)
         assertEquals(YouTubeAccount.SCOPE, posts.single().second["scope"])
@@ -55,13 +56,13 @@ class YouTubeAccountTest {
     }
 
     @Test
-    fun `a revoked refresh token means signed out`() {
+    fun `a revoked refresh token means signed out`() = runTest {
         val r = google.refresh("client", "secret", "rt") as Outcome.Problem
         assertTrue(r.signedOut)
     }
 
     @Test
-    fun `subscriptions follow pages and calls carry the token in a header`() {
+    fun `subscriptions follow pages and calls carry the token in a header`() = runTest {
         val subs = (google.subscriptions("at") as Outcome.Ok).value
         assertEquals(listOf("Sky News", "Al Jazeera"), subs.map { it.title })
         assertEquals("https://i/sky.jpg", subs[0].thumbnail)
@@ -69,7 +70,7 @@ class YouTubeAccountTest {
     }
 
     @Test
-    fun `live now comes from the uploads playlist and the videos' live state`() {
+    fun `live now comes from the uploads playlist and the videos' live state`() = runTest {
         val ups = (google.uploadsPlaylists("at", listOf("UCsky")) as Outcome.Ok).value
         assertEquals("UUsky", ups["UCsky"])
         val vids = (google.latestVideos("at", "UUsky") as Outcome.Ok).value
@@ -78,5 +79,13 @@ class YouTubeAccountTest {
         assertEquals("Sky News Live", live.single().title)
         assertFalse(gets.any { it.first.contains("/search") }) // the expensive search call is never used
         assertEquals("Margaret", (google.accountName("at") as Outcome.Ok).value)
+    }
+
+    @Test
+    fun `revoking ignores network failures but not cancellation`() = runTest {
+        val failing = YouTubeAccount(TextFetcher { _, _ -> HttpResult(200, "{}") }, FormPoster { _, _, _ -> throw okio.IOException("offline") })
+        failing.revoke("t")
+        val cancelled = YouTubeAccount(TextFetcher { _, _ -> HttpResult(200, "{}") }, FormPoster { _, _, _ -> throw kotlinx.coroutines.CancellationException("stop") })
+        kotlin.test.assertFailsWith<kotlinx.coroutines.CancellationException> { cancelled.revoke("t") }
     }
 }

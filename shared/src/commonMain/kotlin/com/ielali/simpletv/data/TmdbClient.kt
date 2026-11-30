@@ -10,7 +10,7 @@ class TmdbClient(private val fetcher: TextFetcher) {
         data class Problem(val message: String) : Check
     }
 
-    fun check(key: String): Check {
+    suspend fun check(key: String): Check {
         if (key.isBlank()) return Check.Problem("Paste the key from your TMDB account.")
         return try {
             val r = fetcher.get(TmdbApi.checkUrl(key), TmdbApi.headers(key))
@@ -26,7 +26,7 @@ class TmdbClient(private val fetcher: TextFetcher) {
     }
 
     /** Adds TMDB's details to [meta]: by the provider's TMDB id, else by searching title and year. */
-    fun enrich(meta: FilmMeta, title: String, key: String, now: Long): FilmMeta {
+    suspend fun enrich(meta: FilmMeta, title: String, key: String, now: Long): FilmMeta {
         return try {
             val id = meta.tmdbId?.let { it to "id" } ?: search(meta.type, title, meta.year, key)?.let { it to "title" }
                 ?: return meta.copy(tmdbAt = now)
@@ -40,7 +40,7 @@ class TmdbClient(private val fetcher: TextFetcher) {
         }
     }
 
-    private fun search(type: CatalogType, title: String, year: String?, key: String): Long? {
+    private suspend fun search(type: CatalogType, title: String, year: String?, key: String): Long? {
         val clean = TmdbApi.searchTitle(title)
         if (clean.isBlank()) return null
         val r = fetcher.get(TmdbApi.searchUrl(type, clean, year, key), TmdbApi.headers(key))
@@ -50,7 +50,7 @@ class TmdbClient(private val fetcher: TextFetcher) {
                 .takeIf { it.ok }?.let { TmdbApi.parseSearch(it.body, clean, year) } else null
     }
 
-    fun certLists(key: String, now: Long): CertLists? = try {
+    suspend fun certLists(key: String, now: Long): CertLists? = try {
         val m = fetcher.get(TmdbApi.certListUrl(CatalogType.FILM, key), TmdbApi.headers(key))
         val t = fetcher.get(TmdbApi.certListUrl(CatalogType.SERIES, key), TmdbApi.headers(key))
         if (m.ok && t.ok) CertLists(TmdbApi.parseCertList(m.body), TmdbApi.parseCertList(t.body), now) else null

@@ -10,12 +10,15 @@ import java.net.URLEncoder
 internal actual fun platformTransport(connectTimeoutMs: Int, readTimeoutMs: Int): HttpTransport =
     UrlConnectionTransport(connectTimeoutMs, readTimeoutMs)
 
-/** The TV's HTTP stack since before M1b, unchanged: HttpURLConnection. */
+/**
+ * The TV's HTTP stack since before M1b, unchanged: HttpURLConnection. Its methods suspend only in
+ * name: they block the caller's thread as they always have, which is an IO thread at every call site.
+ */
 class UrlConnectionTransport(
     private val connectTimeoutMs: Int,
     private val readTimeoutMs: Int,
 ) : HttpTransport {
-    override fun post(url: String, form: Map<String, String>, headers: Map<String, String>): HttpResult {
+    override suspend fun post(url: String, form: Map<String, String>, headers: Map<String, String>): HttpResult {
         val body = form.entries.joinToString("&") { URLEncoder.encode(it.key, "UTF-8") + "=" + URLEncoder.encode(it.value, "UTF-8") }
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = connectTimeoutMs
@@ -36,7 +39,7 @@ class UrlConnectionTransport(
     }
 
     /** Throws [IOException] only when the server cannot be reached at all. */
-    override fun get(url: String, headers: Map<String, String>): HttpResult {
+    override suspend fun get(url: String, headers: Map<String, String>): HttpResult {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = connectTimeoutMs
             readTimeout = readTimeoutMs
@@ -72,10 +75,3 @@ fun androidDefaultUserAgent(): String = System.getProperty("http.agent") ?: ("Ja
 
 /** HttpURLConnection's own exceptions are already what FetchErrors reads. */
 internal actual fun platformNetworkError(e: Throwable): Throwable = e
-
-internal actual fun <T> blockingIo(block: suspend () -> T): T = try {
-    kotlinx.coroutines.runBlocking { block() }
-} catch (e: InterruptedException) {
-    Thread.currentThread().interrupt()
-    throw java.io.InterruptedIOException(e.message)
-}

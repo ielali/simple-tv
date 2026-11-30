@@ -43,7 +43,7 @@ class YouTubeLookup(private val fetcher: TextFetcher) {
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun preview(input: String, apiKey: String?): Result {
+    suspend fun preview(input: String, apiKey: String?): Result {
         val trimmed = input.trim()
         if (trimmed.isEmpty()) return problem(INVALID, "Paste a YouTube link or a channel ID.")
         YouTubeEmbed.handleOf(trimmed)?.let { handle ->
@@ -65,7 +65,7 @@ class YouTubeLookup(private val fetcher: TextFetcher) {
     }
 
     /** A playlist's name from oEmbed (no key); with the key, also how many videos and its picture. */
-    private fun playlist(target: YouTubeEmbed.Target.Playlist, apiKey: String?): Result {
+    private suspend fun playlist(target: YouTubeEmbed.Target.Playlist, apiKey: String?): Result {
         val page = "https://www.youtube.com/playlist?list=${target.listId}"
         val o = (get("https://www.youtube.com/oembed?format=json&url=" + Portable.formEncode(page), null) as? Lookup.Ok)?.value?.let(::obj)
         var preview = Preview(
@@ -94,7 +94,7 @@ class YouTubeLookup(private val fetcher: TextFetcher) {
         return Result.Found(preview)
     }
 
-    private fun video(id: String, apiKey: String?): Result {
+    private suspend fun video(id: String, apiKey: String?): Result {
         val watch = "https://www.youtube.com/watch?v=$id"
         val oembed = get("https://www.youtube.com/oembed?format=json&url=" + Portable.formEncode(watch), null)
         val o = (oembed as? Lookup.Ok)?.value?.let(::obj)
@@ -123,7 +123,7 @@ class YouTubeLookup(private val fetcher: TextFetcher) {
         return Result.Found(preview)
     }
 
-    private fun channel(id: String, apiKey: String?): Result {
+    private suspend fun channel(id: String, apiKey: String?): Result {
         if (apiKey.isNullOrBlank()) return Result.Found(Preview(source = id, kind = "channel", channelId = id))
         val snippet = when (val r = get("$API/channels?part=snippet&id=$id", apiKey)) {
             is Lookup.Fail -> return r.problem
@@ -144,10 +144,10 @@ class YouTubeLookup(private val fetcher: TextFetcher) {
      * 50 ids per call at 1 quota unit each. [auth] is the API key header or the signed-in account's
      * bearer token. Returns lineup channel id -> picture address; failures just leave channels out.
      */
-    fun pictures(targets: Map<String, YouTubeEmbed.Target>, auth: Map<String, String>): Map<String, String> {
+    suspend fun pictures(targets: Map<String, YouTubeEmbed.Target>, auth: Map<String, String>): Map<String, String> {
         val owner = HashMap<String, String>() // lineup id -> YouTube channel id
         targets.forEach { (id, t) -> if (t is YouTubeEmbed.Target.ChannelLive) owner[id] = t.channelId }
-        fun owners(kind: String, ids: Map<String, String>) {
+        suspend fun owners(kind: String, ids: Map<String, String>) {
             ids.values.distinct().chunked(50).forEach { chunk ->
                 val body = getWith("$API/$kind?part=snippet&id=" + chunk.joinToString(","), auth) ?: return@forEach
                 val byId = (obj(body)?.get("items") as? JsonArray).orEmpty().mapNotNull { el ->
@@ -173,11 +173,11 @@ class YouTubeLookup(private val fetcher: TextFetcher) {
         return owner.mapNotNull { (lineupId, ch) -> pic[ch]?.let { lineupId to it } }.toMap()
     }
 
-    private fun getWith(url: String, auth: Map<String, String>): String? = try {
+    private suspend fun getWith(url: String, auth: Map<String, String>): String? = try {
         fetcher.get(url, auth + ("User-Agent" to "Telly/1 (Android TV)")).takeIf { it.ok }?.body
     } catch (e: IOException) { null }
 
-    private fun channelIdForHandle(handle: String, apiKey: String): Lookup<String?> =
+    private suspend fun channelIdForHandle(handle: String, apiKey: String): Lookup<String?> =
         when (val r = get("$API/channels?part=id&forHandle=" + Portable.formEncode(handle), apiKey)) {
             is Lookup.Fail -> r
             is Lookup.Ok -> Lookup.Ok(((obj(r.value)?.get("items") as? JsonArray)?.firstOrNull() as? JsonObject).str("id"))
@@ -188,7 +188,7 @@ class YouTubeLookup(private val fetcher: TextFetcher) {
         data class Fail(val problem: Result.Problem) : Lookup<Nothing>
     }
 
-    private fun get(url: String, apiKey: String?): Lookup<String> {
+    private suspend fun get(url: String, apiKey: String?): Lookup<String> {
         val headers = buildMap {
             put("User-Agent", "SimpleTV/0.1 (Android TV)")
             if (!apiKey.isNullOrBlank()) put("X-Goog-Api-Key", apiKey)

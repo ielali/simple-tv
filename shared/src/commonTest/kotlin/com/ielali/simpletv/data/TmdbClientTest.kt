@@ -1,6 +1,7 @@
 package com.ielali.simpletv.data
 
 import kotlin.test.assertEquals
+import kotlinx.coroutines.test.runTest
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -17,7 +18,7 @@ class TmdbClientTest {
         "credits":{"cast":[{"name":"James Stewart"}],"crew":[{"job":"Director","name":"Henry Koster"}]}}"""
 
     @Test
-    fun `read access tokens go in the header older keys in the query and never in logs`() {
+    fun `read access tokens go in the header older keys in the query and never in logs`() = runTest {
         val token = "eyJhbGciOiJIUzI1NiJ9.abc.def"
         assertEquals("Bearer $token", TmdbApi.headers(token)["Authorization"])
         assertFalse(TmdbApi.movieUrl(1, token).contains("api_key"))
@@ -27,7 +28,7 @@ class TmdbClientTest {
     }
 
     @Test
-    fun `client finds the film by title when the provider gave no TMDB id`() {
+    fun `client finds the film by title when the provider gave no TMDB id`() = runTest {
         val seen = mutableListOf<String>()
         val tmdb = TmdbClient(TextFetcher { url, _ ->
             seen += url

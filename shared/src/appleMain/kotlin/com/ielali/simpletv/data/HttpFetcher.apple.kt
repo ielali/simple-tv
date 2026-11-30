@@ -4,7 +4,6 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.darwin.Darwin
 import io.ktor.client.engine.darwin.DarwinHttpRequestException
 import io.ktor.client.engine.darwin.KtorNSURLSessionDelegate
-import kotlinx.coroutines.runBlocking
 import okio.IOException
 import platform.Foundation.NSHTTPCookieAcceptPolicy
 import platform.Foundation.NSOperationQueue
@@ -21,7 +20,7 @@ private val transports = io.ktor.util.collections.ConcurrentMap<Int, HttpTranspo
 private const val USER_AGENT = "Telly"
 
 /**
- * NSURLSession on a delegate queue of its own: the blocking callers must never wait on the queue
+ * NSURLSession on a delegate queue of its own: callers must never wait on the queue
  * that delivers their answer. NSURLSession has no separate connect timeout; the read timeout
  * (time without data) covers both.
  */
@@ -49,5 +48,3 @@ internal actual fun platformNetworkError(e: Throwable): Throwable = when {
     }
     else -> e
 }
-
-internal actual fun <T> blockingIo(block: suspend () -> T): T = runBlocking { block() }
