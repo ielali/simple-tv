@@ -209,7 +209,7 @@ object GuideMatch {
     /** "AU: Seven HD (Sydney)" -> "7"; "ABC TV Sydney" -> "abc". */
     fun normalise(name: String): String {
         var s = name.lowercase().replace(brackets, " ").replace(prefix, "")
-        s = s.replace(Regex("""[^\p{L}\p{N}+]+"""), " ").trim()
+        s = lettersAndNumbers(s, keep = "+").trim() // Kotlin/Native has no \p{N}: see LettersAndNumbers
         val words = s.split(' ').filter { it.isNotEmpty() && it !in qualityWords && it !in regionWords }
         val joined = words.joinToString(" ")
         return aliases[joined] ?: joined
@@ -276,7 +276,7 @@ object Base64Lite {
 
     fun decode(s: String): ByteArray? {
         val clean = s.trimEnd('=')
-        val out = ByteArray(clean.length * 6 / 8)
+        val out = ByteArray((clean.length.toLong() * 6 / 8).toInt())
         var n = 0
         var buf = 0; var bits = 0
         for (c in clean) {

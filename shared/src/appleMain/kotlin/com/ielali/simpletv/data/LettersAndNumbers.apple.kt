@@ -7,15 +7,15 @@ private val numbers = setOf(CharCategory.DECIMAL_DIGIT_NUMBER, CharCategory.LETT
  * kept as a letter: Kotlin has no common code-point category, and those in film titles are letters
  * far more often than not.
  */
-internal actual fun lettersAndNumbers(s: String): String {
+internal actual fun lettersAndNumbers(s: String, keep: String): String {
     val out = StringBuilder(s.length)
     var gap = false
     var i = 0
     while (i < s.length) {
         val c = s[i]
         val pair = c.isHighSurrogate() && i + 1 < s.length && s[i + 1].isLowSurrogate()
-        val keep = pair || c.isLetter() || c.category in numbers
-        if (keep) {
+        val kept = pair || c.isLetter() || c.category in numbers || c in keep
+        if (kept) {
             out.append(c); if (pair) out.append(s[i + 1]); gap = false
         } else if (!gap) {
             out.append(' '); gap = true

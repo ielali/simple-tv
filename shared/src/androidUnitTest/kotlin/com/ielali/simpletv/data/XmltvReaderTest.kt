@@ -86,8 +86,8 @@ class XmltvReaderTest {
         return out
     }
 
-    private val from = 1795960800000L // 2026-11-24 06:00 UTC
-    private val to = 1796083200000L // 2026-11-26 00:00 UTC
+    private val from = 1795500000000L // 2026-11-24 06:00 UTC
+    private val to = 1795651200000L // 2026-11-26 00:00 UTC
 
     @Test
     fun `reads the same as the TV's reader did`() {

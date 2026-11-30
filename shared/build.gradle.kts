@@ -41,7 +41,7 @@ kotlin {
         }
         getByName("androidUnitTest").dependencies {
             // A real XmlPullParser for the TV guide reader's tests (Android provides its own at run time).
-            implementation("net.sf.kxml:kxml2:2.3.0")
+            implementation(libs.kxml2)
         }
     }
 }
