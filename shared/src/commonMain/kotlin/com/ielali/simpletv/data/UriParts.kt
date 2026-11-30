@@ -34,9 +34,11 @@ object PortableUriParser {
     // RFC 3986 appendix B, with the scheme optional as java.net.URI allows.
     private val shape = Regex("^(?:([a-zA-Z][a-zA-Z0-9+.-]*):)?(?://([^/?#]*))?([^?#]*)(?:\\?([^#]*))?(?:#(.*))?$")
     private const val ILLEGAL = " \"<>\\^`{|}"
+    private val ipv6Zone = Regex("%[^\\]]*\\]")
 
     fun parse(s: String): UriParts? {
-        if (s.isEmpty() || s.any { it in ILLEGAL || it.code < 0x20 || it.code == 0x7F }) return null
+        if (s.isEmpty()) return UriParts(null, null, -1, "", null) // a relative address with an empty path
+        if (s.any { it in ILLEGAL || it.code < 0x20 || it.code == 0x7F }) return null
         val m = shape.matchEntire(s) ?: return null
         val scheme = m.groups[1]?.value
         val authority = m.groups[2]?.value
@@ -50,15 +52,18 @@ object PortableUriParser {
         // Brackets belong to an IPv6 host; a path may not hold them, a query or fragment may.
         if ('[' in path || ']' in path) return null
         if (!percentsValid(path) || !percentsValid(query) || !percentsValid(fragment)) return null
+        if (fragment != null && '#' in fragment) return null
         var host: String? = null
         var portNumber = -1
         if (authority != null) {
             if (authority.isEmpty()) {
                 if (scheme != null && path.isEmpty()) return null
             } else {
+                // An IPv6 literal URI cannot read, or a bad %XX outside an IPv6 zone, is refused outright.
+                if (authority.substringAfter('@').startsWith("[") && !isIpv6Literal(authority.substringAfter('@').substringBefore(']') + "]")) return null
+                if (!percentsValid(authority.replace(ipv6Zone, "]"))) return null
                 val server = server(authority)
                 if (server != null) { host = server.first; portNumber = server.second }
-                else if (!percentsValid(authority)) return null
             }
         }
         return UriParts(scheme, host, portNumber, decode(path), query)
@@ -94,9 +99,13 @@ object PortableUriParser {
 
     private fun isAlnum(c: Char) = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9'
 
-    /** Labels of letters, digits, `_` and inner dashes, as Android's URI reads a host name. */
+    /**
+     * Labels of letters, digits, `_` and inner dashes, as Android's URI reads a host name. Only digits
+     * and dots must be an IPv4 address.
+     */
     private fun isHostName(h: String): Boolean {
         if (h.isEmpty()) return false
+        if (h.all { it in '0'..'9' || it == '.' }) return isIpv4(h)
         return h.removeSuffix(".").split('.').all { l ->
             l.isNotEmpty() && l.first() != '-' && l.last() != '-' && l.all { isAlnum(it) || it == '-' || it == '_' }
         }
@@ -108,8 +117,30 @@ object PortableUriParser {
         val inner = h.substring(1, h.length - 1)
         val address = inner.substringBefore('%')
         val zone = inner.substringAfter('%', "")
-        if (':' !in address || !address.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' }) return false
+        if (!isIpv6(address)) return false
         return '%' !in inner || (zone.isNotEmpty() && zone.all { isAlnum(it) || it == '_' || it == '-' || it == '.' })
+    }
+
+    private fun isIpv4(h: String): Boolean {
+        val parts = h.split('.')
+        return parts.size == 4 && parts.all { p -> p.length in 1..3 && p.all { it in '0'..'9' } && p.toInt() <= 255 }
+    }
+
+    /** Eight groups of 1 to 4 hex digits, one `::` standing for missing ones, optionally ending in IPv4. */
+    private fun isIpv6(a: String): Boolean {
+        if (a.count { it == ':' } < 2) return false
+        val doubles = Regex("::").findAll(a).count()
+        if (doubles > 1 || ":::" in a) return false
+        val groups = a.split(':').let { all -> if (doubles == 1) all.filter { it.isNotEmpty() } else all }
+        var count = 0
+        for ((i, g) in groups.withIndex()) {
+            when {
+                i == groups.lastIndex && '.' in g -> { if (!isIpv4(g)) return false; count += 2 }
+                g.length in 1..4 && g.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' } -> count++
+                else -> return false
+            }
+        }
+        return if (doubles == 1) count < 8 else count == 8
     }
 
     private fun percentsValid(s: String?): Boolean {

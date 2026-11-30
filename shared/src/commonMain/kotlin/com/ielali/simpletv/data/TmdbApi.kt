@@ -121,20 +121,7 @@ object TmdbApi {
         .replace(Regex("""\s*[\[(][^\])]*[\])]\s*"""), " ")
         .replace(Regex("""\s+"""), " ").trim()
 
-    /**
-     * Letters and numbers only, every other run as one space. Spelled out because Kotlin/Native's
-     * regex has no \p{N}; the categories are the ones \p{L} and \p{N} named on the TV.
-     */
-    private fun normaliseTitle(s: String): String {
-        val out = StringBuilder()
-        var gap = false
-        for (c in searchTitle(s).lowercase()) {
-            if (c.isLetter() || c.category in NUMBERS) { out.append(c); gap = false } else if (!gap) { out.append(' '); gap = true }
-        }
-        return out.toString().trim()
-    }
-
-    private val NUMBERS = setOf(CharCategory.DECIMAL_DIGIT_NUMBER, CharCategory.LETTER_NUMBER, CharCategory.OTHER_NUMBER)
+    private fun normaliseTitle(s: String) = lettersAndNumbers(searchTitle(s).lowercase()).trim()
 
     fun parseCertList(body: String): Map<String, List<Cert>> {
         val o = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return emptyMap()

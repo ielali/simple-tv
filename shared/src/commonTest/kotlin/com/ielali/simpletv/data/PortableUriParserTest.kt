@@ -44,8 +44,24 @@ class PortableUriParserTest {
     }
 
     @Test
+    fun `an empty address is a relative one with an empty path`() {
+        assertEquals(UriParts(null, null, -1, "", null), p(""))
+    }
+
+    @Test
+    fun `malformed addresses get what android gives them`() {
+        assertNull(p("http://192.168.1.999:8080/get.php")?.host)
+        assertEquals("192.168.1.20", p("http://192.168.1.20:8080/get.php")?.host)
+        assertEquals("[2001:db8::1]", p("http://[2001:db8::1]:8080/get.php")?.host)
+        assertEquals("[::ffff:192.168.1.20]", p("http://[::ffff:192.168.1.20]/")?.host)
+        assertNull(p("http://[2001:db8:1]:8080/get.php"))
+        assertNull(p("http://u:100%off@iptv.lan:8080/get.php"))
+        assertNull(p("https://www.youtube.com/watch?v=dQw4w9WgXcQ#part#next"))
+    }
+
+    @Test
     fun `addresses URI refuses`() {
-        for (bad in listOf("", "http://", "http:", "http://bad host/", "http://host/%zz", "http://host/{x}",
+        for (bad in listOf("http://", "http:", "http://bad host/", "http://host/%zz", "http://host/{x}",
             "https://www.youtube.com/@name/[abc]", "http://host/a|b", "http://h/\u0001")) {
             assertNull(p(bad), bad)
         }

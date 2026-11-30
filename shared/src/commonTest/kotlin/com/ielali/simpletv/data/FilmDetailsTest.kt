@@ -143,6 +143,16 @@ class FilmDetailsTest {
     }
 
     @Test
+    fun `title matching keeps arabic and characters beyond the basic plane`() {
+        val wide = "A \uD840\uDC00 B"
+        val body = """{"results":[{"id":1,"title":"A B","release_date":"2001-01-01"},{"id":2,"title":"$wide","release_date":"2001-01-01"}]}"""
+        assertEquals(2L, TmdbApi.parseSearch(body, wide, "2001"))
+        assertEquals(1L, TmdbApi.parseSearch(body, "A B", "2001"))
+        val arabic = """{"results":[{"id":5,"title":"\u0627\u0644\u0631\u0633\u0627\u0644\u0629","release_date":"1976-01-01"}]}"""
+        assertEquals(5L, TmdbApi.parseSearch(arabic, "AR | \u0627\u0644\u0631\u0633\u0627\u0644\u0629: (1976)", "1976"))
+    }
+
+    @Test
     fun `rating lists are sorted by strength`() {
         val body = """{"certifications":{"AU":[{"certification":"M","meaning":"Mature","order":3},{"certification":"G","meaning":"General","order":1}],"XX":[]}}"""
         val l = TmdbApi.parseCertList(body)

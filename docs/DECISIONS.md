@@ -1133,6 +1133,18 @@ SwiftUI); writing the Apple apps natively in Swift from scratch (the catalog, gu
 and queue logic would be written and tested twice); a Simple mode for touch screens (a different
 product, kept for later if ever).
 
+Moving the code (M1b) settled how a JVM call is replaced without changing the TV:
+- Where Android's own implementation decides the answer and a copy could drift, the shared code
+  declares an `expect` and Android's `actual` keeps the old call (`java.net.URI` in `UriParts`, the
+  `\p{L}\p{N}` regex in `lettersAndNumbers`). Apple gets a hand-written version tested against
+  Android's answers. Android's own classes are the reference, not the desktop JDK's: Android's
+  `URI` accepts host names the JDK's refuses.
+- Where the answer is plain arithmetic or a standard encoding, one common stand-in in `Portable`
+  replaces the call, with a parity test against the JVM.
+- Numbers the code writes for itself (times, ids, log lines) use ASCII digits whatever the system
+  locale. The refresh time used `"%02d"`, which wrote Arabic-Indic digits under an Arabic system
+  locale and then failed to parse; it no longer does.
+
 ## ADR-036 Full mode's design: a tab row, one focus look, video in its own window
 
 Context: Claude Design answered the Full mode brief with three directions (a drawer with rails, pill

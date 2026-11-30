@@ -22,5 +22,9 @@ class UriCallersAppleTest {
         assertNull(YouTubeEmbed.parse("https://one@two@youtube.com/watch?v=abcdefghijk"))
         assertNull(YouTubeEmbed.parse("https://youtube.com:2147483648/watch?v=abcdefghijk"))
         assertNull(YouTubeEmbed.handleOf("https://www.youtube.com/@name/[abc]"))
+        assertEquals("http://null", XtreamCodes.baseUrl("http://192.168.1.999:8080/get.php"))
+        assertEquals("http://[2001:db8:1]:8080/get.php", XtreamCodes.baseUrl("http://[2001:db8:1]:8080/get.php"))
+        assertEquals("http://u:100%off@iptv.lan:8080/get.php", XtreamCodes.baseUrl("http://u:100%off@iptv.lan:8080/get.php"))
+        assertNull(YouTubeEmbed.parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ#part#next"))
     }
 }
