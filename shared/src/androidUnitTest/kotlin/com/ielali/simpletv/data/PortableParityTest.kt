@@ -87,4 +87,11 @@ class PortableParityTest {
         assertEquals(UUID.fromString(id).toString(), id)
         assertTrue(Portable.newId() != id)
     }
+
+    @Test
+    fun `now is the JVM's own clock`() {
+        val before = System.currentTimeMillis()
+        val now = Portable.nowMillis()
+        assertTrue(now >= before && now - before < 1_000, "$before $now")
+    }
 }

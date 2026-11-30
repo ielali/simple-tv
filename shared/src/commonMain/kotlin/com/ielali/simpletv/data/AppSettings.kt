@@ -53,5 +53,13 @@ data class AppSettings(
     /** Free TV guides (preset ids) and guide links to use; null = the default for the TV's region. */
     val guideSources: List<String>? = null,
     /** How long the page's preview player plays a channel, in minutes of picture; 0 = until it is closed (ADR-029). */
-    val previewMinutes: Int = PreviewSessions.DEFAULT_MINUTES,
-)
+    val previewMinutes: Int = DEFAULT_PREVIEW_MINUTES,
+) {
+    companion object {
+        /** The preview player's default length, in minutes of picture (PreviewSessions.DEFAULT_MINUTES). */
+        const val DEFAULT_PREVIEW_MINUTES = 15
+
+        /** The longest preview the setting takes; 0 there means no limit (PreviewSessions.MAX_MINUTES). */
+        const val MAX_PREVIEW_MINUTES = 240
+    }
+}

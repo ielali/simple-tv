@@ -6,9 +6,6 @@ import com.ielali.simpletv.data.ChannelList
 import com.ielali.simpletv.data.SourceType
 import com.ielali.simpletv.data.YouTubePlayback
 import com.ielali.simpletv.guard.ButtonRoles
-import com.ielali.simpletv.guard.GuardKeys
-import com.ielali.simpletv.guard.GuardState
-import com.ielali.simpletv.guard.HomeGuardPolicy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -22,6 +19,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlin.concurrent.Volatile
 
 /** Opens channels outside Simple TV (the YouTube app) and brings Simple TV back. Android side: ExternalPlayer. */
 interface ExternalLauncher {
@@ -36,11 +34,24 @@ interface LastChannelStore {
 }
 
 /**
+ * What the TV tells the platform about apps it opened on purpose (the YouTube hand-off). On Android the
+ * home guard reads it, as `GuardState`, to let YouTube stay in front and to pick YouTube's account.
+ */
+interface HandOffState {
+    /** Apps Telly opened on purpose; they may stay in front. */
+    var allowedExternalPackages: Set<String>
+
+    /** When Telly last opened the YouTube app (the [TvController]'s clock). */
+    var externalLaunchedAt: Long
+}
+
+/**
  * The TV itself: which channel is on, digit entry, the banner, and whether the channel plays inside
  * Simple TV or in the YouTube app. App-scoped, so it keeps working while the YouTube app is in front:
  * the home guard routes remote keys here, and YouTube-to-YouTube changes never show Simple TV's screen.
  *
- * Android-free so it is unit tested on the JVM; the activity and the guard are thin adapters.
+ * In the shared core (ADR-035): keys arrive as [RemoteKey]s, mapped once from Android's key codes by the
+ * app's `RemoteKeys`; the activity and the guard are thin adapters.
  */
 class TvController(
     private val scope: CoroutineScope,
@@ -48,7 +59,12 @@ class TvController(
     private val settings: StateFlow<AppSettings>,
     private val launcher: ExternalLauncher,
     private val lastChannel: LastChannelStore,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val handOff: HandOffState,
+    /**
+     * Epoch millis. Required, not defaulted: kotlinx-datetime's Clock.System uses java.time on Android,
+     * which API 24-25 lack (minSdk 24, no desugaring); Android passes System::currentTimeMillis.
+     */
+    private val clock: () -> Long,
     entryTimeoutMs: Long = 1500L,
     private val bannerMs: Long = 6000L,
     private val reopenGraceMs: Long = 5000L,
@@ -122,21 +138,24 @@ class TvController(
      * Remote keys for channel control, from Simple TV's screen or (via the guard) from over YouTube.
      * Returns true when consumed. MENU/SETTINGS are screen-specific and handled by the caller.
      */
-    fun onRemoteKey(keyCode: Int): Boolean = if (_listIndex.value != null) onListKey(keyCode) else when (keyCode) {
-        in GuardKeys.DIGIT_0..GuardKeys.DIGIT_9 -> { tuner.onDigit(keyCode - GuardKeys.DIGIT_0); true }
-        in GuardKeys.NUMPAD_0..GuardKeys.NUMPAD_9 -> { tuner.onDigit(keyCode - GuardKeys.NUMPAD_0); true }
-        GuardKeys.CHANNEL_UP, GuardKeys.DPAD_UP, GuardKeys.PAGE_UP -> { channelUp(); true }
-        GuardKeys.CHANNEL_DOWN, GuardKeys.DPAD_DOWN, GuardKeys.PAGE_DOWN -> { channelDown(); true }
-        GuardKeys.DPAD_CENTER, GuardKeys.ENTER, GuardKeys.NUMPAD_ENTER -> {
+    fun onRemoteKey(key: RemoteKey?): Boolean = if (_listIndex.value != null) onListKey(key) else when (val k = key) {
+        null -> false // a button with no name in Telly
+        in RemoteKey.DIGITS -> { tuner.onDigit(k.digit!!); true }
+        RemoteKey.CHANNEL_UP, RemoteKey.UP, RemoteKey.PAGE_UP -> { channelUp(); true }
+        RemoteKey.CHANNEL_DOWN, RemoteKey.DOWN, RemoteKey.PAGE_DOWN -> { channelDown(); true }
+        RemoteKey.OK -> {
             if (!tuner.onConfirm()) showBanner()
             true
         }
-        GuardKeys.INFO, GuardKeys.GUIDE, GuardKeys.HOME, GuardKeys.TV -> { showBanner(); true }
-        GuardKeys.BACK -> { tuner.onCancel(); true } // never leave the TV by accident
+        RemoteKey.INFO, RemoteKey.GUIDE, RemoteKey.HOME, RemoteKey.TV -> { showBanner(); true }
+        RemoteKey.BACK -> { tuner.onCancel(); true } // never leave the TV by accident
         else -> false
     }
 
-    /** The job the caregiver gave this button on the config page, if any. */
+    /**
+     * The job the caregiver gave this button on the config page, if any. Takes the platform's key code,
+     * as settings.json stores buttons that way (ButtonRoles).
+     */
     fun roleOf(keyCode: Int): ButtonRoles.Role? =
         settings.value.let { ButtonRoles.roleOf(keyCode, it.listButtons, it.previousButtons) }
 
@@ -166,11 +185,14 @@ class TvController(
         if (_appVisible.value && ch != null && usesExternalPlayer(ch)) openExternal(ch)
     }
 
-    /** A key while the list is open. Returns false for keys that are not the list's (volume, power...). */
-    fun onListKey(keyCode: Int): Boolean {
+    /**
+     * A key while the list is open. Returns false for keys that are not the list's (volume, power...).
+     * [key] is null for a button with no name in Telly: an empty list closes on it, as on any key.
+     */
+    fun onListKey(key: RemoteKey?): Boolean {
         val index = _listIndex.value ?: return false
         val sorted = sortedChannels
-        return when (val step = ChannelListNav.onKey(keyCode, index, sorted.size, listPage.coerceAtLeast(1))) {
+        return when (val step = ChannelListNav.onKey(key, index, sorted.size, listPage.coerceAtLeast(1))) {
             is ChannelListNav.Step.Highlight -> { _listIndex.value = step.index; armList(); true }
             is ChannelListNav.Step.Watch -> {
                 listJob?.cancel()
@@ -244,15 +266,15 @@ class TvController(
         }
         _current.value = channel
         if (channel == null) {
-            GuardState.allowedExternalPackages = emptySet()
+            handOff.allowedExternalPackages = emptySet()
             return
         }
         if (channel.number > 0) lastChannel.put(channel.number)
         if (usesExternalPlayer(channel)) {
-            GuardState.allowedExternalPackages = YOUTUBE_PACKAGES
+            handOff.allowedExternalPackages = YOUTUBE_PACKAGES
             if (launch) openExternal(channel)
         } else {
-            GuardState.allowedExternalPackages = emptySet()
+            handOff.allowedExternalPackages = emptySet()
             // Leaving YouTube for a stream or embed: Simple TV's screen has to come forward.
             if (launch && !_appVisible.value) launcher.bringAppToFront()
         }
@@ -260,12 +282,12 @@ class TvController(
     }
 
     private fun openExternal(channel: Channel) {
-        GuardState.allowedExternalPackages = YOUTUBE_PACKAGES
+        handOff.allowedExternalPackages = YOUTUBE_PACKAGES
         lastExternalOpen = clock()
-        GuardState.externalLaunchedAt = clock()
+        handOff.externalLaunchedAt = clock()
         if (!launcher.open(channel)) {
             _externalUnavailable.value = true // the screen falls back to the embedded player
-            GuardState.allowedExternalPackages = emptySet()
+            handOff.allowedExternalPackages = emptySet()
             if (!_appVisible.value) launcher.bringAppToFront()
         }
     }
@@ -290,7 +312,7 @@ class TvController(
                 val restored = ChannelNavigator.resolve(lastChannel.get() ?: sorted.first().number, sorted)
                 _current.value = restored
                 since = clock()
-                GuardState.allowedExternalPackages = if (usesExternalPlayer(restored)) YOUTUBE_PACKAGES else emptySet()
+                handOff.allowedExternalPackages = if (usesExternalPlayer(restored)) YOUTUBE_PACKAGES else emptySet()
             }
             cur.number == 0 -> Unit // a "Play on TV" preview stays on until the viewer changes channel
             sorted.none { it.id == cur.id } -> switchTo(ChannelNavigator.resolve(cur.number, sorted), launch = watching)
@@ -299,6 +321,7 @@ class TvController(
     }
 
     companion object {
-        val YOUTUBE_PACKAGES = setOf(HomeGuardPolicy.YOUTUBE_TV, HomeGuardPolicy.YOUTUBE_MOBILE)
+        /** The YouTube apps on Android TV and phones (HomeGuardPolicy's YOUTUBE_PACKAGES; a test keeps them equal). */
+        val YOUTUBE_PACKAGES = setOf("com.google.android.youtube.tv", "com.google.android.youtube")
     }
 }

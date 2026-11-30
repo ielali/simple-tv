@@ -158,13 +158,7 @@ the handover's open questions for it (section 8) and records them in ADR-036.
     it is encrypted with a passphrase typed at export (a 4–6 digit PIN is too weak for a file that
     can be copied); record the format in an ADR.
     Then move the Kogan to the new key: export, uninstall, install, import. CI builds both flavours.
-18b. **M1b Shared core (#13).** Move the existing pure logic into a Kotlin Multiplatform `:shared`
-    module with no change in behaviour, building for Android, iOS and tvOS (ADR-035). Replace the
-    JVM-only APIs it uses: the Ktor client behind `TextFetcher` for `HttpURLConnection`,
-    `kotlinx-datetime` for `java.time`, `okio` for `java.io.File`, a multiplatform XML reader for
-    the guide's `XmlPullParser`. Remote keys reach shared code as Telly's own key names. Add a macOS
-    CI job that compiles `:shared` for the Apple targets and runs the common tests. SKIE (Swift
-    interop) waits for the first Apple app.
+
 19. **M2 Catalog and guide in SQLite (#5).** Starts after item 0 has measured the JSON catalog's size
     and read time on the Kogan. Room (its multiplatform version, with the bundled SQLite driver, in
     `:shared`; ADR-035) for the catalog (live channels, films, series, categories) and
@@ -256,6 +250,12 @@ the handover's open questions for it (section 8) and records them in ADR-036.
   since M1b they go through `kotlinx-datetime`, which on Android is `java.time` underneath, as
   `RefreshSchedule` and `CatalogService` already were, so lint no longer sees it. Turn on
   desugaring or raise `minSdk` to 26 before an Android 7 box is supported.
+  Until then, shared code must not call kotlinx-datetime's `Clock.System` on a path the TV runs (it
+  is `java.time` underneath): use `Portable.nowMillis()` (`System.currentTimeMillis()` on
+  Android), or let Android pass `System::currentTimeMillis`, as it does for `TvController`.
+- Shared core on Apple, remote keys (M1b slice 5): map the Siri Remote's presses to `RemoteKey`
+  in the tvOS app, and decide what the caregiver's list and previous-channel buttons mean there
+  (settings.json holds Android key codes; `ButtonRoles` and `SavedKeyCodes` assume them).
 - Android phones and tablets: the iPhone app's screens in Compose over the same `:shared` core.
 - Shared translations: move on-screen strings out of Android `strings.xml` into a format both
   Android and Apple apps read, when the first Apple screen needs them.
@@ -277,6 +277,15 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 - Accessibility: optional spoken channel name on tune (TextToSpeech).
 
 ## Done
+
+- M1b Shared core (#13, ADR-035): the pure logic is in a Kotlin Multiplatform `:shared` module that
+  builds for Android, iOS and tvOS, with Simple mode unchanged on the TV (#14, #15, #16, #17, #18
+  and the remote-keys PR). Where Android's own classes decide an answer (`java.net.URI`,
+  `HttpURLConnection`, `XmlPullParser`, two ICU regexes) Android keeps them behind an `expect`;
+  Apple has its own versions, tested against Android's answers, with the Apple-only gaps in Later.
+  Remote keys reach shared code as `RemoteKey` names. CI's macOS job runs the shared tests on the
+  iOS and tvOS simulators. Checked on a Google TV emulator (Android 14); the Kogan check follows
+  before `full-mode` reaches `main`.
 
 - The config page also opens as `http://telly.local:8080`, answered by the TV over mDNS (ADR-032).
 

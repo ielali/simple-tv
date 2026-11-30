@@ -13,6 +13,7 @@ import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import com.ielali.simpletv.MainActivity
 import com.ielali.simpletv.SimpleTvApp
+import com.ielali.simpletv.tv.RemoteKeys
 import com.ielali.simpletv.tv.TvController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -355,7 +356,7 @@ class HomeGuardService : AccessibilityService() {
                 true
             }
             KeyAction.ROUTE -> {
-                if (firstDown) tv.onRemoteKey(code)
+                if (firstDown) tv.onRemoteKey(RemoteKeys.of(code))
                 true
             }
             // Works over YouTube and from any other screen: Simple TV comes forward with the list open.

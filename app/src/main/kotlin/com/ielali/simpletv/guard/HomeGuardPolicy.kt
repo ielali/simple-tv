@@ -111,12 +111,12 @@ class Debouncer(private val windowMs: Long) {
     }
 }
 
-/** Process-wide state shared between MainActivity (which opens YouTube) and the guard service. */
-object GuardState {
+/** Process-wide state shared between TvController (which opens YouTube) and the guard service. */
+object GuardState : com.ielali.simpletv.tv.HandOffState {
     @Volatile
-    var allowedExternalPackages: Set<String> = emptySet()
+    override var allowedExternalPackages: Set<String> = emptySet()
 
     /** When Simple TV last opened the YouTube app; the account-picker helper only acts shortly after. */
     @Volatile
-    var externalLaunchedAt: Long = 0L
+    override var externalLaunchedAt: Long = 0L
 }

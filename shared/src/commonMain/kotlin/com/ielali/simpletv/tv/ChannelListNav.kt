@@ -1,7 +1,6 @@
 package com.ielali.simpletv.tv
 
 import com.ielali.simpletv.data.Channel
-import com.ielali.simpletv.guard.GuardKeys
 
 /**
  * The channel list (ADR-022), as pure functions: which row is highlighted, what each remote key does
@@ -25,20 +24,21 @@ object ChannelListNav {
     fun start(current: Channel?, sorted: List<Channel>): Int =
         sorted.indexOfFirst { it.id == current?.id }.coerceAtLeast(0)
 
-    fun onKey(keyCode: Int, index: Int, size: Int, page: Int): Step {
+    /** [key] is null for a button with no name in Telly: it closes an empty list, like any key, and is not the list's otherwise. */
+    fun onKey(key: RemoteKey?, index: Int, size: Int, page: Int): Step {
         if (size <= 0) return Step.Close
-        return when (keyCode) {
-            GuardKeys.DPAD_UP -> Step.Highlight(step(index, size, -1))
-            GuardKeys.DPAD_DOWN -> Step.Highlight(step(index, size, 1))
-            GuardKeys.CHANNEL_UP, GuardKeys.PAGE_UP, GuardKeys.DPAD_LEFT -> Step.Highlight(page(index, size, -page))
-            GuardKeys.CHANNEL_DOWN, GuardKeys.PAGE_DOWN, GuardKeys.DPAD_RIGHT -> Step.Highlight(page(index, size, page))
-            GuardKeys.DPAD_CENTER, GuardKeys.ENTER, GuardKeys.NUMPAD_ENTER -> Step.Watch(index.coerceIn(0, size - 1))
-            GuardKeys.BACK, GuardKeys.ESCAPE -> Step.Close
-            in GuardKeys.DIGIT_0..GuardKeys.DIGIT_9 -> Step.Digit(keyCode - GuardKeys.DIGIT_0)
-            in GuardKeys.NUMPAD_0..GuardKeys.NUMPAD_9 -> Step.Digit(keyCode - GuardKeys.NUMPAD_0)
-            GuardKeys.INFO, GuardKeys.GUIDE, GuardKeys.TV,
-            GuardKeys.MEDIA_PLAY_PAUSE, GuardKeys.MEDIA_PLAY, GuardKeys.MEDIA_PAUSE,
-            GuardKeys.MEDIA_NEXT, GuardKeys.MEDIA_PREVIOUS, GuardKeys.MEDIA_FAST_FORWARD, GuardKeys.MEDIA_REWIND -> Step.Ignore
+        if (key == null) return Step.Pass
+        key.digit?.let { return Step.Digit(it) }
+        return when (key) {
+            RemoteKey.UP -> Step.Highlight(step(index, size, -1))
+            RemoteKey.DOWN -> Step.Highlight(step(index, size, 1))
+            RemoteKey.CHANNEL_UP, RemoteKey.PAGE_UP, RemoteKey.LEFT -> Step.Highlight(page(index, size, -page))
+            RemoteKey.CHANNEL_DOWN, RemoteKey.PAGE_DOWN, RemoteKey.RIGHT -> Step.Highlight(page(index, size, page))
+            RemoteKey.OK -> Step.Watch(index.coerceIn(0, size - 1))
+            RemoteKey.BACK, RemoteKey.ESCAPE -> Step.Close
+            RemoteKey.INFO, RemoteKey.GUIDE, RemoteKey.TV,
+            RemoteKey.PLAY_PAUSE, RemoteKey.PLAY, RemoteKey.PAUSE,
+            RemoteKey.NEXT, RemoteKey.PREVIOUS, RemoteKey.FAST_FORWARD, RemoteKey.REWIND -> Step.Ignore
             else -> Step.Pass
         }
     }

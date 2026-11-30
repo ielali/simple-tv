@@ -1,6 +1,6 @@
 package com.ielali.simpletv.player
 
-import com.ielali.simpletv.guard.GuardKeys
+import com.ielali.simpletv.tv.RemoteKey
 
 /**
  * Remote keys on a film or series channel (ADR-019). Up/down and the channel rocker still change
@@ -16,21 +16,20 @@ object QueueKeys {
     const val RESTART_WINDOW_MS = 10_000L
     const val JUMP_MS = 30_000L
 
-    val KEYS = setOf(
-        GuardKeys.DPAD_LEFT, GuardKeys.DPAD_RIGHT,
-        GuardKeys.DPAD_CENTER, GuardKeys.ENTER, GuardKeys.NUMPAD_ENTER,
-        GuardKeys.MEDIA_PLAY_PAUSE, GuardKeys.MEDIA_PLAY, GuardKeys.MEDIA_PAUSE,
-        GuardKeys.MEDIA_NEXT, GuardKeys.MEDIA_PREVIOUS, GuardKeys.MEDIA_FAST_FORWARD, GuardKeys.MEDIA_REWIND,
+    val KEYS: Set<RemoteKey> = setOf(
+        RemoteKey.LEFT, RemoteKey.RIGHT, RemoteKey.OK,
+        RemoteKey.PLAY_PAUSE, RemoteKey.PLAY, RemoteKey.PAUSE,
+        RemoteKey.NEXT, RemoteKey.PREVIOUS, RemoteKey.FAST_FORWARD, RemoteKey.REWIND,
     )
 
-    fun action(keyCode: Int, positionMs: Long): Action? = when (keyCode) {
-        GuardKeys.DPAD_RIGHT, GuardKeys.MEDIA_NEXT -> Action.NEXT
-        GuardKeys.DPAD_LEFT, GuardKeys.MEDIA_PREVIOUS -> if (positionMs > RESTART_WINDOW_MS) Action.RESTART else Action.PREVIOUS
-        GuardKeys.DPAD_CENTER, GuardKeys.ENTER, GuardKeys.NUMPAD_ENTER, GuardKeys.MEDIA_PLAY_PAUSE -> Action.TOGGLE_PAUSE
-        GuardKeys.MEDIA_PLAY -> Action.PLAY
-        GuardKeys.MEDIA_PAUSE -> Action.PAUSE
-        GuardKeys.MEDIA_FAST_FORWARD -> Action.FORWARD
-        GuardKeys.MEDIA_REWIND -> Action.BACK
+    fun action(key: RemoteKey, positionMs: Long): Action? = when (key) {
+        RemoteKey.RIGHT, RemoteKey.NEXT -> Action.NEXT
+        RemoteKey.LEFT, RemoteKey.PREVIOUS -> if (positionMs > RESTART_WINDOW_MS) Action.RESTART else Action.PREVIOUS
+        RemoteKey.OK, RemoteKey.PLAY_PAUSE -> Action.TOGGLE_PAUSE
+        RemoteKey.PLAY -> Action.PLAY
+        RemoteKey.PAUSE -> Action.PAUSE
+        RemoteKey.FAST_FORWARD -> Action.FORWARD
+        RemoteKey.REWIND -> Action.BACK
         else -> null
     }
 
