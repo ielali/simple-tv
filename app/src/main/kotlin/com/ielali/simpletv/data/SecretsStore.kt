@@ -2,8 +2,6 @@ package com.ielali.simpletv.data
 
 import android.content.Context
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import java.io.File
 
@@ -24,12 +22,14 @@ class SecretsStore(context: Context) {
     )
 
     private val store = JsonStore(File(context.filesDir, "secrets.json"), Secrets.serializer()) { Secrets() }
-    private val lock = Mutex()
     val secrets: StateFlow<Secrets> = store.value
     fun current(): Secrets = store.current()
 
-    /** Read, change and write as one step: two saves at once must never undo each other. */
-    private suspend fun update(change: (Secrets) -> Secrets) = lock.withLock { store.replace(change(store.current())) }
+    /** secrets.json in a backup (ADR-037): it travels sealed with the backup's passphrase. */
+    val backup: BackedUpFile = store.backup("secrets.json")
+
+    /** Read, change and write as one step: two saves at once (or a restore) must never undo each other. */
+    private suspend fun update(change: (Secrets) -> Secrets) = store.update(change)
 
     suspend fun setPin(pin: String?) = update { it.copy(pin = pin?.takeIf { p -> p.isNotEmpty() }) }
     suspend fun setYouTubeClient(id: String?, secret: String?) = update {

@@ -31,24 +31,36 @@ class ChannelRepository(context: Context) {
     fun current(): ChannelList = _channels.value
 
     /** Replace the whole list. Numbers are validated for uniqueness; ids are filled in when missing. */
-    suspend fun replaceAll(list: ChannelList): ChannelList = mutex.withLock {
-        val normalised = normalise(list)
-        withContext(Dispatchers.IO) { file.writeText(json.encodeToString(normalised)) }
-        _channels.value = normalised
-        normalised
-    }
+    suspend fun replaceAll(list: ChannelList): ChannelList = change { list }
 
     /** Append channels, giving each a free number after the current highest. */
-    suspend fun append(newChannels: List<Channel>): ChannelList {
-        val existing = current()
+    suspend fun append(newChannels: List<Channel>): ChannelList = change { existing ->
         var next = (existing.channels.maxOfOrNull { it.number } ?: 0) + 1
         val numbered = newChannels.map { c -> c.copy(number = next++) }
-        return replaceAll(existing.copy(channels = existing.channels + numbered))
+        existing.copy(channels = existing.channels + numbered)
     }
 
     /** Drop every channel imported from [providerId]. */
     suspend fun removeProvider(providerId: String): ChannelList =
-        replaceAll(current().copy(channels = current().channels.filterNot { it.providerId == providerId }))
+        change { l -> l.copy(channels = l.channels.filterNot { it.providerId == providerId }) }
+
+    /** channels.json in a backup (ADR-037). A restore reaches the TV at once through [channels]. */
+    val backup: BackedUpFile = object : BackedUpFile {
+        override val name = "channels.json"
+        override suspend fun snapshot(): ByteArray? = mutex.withLock { withContext(Dispatchers.IO) { file.takeIf { it.isFile }?.readBytes() } }
+        override suspend fun restore(bytes: ByteArray) = mutex.withLock {
+            withContext(Dispatchers.IO) { AtomicWrite.write(file, bytes) }
+            _channels.value = load()
+        }
+    }
+
+    /** Reads, changes and writes the list as one step, so two changes (or a restore) never undo each other. */
+    private suspend fun change(edit: (ChannelList) -> ChannelList): ChannelList = mutex.withLock {
+        val normalised = normalise(edit(_channels.value))
+        withContext(Dispatchers.IO) { AtomicWrite.write(file, json.encodeToString(normalised).toByteArray()) }
+        _channels.value = normalised
+        normalised
+    }
 
     private fun normalise(list: ChannelList): ChannelList {
         val seen = HashSet<Int>()
