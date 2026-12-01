@@ -18,6 +18,10 @@ android {
         val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         versionCode = buildNumber
         versionName = "0.1.$buildNumber"
+        // Where the config page is served (plan Q2 in issue #4): see PageAddress. Debug overrides both
+        // so a debug install beside the release one on the same TV does not fight it for either.
+        buildConfigField("int", "CONFIG_PORT", "8080")
+        buildConfigField("String", "PAGE_NAME", "\"telly\"")
     }
 
     signingConfigs {
@@ -45,7 +49,12 @@ android {
 
     buildTypes {
         debug {
+            // com.ielali.simpletv.debug installs beside the release app instead of over it, so a
+            // laptop build never has to replace a TV's release install. Its label is in src/debug/res.
+            applicationIdSuffix = ".debug"
             signingConfig = signingConfigs.getByName("shared")
+            buildConfigField("int", "CONFIG_PORT", "8081")
+            buildConfigField("String", "PAGE_NAME", "\"telly-debug\"")
         }
         release {
             isMinifyEnabled = false
@@ -63,6 +72,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     sourceSets["main"].kotlin.srcDirs("src/main/kotlin")

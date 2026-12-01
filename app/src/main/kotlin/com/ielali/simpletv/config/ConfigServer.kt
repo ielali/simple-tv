@@ -62,7 +62,7 @@ import kotlinx.serialization.json.JsonObject
  */
 class ConfigServer(
     private val appContext: Context,
-    private val port: Int,
+    private val page: PageAddress,
 ) {
     private val app get() = appContext as SimpleTvApp
     private val settingsRepo get() = app.settings
@@ -110,7 +110,7 @@ class ConfigServer(
         val channelCount: Int,
         val providerCount: Int,
         val configUrl: String,
-        /** The page by name, such as http://telly.local:8080, while the TV answers to one. */
+        /** The page by name, such as http://telly.local:8080 (telly-debug.local:8081 on debug), while the TV answers to one. */
         val nameUrl: String? = null,
         val pinSet: Boolean,
         val hasYoutubeKey: Boolean,
@@ -176,7 +176,7 @@ class ConfigServer(
             appVersion = version,
             channelCount = channels,
             providerCount = providers,
-            configUrl = NetworkAddress.configUrl(appContext, port),
+            configUrl = NetworkAddress.configUrl(page),
             nameUrl = app.configNameUrl(),
             pinSet = pinSet(),
             hasYoutubeKey = !app.secrets.current().youtubeApiKey.isNullOrEmpty(),
@@ -192,7 +192,7 @@ class ConfigServer(
 
     fun start() {
         if (engine != null) return
-        engine = embeddedServer(CIO, port = port, host = "0.0.0.0") {
+        engine = embeddedServer(CIO, port = page.port, host = "0.0.0.0") {
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }) }
             intercept(ApplicationCallPipeline.Plugins) {
                 val path = call.request.path()
@@ -216,7 +216,7 @@ class ConfigServer(
                 authRoutes()
                 get("/api/status") { call.respond(status()) }
                 get("/api/qr") {
-                    val url = NetworkAddress.configUrl(appContext, port)
+                    val url = NetworkAddress.configUrl(page)
                     val m = QrCode.encode(url)
                     call.respond(Qr(url, m.size, (0 until m.size).map { y -> (0 until m.size).joinToString("") { x -> if (m[x, y]) "1" else "0" } }))
                 }
@@ -290,7 +290,7 @@ class ConfigServer(
             }
         }.also {
             runCatching { it.start(wait = false) }
-                .onFailure { e -> Log.e(TAG, "Config server failed to start on port $port", e) }
+                .onFailure { e -> Log.e(TAG, "Config server failed to start on port ${page.port}", e) }
         }
         // The TV always wins: a preview ends the moment the TV's player needs its subscription.
         tvWatch = app.appScope.launch {
@@ -307,7 +307,7 @@ class ConfigServer(
                 launch(Dispatchers.IO) { runCatching { preview.sweep() } }
             }
         }
-        Log.i(TAG, "Config server listening on ${NetworkAddress.configUrl(appContext, port)}")
+        Log.i(TAG, "Config server listening on ${NetworkAddress.configUrl(page)}")
     }
 
     private fun Route.authRoutes() {

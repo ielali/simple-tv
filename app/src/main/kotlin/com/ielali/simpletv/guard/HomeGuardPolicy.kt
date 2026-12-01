@@ -33,7 +33,6 @@ data class GuardConfig(
  * RescueParty recovery loop.
  */
 object HomeGuardPolicy {
-    const val OWN_PACKAGE = "com.ielali.simpletv"
     const val STOCK_LAUNCHER = "com.google.android.apps.tv.launcherx"
     const val YOUTUBE_TV = "com.google.android.youtube.tv"
     const val YOUTUBE_MOBILE = "com.google.android.youtube"

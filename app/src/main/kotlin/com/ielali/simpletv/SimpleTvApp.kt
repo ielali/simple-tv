@@ -7,6 +7,7 @@ import android.util.Log
 import com.ielali.simpletv.config.ConfigServer
 import com.ielali.simpletv.config.MdnsResponder
 import com.ielali.simpletv.config.NetworkAddress
+import com.ielali.simpletv.config.PageAddress
 import com.ielali.simpletv.data.CatalogRepository
 import com.ielali.simpletv.data.CatalogService
 import com.ielali.simpletv.data.ChannelRepository
@@ -89,11 +90,14 @@ class SimpleTvApp : Application() {
 
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    /** Answers for telly.local on the home network (ADR-032). */
-    val localName = MdnsResponder(NetworkAddress::lanIp) { Log.i("SimpleTvName", it) }
+    /** This build's page port and name: 8080 and telly.local, or 8081 and telly-debug.local on debug. */
+    val page = PageAddress.BUILD
+
+    /** Answers for telly.local (telly-debug.local on debug) on the home network (ADR-032). */
+    val localName = MdnsResponder(page.claim(), NetworkAddress::lanIp) { Log.i("SimpleTvName", it) }
 
     /** The config page by name, or null while the TV has none. */
-    fun configNameUrl(): String? = localName.name?.let { "http://$it:$CONFIG_PORT" }
+    fun configNameUrl(): String? = localName.name?.let(page::url)
 
     private var multicastLock: WifiManager.MulticastLock? = null
 
@@ -124,15 +128,11 @@ class SimpleTvApp : Application() {
         logos = com.ielali.simpletv.data.LogoService(this, appScope, channels, guide, secrets, ytSuggestions, HttpFetcher(readTimeoutMs = 15_000))
         logos.start()
         catalog.startScheduler()
-        configServer = ConfigServer(this, CONFIG_PORT).also { it.start() }
+        configServer = ConfigServer(this, page).also { it.start() }
         // Without the lock some Wi-Fi drivers drop multicast, and questions never arrive.
         multicastLock = runCatching {
             (getSystemService(Context.WIFI_SERVICE) as WifiManager).createMulticastLock("telly-name").apply { setReferenceCounted(false); acquire() }
         }.getOrNull()
         localName.start()
-    }
-
-    companion object {
-        const val CONFIG_PORT = 8080
     }
 }
