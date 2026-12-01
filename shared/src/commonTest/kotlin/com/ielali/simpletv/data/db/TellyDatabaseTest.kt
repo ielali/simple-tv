@@ -81,8 +81,8 @@ class TellyDatabaseTest {
         // "" is "No category": the items without a group.
         assertEquals(listOf("1", "3"), catalog.page("p1", CatalogType.FILM, "", "", 0, 2).map { it.id })
         assertEquals(listOf("1", "10", "11"), catalog.page("p1", CatalogType.FILM, null, CatalogRows.searchWord("Film 1"), 0, 3).map { it.id })
-        // Order is CatalogQuery's job; the counts are the database's.
-        assertEquals(setOf(CategoryCount("Even", 13), CategoryCount("", 12)), catalog.categories("p1", CatalogType.FILM).toSet())
+        // In the order each category first appears; sorting by size is CatalogQuery's job.
+        assertEquals(listOf(CategoryCount("Even", 13, 0), CategoryCount("", 12, 1)), catalog.categories("p1", CatalogType.FILM))
     }
 
     @Test
@@ -103,7 +103,7 @@ class TellyDatabaseTest {
         catalog.replace(cat("p1", listOf(film("x", "News", group = "World", url = "http://h/a"), film("x", "News HD", group = "Local", url = "http://h/b"))))
 
         assertEquals(listOf("News", "News HD"), catalog.page("p1", CatalogType.FILM, null, "", 0, 10).map { it.name })
-        assertEquals(setOf(CategoryCount("World", 1), CategoryCount("Local", 1)), catalog.categories("p1", CatalogType.FILM).toSet())
+        assertEquals(listOf(CategoryCount("World", 1, 0), CategoryCount("Local", 1, 1)), catalog.categories("p1", CatalogType.FILM))
         val first = catalog.item("p1", CatalogType.FILM, "x")
         assertEquals("News" to "http://h/a", first?.name to first?.url)
     }
@@ -111,7 +111,7 @@ class TellyDatabaseTest {
     @Test
     fun `no group and an empty group are one No category`() = runTest {
         catalog.replace(cat("p1", listOf(film("1", "A", group = null), film("2", "B", group = ""), film("3", "C"))))
-        assertEquals(setOf(CategoryCount("", 2), CategoryCount("Action", 1)), catalog.categories("p1", CatalogType.FILM).toSet())
+        assertEquals(listOf(CategoryCount("", 2, 0), CategoryCount("Action", 1, 2)), catalog.categories("p1", CatalogType.FILM))
         assertEquals(listOf("1", "2"), catalog.page("p1", CatalogType.FILM, "", "", 0, 10).map { it.id })
     }
 
@@ -142,11 +142,10 @@ class TellyDatabaseTest {
     }
 
     @Test
-    fun `episodes are kept per series`() = runTest {
-        val eps = listOf(Episode("e2", 1, 2, "Two", "mkv", 40), Episode("e1", 1, 1, "One"), Episode("e3", 2, 1))
+    fun `episodes are kept per series in the order given with repeated ids`() = runTest {
+        val eps = listOf(Episode("e2", 1, 2, "Two", "mkv", 40), Episode("e1", 1, 1, "One"), Episode("e3", 2, 1), Episode("e1", 2, 2, "Again"))
         catalog.putEpisodes("p1", "s1", eps)
-        assertEquals(listOf("e1", "e2", "e3"), catalog.episodes("p1", "s1").map { it.id })
-        assertEquals(eps[0], catalog.episodes("p1", "s1")[1])
+        assertEquals(eps, catalog.episodes("p1", "s1"))
         catalog.putEpisodes("p1", "s1", eps.take(1))
         assertEquals(listOf("e2"), catalog.episodes("p1", "s1").map { it.id })
     }

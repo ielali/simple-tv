@@ -107,7 +107,7 @@ class MetadataService(
 
     /** How many of a film channel's films have been checked (for "Checking ratings: 340 of 1,172"). */
     suspend fun progress(spec: PlaylistSpec): Pair<Int, Int> {
-        val items = PlaylistQueue.candidates(catalogs.store().filmsFor(spec), spec)
+        val items = PlaylistQueue.candidates(catalogs.store().filmsFor(spec, withSources = false), spec)
         val map = all(spec.providerId)
         return items.count { map.containsKey(FilmMeta.key(it.type, it.id)) && (!hasKey() || map[FilmMeta.key(it.type, it.id)]!!.tmdbAt > 0) } to items.size
     }

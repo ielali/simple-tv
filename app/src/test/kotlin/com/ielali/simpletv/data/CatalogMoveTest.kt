@@ -32,7 +32,7 @@ class CatalogMoveTest {
     @Test
     fun `json catalogs and episodes move into the database and their files go`() = runTest {
         val dir = tmp.newFolder("catalog")
-        val catalog = Catalog("p-1", 5, "xtream", listOf(film("1", "A"), film("2", "B")), guideUrl = "http://h/epg")
+        val catalog = Catalog("p-1", 5, "xtream", listOf(film("1", "A"), film("2", "B"), CatalogItem("77", "Show", CatalogType.SERIES)), guideUrl = "http://h/epg")
         write(dir, "catalog_p-1.json", json.encodeToString(Catalog.serializer(), catalog))
         write(dir, "episodes_p-1_77.json", json.encodeToString(ListSerializer(Episode.serializer()), listOf(Episode("e1", 1, 1, "Pilot"))))
         write(dir, "status.json", "{}")
@@ -78,5 +78,42 @@ class CatalogMoveTest {
         CatalogMove(dir, dao).run(setOf("p1"))
         CatalogMove(dir, dao).run(setOf("p1"))
         assertEquals("A", dao.item("p1", CatalogType.FILM, "1")?.name)
+    }
+
+    private fun episodes(vararg ids: String) = json.encodeToString(ListSerializer(Episode.serializer()), ids.mapIndexed { i, id -> Episode(id, 1, i + 1) })
+
+    @Test
+    fun `episode files are matched to the series ids the TV knows, odd characters included`() = runTest {
+        val dir = tmp.newFolder("catalog")
+        val catalog = Catalog("p1", 1, "xtream", listOf(CatalogItem("a.b", "Show", CatalogType.SERIES)))
+        write(dir, "catalog_p1.json", json.encodeToString(Catalog.serializer(), catalog))
+        write(dir, "episodes_p1_a_b.json", episodes("e1"))
+        // A series channel in My channels whose series is not in a catalog file.
+        write(dir, "episodes_p1_show_42.json", episodes("e2", "e2"))
+        write(dir, "episodes_p1_unknown.json", episodes("e3"))
+
+        CatalogMove(dir, dao).run(setOf("p1"), lineupSeries = mapOf("p1" to setOf("show:42")))
+
+        assertEquals(listOf("e1"), dao.episodes("p1", "a.b").map { it.id })
+        assertEquals(listOf("e2", "e2"), dao.episodes("p1", "show:42").map { it.id })
+        assertEquals(emptyList<String>(), dao.episodes("p1", "unknown").map { it.id })
+        assertEquals(emptyList<String>(), dir.list()!!.toList())
+    }
+
+    @Test
+    fun `with a restore unfinished nothing is swept`() = runTest {
+        val dir = tmp.newFolder("catalog")
+        dao.replace(Catalog("old", 1, "m3u", listOf(film("1", "A"))))
+        CatalogMove(dir, dao).run(setOf("new"), sweep = false)
+        assertEquals(listOf("old"), dao.providers())
+    }
+
+    @Test
+    fun `episodes of a subscription that is gone are swept even without its catalog`() = runTest {
+        val dir = tmp.newFolder("catalog")
+        dao.putEpisodes("gone", "s1", listOf(Episode("e1", 1, 1)))
+        CatalogMove(dir, dao).run(setOf("kept"))
+        assertEquals(emptyList<String>(), dao.providers())
+        assertEquals(0, dao.episodes("gone", "s1").size)
     }
 }

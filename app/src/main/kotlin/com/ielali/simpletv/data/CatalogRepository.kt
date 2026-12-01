@@ -20,13 +20,17 @@ import java.io.File
  *
  * At the first start after the update, the catalogs and episodes this TV kept as JSON are read into
  * the database once and their files deleted (CatalogMove), so film channels play straight away (S8).
- * Every start also drops the catalogs of subscriptions that are gone (after a restore, ADR-037).
+ * Every start also drops what is cached for subscriptions that are gone (after a restore, ADR-037),
+ * unless [sweepStale] says a restore is still unfinished, when the old list may yet come back.
+ * [lineupSeries] gives the series ids My channels play, to find their episode files by name.
  */
 class CatalogRepository(
     context: Context,
     db: TellyDatabase,
     scope: CoroutineScope,
     knownProviders: () -> Set<String>,
+    lineupSeries: () -> Map<String, Set<String>>,
+    sweepStale: () -> Boolean,
 ) {
 
     @Serializable
@@ -36,12 +40,14 @@ class CatalogRepository(
     private val dao = db.catalog()
     private val store = CatalogStore(dao)
     private val metaLock = Mutex()
+    /** Saving a refresh and deleting a subscription never interleave. */
+    private val writeLock = Mutex()
     private val meta = JsonStore(File(dir, "status.json"), Meta.serializer()) { Meta() }
 
     /** The move from JSON and the stale-catalog sweep; every read waits for it. */
     private val ready: Deferred<Unit> = scope.async(Dispatchers.IO) {
         val start = System.currentTimeMillis()
-        runCatching { CatalogMove(dir, dao).run(knownProviders()) }
+        runCatching { CatalogMove(dir, dao).run(knownProviders(), lineupSeries(), sweepStale()) }
             .onFailure { Log.w(TAG, "Catalog move failed: ${FetchErrors.redact(it.toString())}") }
         Log.i(TAG, "Catalogs ready in ${System.currentTimeMillis() - start} ms")
     }
@@ -60,9 +66,10 @@ class CatalogRepository(
     /** The ids of a provider's live channels; null when its catalog was never loaded. */
     suspend fun liveIds(providerId: String): Set<String>? = store().liveIds(providerId)
 
-    suspend fun save(catalog: Catalog) {
+    /** Saves a refreshed catalog if [stillWanted] (its subscription was not deleted meanwhile); true when saved. */
+    suspend fun save(catalog: Catalog, stillWanted: () -> Boolean): Boolean {
         ready.await()
-        dao.replace(catalog)
+        return writeLock.withLock { stillWanted().also { if (it) dao.replace(catalog) } }
     }
 
     fun status(providerId: String): CatalogStatus = meta.current().statuses[providerId] ?: CatalogStatus()
@@ -89,7 +96,7 @@ class CatalogRepository(
 
     suspend fun delete(providerId: String) {
         ready.await()
-        dao.deleteProvider(providerId)
+        writeLock.withLock { dao.deleteProvider(providerId) }
         metaLock.withLock { meta.replace(meta.current().let { it.copy(statuses = it.statuses - providerId) }) }
     }
 

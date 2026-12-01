@@ -25,12 +25,29 @@ data class CatalogFilter(
             if (ids != null) { add("catalog_item.id IN (${marks(ids.size)})"); args += ids }
         }
         if (anyOf.isNotEmpty()) where.append(anyOf.joinToString(" OR ", " AND (", ")"))
-        for (w in words) { where.append(" AND instr(search, ?) > 0"); args += CatalogRows.searchWord(w) }
+        for (w in words) {
+            // A word holding the key's separator could match across the name and the category; in
+            // CatalogQuery it matches neither.
+            if (CatalogRows.SEPARATOR in w) where.append(" AND 0")
+            else { where.append(" AND instr(search, ?) > 0"); args += CatalogRows.searchWord(w) }
+        }
         return RoomRawQuery("$select$where $tail") { st -> args.forEachIndexed { i, a -> st.bindText(i + 1, a) } }
     }
 
     // An empty list matches nothing; "IN ()" is not SQL, so it compares with NULL instead.
     private fun marks(n: Int) = if (n == 0) "NULL" else List(n) { "?" }.joinToString(",")
+}
+
+/**
+ * Orders SQL can sort in exactly as CatalogSort does: ties go by name, then by the provider's order
+ * (CatalogSort's sort is stable). Names compare as SQLite compares text, by code point, which is
+ * Kotlin's order for every name without characters beyond U+FFFF.
+ */
+enum class CatalogOrder(internal val sql: String) {
+    PROVIDER("position"),
+    NAME("sort_name, position"),
+    /** Latest added first, unknown last. */
+    ADDED("added IS NULL, added DESC, sort_name, position"),
 }
 
 /** An item and its address, read together. */

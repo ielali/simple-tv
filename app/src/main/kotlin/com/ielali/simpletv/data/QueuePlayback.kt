@@ -1,6 +1,8 @@
 package com.ielali.simpletv.data
 
 import android.content.Context
+import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,7 +50,20 @@ class QueuePlayback(
     private val _nowTitle = MutableStateFlow<Pair<String, String>?>(null)
     val nowTitle: StateFlow<Pair<String, String>?> = _nowTitle.asStateFlow()
 
-    suspend fun queue(spec: PlaylistSpec): List<QueueEntry> = when (spec.mode) {
+    /**
+     * A film or series channel's queue. Should the cache database fail, it is empty, which the TV
+     * shows as "nothing to play yet" and tries again every minute, never a crash or a blank (A2).
+     */
+    suspend fun queue(spec: PlaylistSpec): List<QueueEntry> = try {
+        queueOrThrow(spec)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Queue unavailable: ${FetchErrors.redact(e.toString())}")
+        emptyList()
+    }
+
+    private suspend fun queueOrThrow(spec: PlaylistSpec): List<QueueEntry> = when (spec.mode) {
         PlaylistMode.FILM -> PlaylistQueue.films(
             filmsFor(spec), spec,
             meta = { meta.cached(spec.providerId, it.type, it.id) }, certOrder = meta::certOrder,
@@ -69,7 +84,7 @@ class QueuePlayback(
     /** The queue from what is already on the TV, never downloading (for listing the lineup). */
     suspend fun queueCached(spec: PlaylistSpec): List<QueueEntry> = when (spec.mode) {
         PlaylistMode.FILM -> PlaylistQueue.films(
-            catalogRepo.store().filmsFor(spec), spec,
+            catalogRepo.store().filmsFor(spec, withSources = false), spec,
             meta = { meta.cached(spec.providerId, it.type, it.id) }, certOrder = meta::certOrder,
         ) { meta.allowed(spec, it) }
         PlaylistMode.SERIES -> spec.seriesId?.let { catalogRepo.episodes(spec.providerId, it) }
@@ -145,4 +160,6 @@ class QueuePlayback(
         _nowTitle.value = channel.id to (e.title + (bannerRating(spec, e)?.let { " · $it" } ?: ""))
         return Playable(e.id, e.title, url, provider.authHeaders() + e.headers, start)
     }
+
+    private companion object { const val TAG = "QueuePlayback" }
 }

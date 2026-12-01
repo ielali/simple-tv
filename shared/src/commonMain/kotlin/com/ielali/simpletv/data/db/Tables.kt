@@ -30,7 +30,7 @@ data class CatalogInfoRow(
 @Entity(
     tableName = "catalog_item",
     primaryKeys = ["provider", "type", "position"],
-    indices = [Index("provider", "type", "id"), Index("provider", "type", "grp")],
+    indices = [Index("provider", "type", "id"), Index("provider", "type", "grp"), Index("provider", "type", "sort_name")],
 )
 data class CatalogItemRow(
     val provider: String,
@@ -40,6 +40,8 @@ data class CatalogItemRow(
     val name: String,
     /** [CatalogRows.searchKey]: what a search matches, worked out in Kotlin (SQL's case rules are ASCII-only). */
     val search: String,
+    /** The name lower-cased in Kotlin, for sorting by name (SQL's lower() is ASCII-only). */
+    @ColumnInfo(name = "sort_name") val sortName: String,
     val grp: String?,
     val logo: String?,
     val year: String?,
@@ -61,11 +63,15 @@ data class ItemSourceRow(
     val headers: String?,
 )
 
-/** An episode of a series, fetched when a series channel is made or played. */
-@Entity(tableName = "episode", primaryKeys = ["provider", "series", "id"])
+/**
+ * An episode of a series, fetched when a series channel is made or played. Kept in the provider's
+ * order by [position], which is also the key: a provider can list one episode id twice.
+ */
+@Entity(tableName = "episode", primaryKeys = ["provider", "series", "position"])
 data class EpisodeRow(
     val provider: String,
     val series: String,
+    val position: Int,
     val id: String,
     val season: Int,
     val episode: Int,
@@ -101,5 +107,8 @@ data class ProgrammeRow(
     val episode: String?,
 )
 
-/** A category of a catalog and how many items it holds; [grp] "" is "No category" (no group or an empty one). */
-data class CategoryCount(val grp: String, val count: Int)
+/**
+ * A category of a catalog and how many items it holds; [grp] "" is "No category" (no group or an
+ * empty one). [first] is the position of its first item: equal counts keep the catalog's order.
+ */
+data class CategoryCount(val grp: String, val count: Int, val first: Int)

@@ -177,7 +177,16 @@ class SimpleTvApp : Application() {
             clock = System::currentTimeMillis)
         secrets = SecretsStore(this)
         loader = ProviderLoader(HttpFetcher())
-        catalogs = CatalogRepository(this, openTellyDatabase(this), appScope) { providers.current().providers.map { it.id }.toSet() }
+        catalogs = CatalogRepository(
+            this, openTellyDatabase(this), appScope,
+            knownProviders = { providers.current().providers.map { it.id }.toSet() },
+            lineupSeries = {
+                channels.current().channels.mapNotNull { it.playlist }.filter { it.seriesId != null }
+                    .groupBy({ it.providerId }, { it.seriesId!! }).mapValues { it.value.toSet() }
+            },
+            // A restore still unfinished may roll back to the old subscriptions: keep their catalogs.
+            sweepStale = { !restarter.blocked },
+        )
         catalog = CatalogService(appScope, providers, channels, settings, catalogs, loader)
         meta = MetadataService(this, appScope, providers, catalogs, channels, settings, secrets, loader, TmdbClient(HttpFetcher(readTimeoutMs = 15_000)))
         queue = QueuePlayback(this, catalog, catalogs, providers, meta, settings)

@@ -30,6 +30,8 @@ class CatalogStoreParityTest {
         "AR | Al Risala" to "AR | Films", "Zorro (1998)" to null, "Amélie" to "", "Ünïcode Story" to "Drama",
         "matrix" to "Sci-Fi", "Heat 1995" to "Action", "Old Film" to null, "Sci Fi Night" to "Sci-Fi",
         "Ad Astra" to "Sci-Fi", "  Spaced  Name " to "Comedy", "Zebra" to "Comedy", "abc" to "abc",
+        // Same name but for case, and tied categories that differ only in case.
+        "ABC" to "news", "Abc" to "News", "ÉCOLE" to "Comedy", "école" to "Comedy",
     ).mapIndexed { i, (name, group) ->
         CatalogItem(
             id = "f$i", name = name, type = CatalogType.FILM, group = group,
@@ -65,7 +67,7 @@ class CatalogStoreParityTest {
     fun `items match for every category search sort page and year range`() = runTest {
         db.catalog().replace(catalog)
         val categories = listOf(null, "", "Action", "دراما", "AR | Films", "Missing")
-        val searches = listOf(null, "", "the", "THE matrix", "رسالة", "ar |", "zzz", "  a  ", "sci fi", "É")
+        val searches = listOf(null, "", "the", "THE matrix", "رسالة", "ar |", "zzz", "  a  ", "sci fi", "É", "abc\u0001news", "abc")
         val pages = listOf(0 to 5, 3 to 2, 1000 to 10, -5 to 0, 0 to 500)
         val sorts = listOf(null) + CatalogSort.Key.entries
         val years = listOf<Pair<Int?, Int?>>(null to null, 1990 to 2005, null to 1999)

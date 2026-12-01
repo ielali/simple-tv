@@ -55,7 +55,8 @@ class CatalogService(
                 }
                 is ProviderLoader.CatalogResult.Loaded -> {
                     val diff = CatalogDiff.liveFrom(oldLive, result.catalog)
-                    repo.save(result.catalog)
+                    // Deleted while it downloaded: nothing is kept for it.
+                    if (!repo.save(result.catalog) { providers.find(providerId) != null }) return null
                     val current = channels.current()
                     val repaired = LineupRepair.refresh(current.channels, provider, result.catalog)
                     if (repaired != current.channels) channels.replaceAll(current.copy(channels = repaired))

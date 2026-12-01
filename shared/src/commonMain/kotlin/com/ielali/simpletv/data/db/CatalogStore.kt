@@ -41,15 +41,15 @@ class CatalogStore(private val dao: CatalogDao) {
         certOrder: (CatalogItem, FilmMeta?) -> Int? = { _, _ -> null },
     ): CatalogQuery.Page {
         val filter = CatalogFilter(type, group = category, words = CatalogQuery.words(q))
-        if (sort == null && minYear == null && maxYear == null) {
-            // In the provider's order with nothing worked out in Kotlin: SQL counts and pages.
-            val total = dao.count(provider, filter)
-            val from = offset.coerceIn(0, total)
+        val order = sqlOrder(sort)
+        if (order != null && minYear == null && maxYear == null) {
+            // Nothing to work out from film details: SQL counts, sorts and pages.
+            val (total, page) = dao.page(provider, filter, offset, limit.coerceIn(1, CatalogQuery.MAX_LIMIT), order)
             val inLineup = CatalogQuery.lineupNumbers(lineup, provider)
-            val page = dao.find(provider, filter, from, limit.coerceIn(1, CatalogQuery.MAX_LIMIT))
-                .map { CatalogQuery.view(it, inLineup, details(it), country) }
-            return CatalogQuery.Page(total = total, offset = from, items = page)
+            return CatalogQuery.Page(total = total, offset = page.first, items = page.second.map { CatalogQuery.view(it, inLineup, details(it), country) })
         }
+        // Years, scores and ratings can come from film details the TV fetched (MetadataService, kept
+        // as JSON), so those sorts and the year range still run in Kotlin over the matching rows.
         val rows = dao.find(provider, filter)
         return CatalogQuery.items(
             Catalog(provider, 0, "", rows), type, category, q, offset, limit, lineup, provider,
@@ -57,18 +57,26 @@ class CatalogStore(private val dao: CatalogDao) {
         )
     }
 
+    private fun sqlOrder(sort: CatalogSort.Key?): CatalogOrder? = when (sort) {
+        null -> CatalogOrder.PROVIDER
+        CatalogSort.Key.NAME -> CatalogOrder.NAME
+        CatalogSort.Key.ADDED -> CatalogOrder.ADDED
+        else -> null
+    }
+
     /**
      * The films a film channel can draw from, with their addresses, as a catalog PlaylistQueue reads
      * as it read the whole one; null when the catalog was never loaded.
      */
-    suspend fun filmsFor(spec: PlaylistSpec): Catalog? {
+    suspend fun filmsFor(spec: PlaylistSpec, withSources: Boolean = true): Catalog? {
         val info = dao.info(spec.providerId) ?: return null
         val filter = if (spec.titles.isNotEmpty()) {
             CatalogFilter(CatalogType.FILM, ids = spec.titles.toSet())
         } else {
             CatalogFilter(CatalogType.FILM, groups = spec.categories.toSet())
         }
-        return Catalog(info.provider, info.loadedAt, info.source, dao.findPlayable(spec.providerId, filter), info.guideUrl)
+        val items = if (withSources) dao.findPlayable(spec.providerId, filter) else dao.find(spec.providerId, filter)
+        return Catalog(info.provider, info.loadedAt, info.source, items, info.guideUrl)
     }
 
     /** Live channels of [provider] with one of [ids] or in one of [groups], with addresses, in the provider's order. */
