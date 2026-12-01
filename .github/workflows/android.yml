@@ -16,8 +16,9 @@ jobs:
     permissions:
       contents: write # publish the rolling "latest" release
     env:
-      # Whether this run can sign releases: never on a fork's pull request, which gets no secrets.
-      HAS_RELEASE_KEY: ${{ secrets.RELEASE_KEYSTORE_B64 != '' }}
+      # Whether this run can sign releases: the same rule as app/build.gradle.kts, all four values
+      # present. Never on a fork's pull request, which gets no secrets.
+      HAS_RELEASE_KEY: ${{ secrets.RELEASE_KEYSTORE_B64 != '' && secrets.RELEASE_STORE_PASSWORD != '' && secrets.RELEASE_KEY_ALIAS != '' && secrets.RELEASE_KEY_PASSWORD != '' }}
       # The release certificate (public), which every signed release APK must carry and nothing else.
       RELEASE_CERT_SHA256: "E4:10:46:09:B6:0A:38:DB:5A:C4:4D:93:8F:52:35:40:12:26:5D:13:86:CC:7D:C1:9B:46:6E:05:DF:C2:59:68"
     steps:
@@ -56,18 +57,28 @@ jobs:
           printf '%s' "$RELEASE_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.p12"
           echo "RELEASE_KEYSTORE_FILE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
 
+      # No configuration cache: Gradle reads the passwords while configuring, and a cache entry would
+      # keep them on disk.
       - name: Build release APKs
         env:
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon assembleSideloadRelease assemblePlayRelease
+        run: ./gradlew --no-daemon --no-configuration-cache assembleSideloadRelease assemblePlayRelease
 
       - name: Release APKs carry the release key
         if: env.HAS_RELEASE_KEY == 'true'
         run: |
           bash tools/test/release-signature.sh app/build/outputs/apk/sideload/release/app-sideload-release.apk "$RELEASE_CERT_SHA256"
           bash tools/test/release-signature.sh app/build/outputs/apk/play/release/app-play-release.apk "$RELEASE_CERT_SHA256"
+          echo "RELEASE_VERIFIED=true" >> "$GITHUB_ENV"
+
+      # One-off, for TVs still on a pre-M1 debug-signed com.ielali.simpletv (docs/DEPLOYMENT.md):
+      # an artifact only, never published.
+      - name: Build and check the move APK
+        run: |
+          ./gradlew --no-daemon assembleSideloadMove
+          bash tools/test/move-apk.sh app/build/outputs/apk/sideload/move/app-sideload-move.apk
 
       - name: Remove the release key
         if: always()
@@ -91,14 +102,20 @@ jobs:
           retention-days: 14
 
       - uses: actions/upload-artifact@v4
-        if: env.HAS_RELEASE_KEY == 'true'
+        with:
+          name: simple-tv-move-apk
+          path: app/build/outputs/apk/sideload/move/app-sideload-move.apk
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        if: env.RELEASE_VERIFIED == 'true'
         with:
           name: simple-tv-release-apk
           path: app/build/outputs/apk/sideload/release/app-sideload-release.apk
           retention-days: 14
 
       - uses: actions/upload-artifact@v4
-        if: env.HAS_RELEASE_KEY == 'true'
+        if: env.RELEASE_VERIFIED == 'true'
         with:
           name: telly-play-release-apk
           path: app/build/outputs/apk/play/release/app-play-release.apk
@@ -111,8 +128,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$HAS_RELEASE_KEY" != "true" ]; then
-            echo "::error::main publishes signed releases only, and the RELEASE_* secrets are missing"
+          if [ "$HAS_RELEASE_KEY" != "true" ] || [ "${RELEASE_VERIFIED:-}" != "true" ]; then
+            echo "::error::main publishes signed, verified releases only; the RELEASE_* secrets are missing or the check did not pass"
             exit 1
           fi
           cp app/build/outputs/apk/sideload/release/app-sideload-release.apk simple-tv.apk
