@@ -31,10 +31,25 @@ object CatalogQuery {
 
     /** Categories of one type, largest first; uncategorised items under id "" ("No category"). */
     fun categories(catalog: Catalog?, type: CatalogType): List<Category> =
-        catalog?.of(type).orEmpty()
-            .groupingBy { it.group.orEmpty() }.eachCount()
-            .map { (name, count) -> Category(id = name, name = name.ifEmpty { "No category" }, count = count) }
+        fromCounts(catalog?.of(type).orEmpty().groupingBy { it.group.orEmpty() }.eachCount())
+
+    /** Categories from item counts by group ("" for none), largest first. */
+    fun fromCounts(counts: Map<String, Int>): List<Category> =
+        counts.map { (name, count) -> Category(id = name, name = name.ifEmpty { "No category" }, count = count) }
             .sortedWith(compareByDescending<Category> { it.count }.thenBy { it.name.lowercase() })
+
+    /** A search as the words that must all appear, lower-cased. */
+    fun words(q: String?): List<String> = q.orEmpty().lowercase().split(' ').map { it.trim() }.filter { it.isNotEmpty() }
+
+    /** Lineup numbers of [providerId]'s items that are in My channels, by item id. */
+    fun lineupNumbers(lineup: List<Channel>, providerId: String): Map<String, Int> =
+        lineup.filter { it.providerId == providerId && it.sourceId != null }.associate { it.sourceId!! to it.number }
+
+    /** What the page sees of one item: never its address. */
+    fun view(item: CatalogItem, inLineup: Map<String, Int>, details: FilmMeta?, country: String): ItemView = ItemView(
+        id = item.id, name = item.name, logo = item.logo, group = item.group, year = item.year, minutes = item.minutes, score = item.score,
+        inLineup = item.id in inLineup, lineupNumber = inLineup[item.id],
+    ).withDetails(details, country)
 
     /**
      * Items of one type, optionally in one category ([category] is a category id) and matching [q]
@@ -56,7 +71,7 @@ object CatalogQuery {
         sort: CatalogSort.Key? = null,
         certOrder: (CatalogItem, FilmMeta?) -> Int? = { _, _ -> null },
     ): Page {
-        val words = q.orEmpty().lowercase().split(' ').map { it.trim() }.filter { it.isNotEmpty() }
+        val words = words(q)
         val years = minYear != null || maxYear != null
         val matching = catalog?.of(type).orEmpty().filter { item ->
             (category == null || item.group.orEmpty() == category) &&
@@ -64,16 +79,10 @@ object CatalogQuery {
                 // With a year range, the search shows only titles known to be from those years.
                 (!years || Years.of(item, details(item)).let { it != null && Years.inRange(it, minYear, maxYear) })
         }
-        val inLineup = lineup.filter { it.providerId == providerId && it.sourceId != null }
-            .associate { it.sourceId!! to it.number }
+        val inLineup = lineupNumbers(lineup, providerId)
         val sorted = if (sort == null) matching else CatalogSort.sort(matching, sort, details, certOrder)
         val from = offset.coerceIn(0, sorted.size)
-        val page = sorted.drop(from).take(limit.coerceIn(1, MAX_LIMIT)).map {
-            ItemView(
-                id = it.id, name = it.name, logo = it.logo, group = it.group, year = it.year, minutes = it.minutes, score = it.score,
-                inLineup = it.id in inLineup, lineupNumber = inLineup[it.id],
-            ).withDetails(details(it), country)
-        }
+        val page = sorted.drop(from).take(limit.coerceIn(1, MAX_LIMIT)).map { view(it, inLineup, details(it), country) }
         return Page(total = matching.size, offset = from, items = page)
     }
 
@@ -90,8 +99,11 @@ object LineupFlags {
      * [catalogs] by provider id (only successfully loaded ones); [failedChannelIds] from playback.
      * A live channel is "missing" when its provider's catalog no longer lists its source id.
      */
-    fun compute(channels: List<Channel>, catalogs: Map<String, Catalog>, failedChannelIds: Set<String>): Map<String, String> {
-        val liveIds = catalogs.mapValues { (_, c) -> c.of(CatalogType.LIVE).map { it.id }.toHashSet() }
+    fun compute(channels: List<Channel>, catalogs: Map<String, Catalog>, failedChannelIds: Set<String>): Map<String, String> =
+        computeFromIds(channels, catalogs.mapValues { (_, c) -> c.of(CatalogType.LIVE).map { it.id }.toHashSet() }, failedChannelIds)
+
+    /** As [compute], from each loaded provider's live channel ids. */
+    fun computeFromIds(channels: List<Channel>, liveIds: Map<String, Set<String>>, failedChannelIds: Set<String>): Map<String, String> {
         val flags = LinkedHashMap<String, String>()
         for (ch in channels) {
             val ids = ch.providerId?.let(liveIds::get)

@@ -284,11 +284,10 @@ class ContentRoutes(private val app: SimpleTvApp) {
         post("/api/channels/catalog") {
             val req = call.receive<CatalogAdd>()
             val provider = providers.find(req.providerId) ?: return@post call.fail(HttpStatusCode.NotFound, "That subscription isn't on the TV any more.")
-            val catalog = app.catalogs.catalog(provider.id)
-                ?: return@post call.fail(HttpStatusCode.Conflict, "The channel list is still downloading. Try again in a minute.", "loading")
-            val ids = req.itemIds.toHashSet()
-            val groups = req.categories.toHashSet()
-            val items = catalog.of(CatalogType.LIVE).filter { it.id in ids || it.group.orEmpty() in groups }
+            if (!app.catalogs.isLoaded(provider.id)) {
+                return@post call.fail(HttpStatusCode.Conflict, "The channel list is still downloading. Try again in a minute.", "loading")
+            }
+            val items = app.catalogs.store().live(provider.id, req.itemIds.toHashSet(), req.categories.toHashSet())
             if (items.isEmpty()) return@post call.fail(HttpStatusCode.BadRequest, "Choose at least one channel.")
             val current = channels.current()
             val merged = ProviderImport.merge(current.channels, ProviderImport.fromCatalog(items), provider)
@@ -358,13 +357,13 @@ class ContentRoutes(private val app: SimpleTvApp) {
         get("/api/catalog/{pid}/categories") {
             val pid = call.parameters["pid"].orEmpty()
             if (providers.find(pid) == null) return@get call.fail(HttpStatusCode.NotFound, "That subscription isn't on the TV any more.")
-            val catalog = app.catalogs.catalog(pid)
-            if (catalog == null && !app.catalog.isRunning(pid)) app.catalog.refreshAsync(pid)
+            val categories = app.catalogs.store().categories(pid, parseType(call.request.queryParameters["type"]))
+            if (categories == null && !app.catalog.isRunning(pid)) app.catalog.refreshAsync(pid)
             call.respond(
                 CategoriesResponse(
-                    loaded = catalog != null,
+                    loaded = categories != null,
                     refreshing = app.catalog.isRunning(pid),
-                    categories = CatalogQuery.categories(catalog, parseType(call.request.queryParameters["type"])),
+                    categories = categories.orEmpty(),
                     status = ApiViews.status(app.catalogs.status(pid)),
                 )
             )
@@ -373,16 +372,17 @@ class ContentRoutes(private val app: SimpleTvApp) {
             val pid = call.parameters["pid"].orEmpty()
             if (providers.find(pid) == null) return@get call.fail(HttpStatusCode.NotFound, "That subscription isn't on the TV any more.")
             val qp = call.request.queryParameters
-            val catalog = app.catalogs.catalog(pid)
-            val page = CatalogQuery.items(
-                catalog, parseType(qp["type"]), qp["category"], qp["q"],
+            val store = app.catalogs.store()
+            val loaded = store.isLoaded(pid)
+            val page = if (!loaded) CatalogQuery.Page(0, 0, emptyList()) else store.items(
+                pid, parseType(qp["type"]), qp["category"], qp["q"],
                 qp["offset"]?.toIntOrNull() ?: 0, qp["limit"]?.toIntOrNull() ?: 50,
-                channels.current().channels, pid,
+                channels.current().channels,
                 details = { app.meta.cached(pid, it.type, it.id) }, country = app.meta.country(),
                 minYear = Years.parse(qp["from"]), maxYear = Years.parse(qp["to"]),
                 sort = com.ielali.simpletv.data.CatalogSort.key(qp["sort"]), certOrder = app.meta::certOrder,
             )
-            call.respond(ItemsResponse(catalog != null, app.catalog.isRunning(pid), page))
+            call.respond(ItemsResponse(loaded, app.catalog.isRunning(pid), page))
         }
         get("/api/catalog/{pid}/series/{sid}") {
             val pid = call.parameters["pid"].orEmpty()
@@ -471,7 +471,7 @@ class ContentRoutes(private val app: SimpleTvApp) {
             if (providers.find(pid) == null) return@get call.fail(HttpStatusCode.NotFound, "That subscription isn't on the TV any more.")
             val type = parseType(call.parameters["type"])
             val itemId = call.parameters["itemId"].orEmpty()
-            val item = app.catalogs.catalog(pid)?.items?.firstOrNull { it.type == type && it.id == itemId }
+            val item = app.catalogs.item(pid, type, itemId)
                 ?: return@get call.fail(HttpStatusCode.NotFound, "That title isn't in the list any more.")
             val m = app.meta.details(pid, item)
             val country = app.meta.country()
@@ -670,7 +670,7 @@ class ContentRoutes(private val app: SimpleTvApp) {
                 req.providerId != null && req.itemId != null -> {
                     val provider: Provider = providers.find(req.providerId)
                         ?: return@post call.fail(HttpStatusCode.NotFound, "That subscription isn't on the TV any more.")
-                    val item = app.catalogs.catalog(provider.id)?.items?.firstOrNull { it.type == CatalogType.LIVE && it.id == req.itemId && it.url != null }
+                    val item = app.catalogs.item(provider.id, CatalogType.LIVE, req.itemId)?.takeIf { it.url != null }
                         ?: return@post call.fail(HttpStatusCode.NotFound, "That channel isn't in the list any more.")
                     preview(item.name, SourceType.STREAM, item.url!!).copy(
                         headers = provider.authHeaders() + item.headers, providerId = provider.id, sourceId = item.id, logoUrl = item.logo,

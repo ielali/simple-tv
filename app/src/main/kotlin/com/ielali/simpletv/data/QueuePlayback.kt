@@ -50,22 +50,26 @@ class QueuePlayback(
 
     suspend fun queue(spec: PlaylistSpec): List<QueueEntry> = when (spec.mode) {
         PlaylistMode.FILM -> PlaylistQueue.films(
-            catalogRepo.catalog(spec.providerId) ?: catalog.ensureCatalog(spec.providerId), spec,
+            filmsFor(spec), spec,
             meta = { meta.cached(spec.providerId, it.type, it.id) }, certOrder = meta::certOrder,
         ) { meta.allowed(spec, it) }
         PlaylistMode.SERIES -> {
             val id = spec.seriesId
             if (id == null) emptyList() else {
-                val ua = catalogRepo.catalog(spec.providerId)?.items?.firstOrNull { it.type == CatalogType.SERIES && it.id == id }?.headers.orEmpty()
+                val ua = catalogRepo.item(spec.providerId, CatalogType.SERIES, id)?.headers.orEmpty()
                 PlaylistQueue.episodes(catalog.episodes(spec.providerId, id), spec, ua)
             }
         }
     }
 
+    /** A film channel's films, downloading the catalog first if this provider was never refreshed. */
+    private suspend fun filmsFor(spec: PlaylistSpec): Catalog? =
+        catalogRepo.store().filmsFor(spec) ?: if (catalog.ensureCatalog(spec.providerId)) catalogRepo.store().filmsFor(spec) else null
+
     /** The queue from what is already on the TV, never downloading (for listing the lineup). */
     suspend fun queueCached(spec: PlaylistSpec): List<QueueEntry> = when (spec.mode) {
         PlaylistMode.FILM -> PlaylistQueue.films(
-            catalogRepo.catalog(spec.providerId), spec,
+            catalogRepo.store().filmsFor(spec), spec,
             meta = { meta.cached(spec.providerId, it.type, it.id) }, certOrder = meta::certOrder,
         ) { meta.allowed(spec, it) }
         PlaylistMode.SERIES -> spec.seriesId?.let { catalogRepo.episodes(spec.providerId, it) }

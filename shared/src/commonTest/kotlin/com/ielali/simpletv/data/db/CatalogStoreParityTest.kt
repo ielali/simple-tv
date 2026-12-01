@@ -1,0 +1,118 @@
+package com.ielali.simpletv.data.db
+
+import com.ielali.simpletv.data.Catalog
+import com.ielali.simpletv.data.CatalogItem
+import com.ielali.simpletv.data.CatalogQuery
+import com.ielali.simpletv.data.CatalogSort
+import com.ielali.simpletv.data.CatalogType
+import com.ielali.simpletv.data.Channel
+import com.ielali.simpletv.data.FilmMeta
+import com.ielali.simpletv.data.PlaylistMode
+import com.ielali.simpletv.data.PlaylistQueue
+import com.ielali.simpletv.data.PlaylistSpec
+import kotlinx.coroutines.test.runTest
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+/** The database answers exactly as CatalogQuery and PlaylistQueue do over the whole catalog in memory. */
+class CatalogStoreParityTest {
+
+    private val db = inMemoryTellyDatabase()
+    private val store = CatalogStore(db.catalog())
+
+    @AfterTest
+    fun close() = db.close()
+
+    private val films = listOf(
+        "The Matrix" to "Action", "THE MATRIX Reloaded" to "Action", "الرسالة" to "دراما", "عمر المختار" to "دراما",
+        "AR | Al Risala" to "AR | Films", "Zorro (1998)" to null, "Amélie" to "", "Ünïcode Story" to "Drama",
+        "matrix" to "Sci-Fi", "Heat 1995" to "Action", "Old Film" to null, "Sci Fi Night" to "Sci-Fi",
+        "Ad Astra" to "Sci-Fi", "  Spaced  Name " to "Comedy", "Zebra" to "Comedy", "abc" to "abc",
+    ).mapIndexed { i, (name, group) ->
+        CatalogItem(
+            id = "f$i", name = name, type = CatalogType.FILM, group = group,
+            year = listOf(null, "1999", "2005", "1976", "")[i % 5], score = if (i % 3 == 0) null else i / 2.0,
+            added = if (i % 4 == 0) null else 1_700_000_000_000 + i * 1000L, url = "http://h/f$i.mp4",
+        )
+    } + CatalogItem(id = "f2", name = "Duplicate id", type = CatalogType.FILM, group = "Action", url = "http://h/dup")
+
+    private val live = (0 until 12).map {
+        CatalogItem(id = "l$it", name = "Channel $it", type = CatalogType.LIVE, group = listOf("News", "Sport", null)[it % 3], url = "http://h/l$it")
+    }
+
+    private val catalog = Catalog("p1", 1, "xtream", films + live + CatalogItem("s1", "Series", CatalogType.SERIES, group = "Drama"))
+
+    private val meta = mapOf(
+        "f1" to FilmMeta("f1", CatalogType.FILM, year = "2003", score = 7.0),
+        "f4" to FilmMeta("f4", CatalogType.FILM, score = 9.0),
+        "f7" to FilmMeta("f7", CatalogType.FILM, year = "1985"),
+    )
+    private val details: (CatalogItem) -> FilmMeta? = { meta[it.id] }
+    private val certOrder: (CatalogItem, FilmMeta?) -> Int? = { item, m -> if (m == null) null else item.id.drop(1).toInt() % 3 }
+    private val lineup = listOf(Channel(id = "c1", number = 7, name = "x", url = "", providerId = "p1", sourceId = "l3"),
+        Channel(id = "c2", number = 9, name = "y", url = "", providerId = "other", sourceId = "l4"))
+
+    @Test
+    fun `categories match`() = runTest {
+        assertNull(store.categories("p1", CatalogType.FILM))
+        db.catalog().replace(catalog)
+        for (type in CatalogType.entries) assertEquals(CatalogQuery.categories(catalog, type), store.categories("p1", type), "$type")
+    }
+
+    @Test
+    fun `items match for every category search sort page and year range`() = runTest {
+        db.catalog().replace(catalog)
+        val categories = listOf(null, "", "Action", "دراما", "AR | Films", "Missing")
+        val searches = listOf(null, "", "the", "THE matrix", "رسالة", "ar |", "zzz", "  a  ", "sci fi", "É")
+        val pages = listOf(0 to 5, 3 to 2, 1000 to 10, -5 to 0, 0 to 500)
+        val sorts = listOf(null) + CatalogSort.Key.entries
+        val years = listOf<Pair<Int?, Int?>>(null to null, 1990 to 2005, null to 1999)
+        for (c in categories) for (q in searches) for ((off, lim) in pages) for (s in sorts) for ((from, to) in years) {
+            val expected = CatalogQuery.items(catalog, CatalogType.FILM, c, q, off, lim, lineup, "p1", details, "AU", from, to, s, certOrder)
+            val actual = store.items("p1", CatalogType.FILM, c, q, off, lim, lineup, details, "AU", from, to, s, certOrder)
+            assertEquals(expected, actual, "category=$c q=$q page=$off/$lim sort=$s years=$from-$to")
+        }
+        for (c in listOf(null, "", "News")) for (q in listOf(null, "channel 1")) for ((off, lim) in pages) {
+            assertEquals(
+                CatalogQuery.items(catalog, CatalogType.LIVE, c, q, off, lim, lineup, "p1"),
+                store.items("p1", CatalogType.LIVE, c, q, off, lim, lineup),
+                "live category=$c q=$q page=$off/$lim",
+            )
+        }
+    }
+
+    @Test
+    fun `film channels draw the same films`() = runTest {
+        assertNull(store.filmsFor(PlaylistSpec(PlaylistMode.FILM, "p1", categories = listOf("Action"))))
+        db.catalog().replace(catalog)
+        val specs = listOf(
+            PlaylistSpec(PlaylistMode.FILM, "p1", categories = listOf("Action")),
+            PlaylistSpec(PlaylistMode.FILM, "p1", categories = listOf("", "دراما"), minYear = 1990),
+            PlaylistSpec(PlaylistMode.FILM, "p1", categories = emptyList()),
+            PlaylistSpec(PlaylistMode.FILM, "p1", titles = listOf("f9", "f2", "nope", "f0")),
+            PlaylistSpec(PlaylistMode.FILM, "p1", categories = listOf("Action", "Sci-Fi"), sort = "score"),
+            PlaylistSpec(PlaylistMode.FILM, "p1", categories = listOf("Comedy"), shuffle = true, seed = 4),
+        )
+        for (spec in specs) {
+            assertEquals(PlaylistQueue.candidates(catalog, spec), PlaylistQueue.candidates(store.filmsFor(spec), spec), "$spec")
+            assertEquals(
+                PlaylistQueue.films(catalog, spec, details, certOrder),
+                PlaylistQueue.films(store.filmsFor(spec), spec, details, certOrder),
+                "$spec",
+            )
+        }
+    }
+
+    @Test
+    fun `adding live channels by id or category picks the same channels`() = runTest {
+        db.catalog().replace(catalog)
+        for ((ids, groups) in listOf(setOf("l1", "l5") to setOf("News"), emptySet<String>() to setOf(""), setOf("l11") to emptySet(), emptySet<String>() to emptySet())) {
+            assertEquals(catalog.of(CatalogType.LIVE).filter { it.id in ids || it.group.orEmpty() in groups }, store.live("p1", ids, groups), "$ids $groups")
+        }
+        assertEquals(catalog.of(CatalogType.LIVE).map { it.id }.toSet(), store.liveIds("p1"))
+        assertNull(store.liveIds("p2"))
+        assertEquals(catalog.items.first { it.type == CatalogType.FILM && it.id == "f2" }, store.item("p1", CatalogType.FILM, "f2"))
+    }
+}

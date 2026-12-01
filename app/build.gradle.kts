@@ -158,6 +158,8 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    // The cache database's SQLite built for the computer running the tests.
+    testImplementation(libs.sqlite.bundled.jvm)
 }
 
 kotlin {

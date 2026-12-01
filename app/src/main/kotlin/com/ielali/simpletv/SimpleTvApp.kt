@@ -16,6 +16,7 @@ import com.ielali.simpletv.config.MdnsResponder
 import com.ielali.simpletv.config.NetworkAddress
 import com.ielali.simpletv.config.PageAddress
 import com.ielali.simpletv.data.CatalogRepository
+import com.ielali.simpletv.data.db.openTellyDatabase
 import com.ielali.simpletv.data.CatalogService
 import com.ielali.simpletv.data.ChannelRepository
 import com.ielali.simpletv.data.HttpFetcher
@@ -176,7 +177,7 @@ class SimpleTvApp : Application() {
             clock = System::currentTimeMillis)
         secrets = SecretsStore(this)
         loader = ProviderLoader(HttpFetcher())
-        catalogs = CatalogRepository(this)
+        catalogs = CatalogRepository(this, openTellyDatabase(this), appScope) { providers.current().providers.map { it.id }.toSet() }
         catalog = CatalogService(appScope, providers, channels, settings, catalogs, loader)
         meta = MetadataService(this, appScope, providers, catalogs, channels, settings, secrets, loader, TmdbClient(HttpFetcher(readTimeoutMs = 15_000)))
         queue = QueuePlayback(this, catalog, catalogs, providers, meta, settings)

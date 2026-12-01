@@ -4,6 +4,8 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.RawQuery
+import androidx.room.RoomRawQuery
 import androidx.room.Transaction
 import com.ielali.simpletv.data.Catalog
 import com.ielali.simpletv.data.CatalogItem
@@ -74,6 +76,39 @@ abstract class CatalogDao {
 
     @Query("SELECT * FROM item_source WHERE provider = :provider AND type = :type AND position = :position")
     protected abstract suspend fun sourceAt(provider: String, type: CatalogType, position: Int): ItemSourceRow?
+
+    /** Items of [provider] that pass [filter], in the provider's order, from [offset] (at most [limit], -1 for all). */
+    open suspend fun find(provider: String, filter: CatalogFilter, offset: Int = 0, limit: Int = -1): List<CatalogItem> =
+        rawRows(filter.query(provider, "SELECT * FROM catalog_item", "ORDER BY position LIMIT $limit OFFSET $offset")).map { it.toItem(null) }
+
+    /** As [find], with each item's address, for playback and for adding channels. */
+    @Transaction
+    open suspend fun findPlayable(provider: String, filter: CatalogFilter): List<CatalogItem> =
+        rawWithSources(
+            filter.query(
+                provider,
+                "SELECT catalog_item.*, item_source.url AS src_url, item_source.headers AS src_headers FROM catalog_item " +
+                    "LEFT JOIN item_source USING (provider, type, position)",
+                "ORDER BY position",
+            ),
+        ).map { it.item.toItem(ItemSourceRow(it.item.provider, it.item.type, it.item.position, it.srcUrl, it.srcHeaders)) }
+
+    /** How many items of [provider] pass [filter]. */
+    open suspend fun count(provider: String, filter: CatalogFilter): Int =
+        rawCount(filter.query(provider, "SELECT COUNT(*) FROM catalog_item", ""))
+
+    /** The ids of [provider]'s live channels. */
+    @Query("SELECT id FROM catalog_item WHERE provider = :provider AND type = 'LIVE'")
+    abstract suspend fun liveIds(provider: String): List<String>
+
+    @RawQuery
+    protected abstract suspend fun rawRows(query: RoomRawQuery): List<CatalogItemRow>
+
+    @RawQuery
+    protected abstract suspend fun rawWithSources(query: RoomRawQuery): List<ItemWithSourceRow>
+
+    @RawQuery
+    protected abstract suspend fun rawCount(query: RoomRawQuery): Int
 
     /** A series' episodes in season and episode order. */
     open suspend fun episodes(provider: String, series: String): List<Episode> = episodeRows(provider, series).map { it.toEpisode() }

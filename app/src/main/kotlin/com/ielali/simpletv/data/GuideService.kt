@@ -115,7 +115,7 @@ class GuideService(
                 out += Source("xt:${p.id}", "${p.name}'s guide", XtreamApi.xmltvUrl(p.url, user, pass), mapOf(ua), provider = true)
                 continue
             }
-            val url = catalogs.catalog(p.id)?.guideUrl ?: continue
+            val url = catalogs.guideUrl(p.id) ?: continue
             out += Source("m3u:${p.id}", "${p.name}'s guide", url, p.authHeaders() + ua, provider = true)
         }
         for (id in chosenIds()) {
