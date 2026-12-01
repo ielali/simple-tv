@@ -15,6 +15,11 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write # publish the rolling "latest" release
+    env:
+      # Whether this run can sign releases: never on a fork's pull request, which gets no secrets.
+      HAS_RELEASE_KEY: ${{ secrets.RELEASE_KEYSTORE_B64 != '' }}
+      # The release certificate (public), which every signed release APK must carry and nothing else.
+      RELEASE_CERT_SHA256: "E4:10:46:09:B6:0A:38:DB:5A:C4:4D:93:8F:52:35:40:12:26:5D:13:86:CC:7D:C1:9B:46:6E:05:DF:C2:59:68"
     steps:
       - uses: actions/checkout@v4
 
@@ -38,6 +43,36 @@ jobs:
       - name: The guard is in the sideload APK only
         run: bash tools/test/flavour-manifests.sh
 
+      - name: Release signature check test
+        run: bash tools/test/release-signature.test.sh
+
+      # The keystore exists only on this runner, for this job; its passwords stay in the secrets and
+      # reach Gradle through the environment alone. Without the secrets the release APKs are unsigned.
+      - name: Release key
+        if: env.HAS_RELEASE_KEY == 'true'
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+        run: |
+          printf '%s' "$RELEASE_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.p12"
+          echo "RELEASE_KEYSTORE_FILE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+
+      - name: Build release APKs
+        env:
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon assembleSideloadRelease assemblePlayRelease
+
+      - name: Release APKs carry the release key
+        if: env.HAS_RELEASE_KEY == 'true'
+        run: |
+          bash tools/test/release-signature.sh app/build/outputs/apk/sideload/release/app-sideload-release.apk "$RELEASE_CERT_SHA256"
+          bash tools/test/release-signature.sh app/build/outputs/apk/play/release/app-play-release.apk "$RELEASE_CERT_SHA256"
+
+      - name: Remove the release key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.p12"
+
       - name: Lint (advisory until first device build)
         continue-on-error: true
         run: ./gradlew --no-daemon --continue lintSideloadDebug lintPlayDebug
@@ -55,20 +90,41 @@ jobs:
           path: app/build/outputs/apk/play/debug/*.apk
           retention-days: 14
 
+      - uses: actions/upload-artifact@v4
+        if: env.HAS_RELEASE_KEY == 'true'
+        with:
+          name: simple-tv-release-apk
+          path: app/build/outputs/apk/sideload/release/app-sideload-release.apk
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        if: env.HAS_RELEASE_KEY == 'true'
+        with:
+          name: telly-play-release-apk
+          path: app/build/outputs/apk/play/release/app-play-release.apk
+          retention-days: 14
+
       # Artifacts expire after 14 days; a release does not. Each main build replaces the "latest"
-      # pre-release so there is always one stable link to the newest APK.
+      # pre-release so there is always one stable link to the newest APKs, signed with the release key.
       - name: Publish rolling "latest" release
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/sideload/debug/app-sideload-debug.apk simple-tv.apk
+          if [ "$HAS_RELEASE_KEY" != "true" ]; then
+            echo "::error::main publishes signed releases only, and the RELEASE_* secrets are missing"
+            exit 1
+          fi
+          cp app/build/outputs/apk/sideload/release/app-sideload-release.apk simple-tv.apk
+          cp app/build/outputs/apk/play/release/app-play-release.apk telly-play.apk
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest simple-tv.apk \
+          gh release create latest simple-tv.apk telly-play.apk \
             --target "$GITHUB_SHA" \
             --prerelease \
             --title "Latest build 0.1.${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7})" \
-            --notes "Debug build of ${GITHUB_SHA::7}. Install with: adb install -r simple-tv.apk"
+            --notes "Release build of ${GITHUB_SHA::7}, signed with Telly's release key (com.ielali.simpletv).
+          simple-tv.apk is the sideload build with the home guard; telly-play.apk is the Play build without it.
+          It updates an earlier release install in place. It cannot install over a debug-signed com.ielali.simpletv: move that TV first, as docs/DEPLOYMENT.md describes."
 
   # The shared core must keep building for Apple platforms (ADR-035): compile it for iOS and tvOS
   # devices and run its common tests on the iOS and tvOS simulators.
