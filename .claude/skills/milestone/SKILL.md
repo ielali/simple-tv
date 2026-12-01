@@ -47,7 +47,7 @@ In order, one slice at a time:
 2. **Red, then green**: write the slice's tests first and see them fail, then make them pass. Pure
    logic gets unit tests (JUnit 4, virtual time); from M1b it lives in `:shared` common code.
 3. **Checks**, all green before review:
-   - `./gradlew testDebugUnitTest lintDebug assembleDebug`. Without an Android SDK, follow
+   - `./gradlew testSideloadDebugUnitTest testPlayDebugUnitTest lintSideloadDebug lintPlayDebug assembleSideloadDebug assemblePlayDebug`, then `bash tools/test/flavour-manifests.sh`. Without an Android SDK, follow
      `CLAUDE.md`'s sandbox note and let CI be the Android gate; say so in the PR.
    - From M1b, the shared module's common tests, and `grep` its common sources for `java.` and
      `android.` imports.

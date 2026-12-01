@@ -175,14 +175,22 @@ app/src/main/kotlin/com/ielali/simpletv/
   config/QrCode.kt        ZXing wrapper: URL -> module matrix (pure JVM)
   tv/QrCodeView.kt        Compose canvas renderer for the QR matrix
   boot/BootReceiver.kt    Start on boot (re-enables the guard first; its exemption allows the start)
+  guard/Guard.kt          What main code needs from the home guard; each flavour's GuardFactory
+                          builds one (sideload: the guard below; play: NoGuard)
+  guard/HomeGuardPolicy.kt  Pure decisions for keys and windows; GuardKeys.kt mirrors KeyEvent codes
+  guard/KeyLog.kt         Recent key presses for the config page's "Remote buttons" card
+  config/GuardViews.kt    Pure: /api/guard and /api/keys answers; play says available: false
+  data/SettingsMerge.kt   Partial PUT /api/settings; also sanitizes blocked keys
+app/src/sideload/         The home guard, sideload build only (S7, ADR-033): its AndroidManifest.xml
+                          adds the service and WRITE_SECURE_SETTINGS, res/xml its accessibility XML
+  kotlin/.../guard/GuardFactory.kt  HomeGuard: the Guard over the service, GuardSetup and the picker
   guard/HomeGuardService.kt Accessibility service: HOME/TV keys -> Telly, swallows shortcut keys,
                           covers the stock home and sponsored apps (soft kiosk, no factory reset)
-  guard/HomeGuardPolicy.kt  Pure decisions for keys and windows; GuardKeys.kt mirrors KeyEvent codes
   guard/GuardSetup.kt     Enables/disables the service via WRITE_SECURE_SETTINGS (granted over adb)
-  guard/KeyLog.kt         Recent key presses for the config page's "Remote buttons" card
   guard/BannerOverlay.kt  Channel banner drawn over the YouTube app (accessibility overlay window)
   guard/AccountPicker.kt  Pure detector for YouTube's "Who's watching?" + throttle + screen log
-  data/SettingsMerge.kt   Partial PUT /api/settings; also sanitizes blocked keys
+  guard/ScreenFingerprint.kt, PickerReferenceStore.kt  The account screen's look, and where it is kept
+app/src/play/kotlin/.../guard/GuardFactory.kt  NoGuard: no service, no banner over YouTube
 app/src/main/assets/config/index.html   Caregiver web UI (vanilla JS, one file, no build step);
                                         built from docs/design/handoff/Main.dc.html
 docs/design/full-mode-handover/          Full mode's TV design, Simple-mode changes and the page's update
@@ -195,7 +203,9 @@ tools/tv-playback.py                    adb measurements: past freezes on the TV
                                         prints no stream address, host or credential
 tools/debloat/*.txt                     Reversible debloat lists (disable, never uninstall)
 tools/test/tv-admin.test.sh             Runs tv-admin.sh against a fake adb (CI runs it)
-app/src/test/kotlin/...                 JVM unit tests for everything without Android deps
+tools/test/flavour-manifests.sh         Checks the built APKs: guard in sideload, none in play (CI runs it)
+app/src/test/kotlin/...                 JVM unit tests for everything without Android deps;
+                                        src/testSideload and src/testPlay for one flavour's code
 docs/                                   Feasibility, architecture, decisions, backlog, deployment
 ```
 
@@ -231,6 +241,9 @@ docs/                                   Feasibility, architecture, decisions, ba
   (ADR-034); keep it out of Simple mode's screens.
 - **Two build flavours from M1** (ADR-033): `sideload` carries the home guard, `play` leaves out the
   accessibility service and anything that needs adb-granted permissions. Everything else is shared.
+  Guard code that touches Android lives in `app/src/sideload/`; main code reaches it only through
+  `guard/Guard` and `GuardFactory`, which `src/play/` answers with `NoGuard`. Run every Gradle
+  check for both flavours (`testSideloadDebugUnitTest testPlayDebugUnitTest`, and so on).
   From M1 release builds are signed with a key held only in CI; debug builds keep the committed
   shared key and install as a separate app (`.debug` package suffix), so a laptop build never has
   to replace the TV's release install.
@@ -245,12 +258,13 @@ docs/                                   Feasibility, architecture, decisions, ba
 ## Build and verify
 
 ```bash
-./gradlew testDebugUnitTest      # JVM unit tests (fast, run before every commit)
+./gradlew testSideloadDebugUnitTest testPlayDebugUnitTest # JVM unit tests, both flavours (run before every commit)
 ./gradlew :shared:iosSimulatorArm64Test # the shared core's tests on the iOS simulator (macOS)
-./gradlew assembleDebug          # debug APK -> app/build/outputs/apk/debug/
-./gradlew lintDebug              # Android lint
+./gradlew assembleSideloadDebug assemblePlayDebug # debug APKs -> app/build/outputs/apk/<flavour>/debug/
+./gradlew lintSideloadDebug lintPlayDebug         # Android lint
 bash tools/test/tv-admin.test.sh # admin script against a fake adb
-adb connect <tv-ip>:5555 && adb install -r app/build/outputs/apk/debug/app-debug.apk
+bash tools/test/flavour-manifests.sh # after assembling: the guard is in sideload only
+adb connect <tv-ip>:5555 && adb install -r app/build/outputs/apk/sideload/debug/app-sideload-debug.apk
 adb shell am start -n com.ielali.simpletv/.MainActivity
 adb shell input keyevent KEYCODE_1   # simulate remote keys; see docs/DEPLOYMENT.md
 ```
