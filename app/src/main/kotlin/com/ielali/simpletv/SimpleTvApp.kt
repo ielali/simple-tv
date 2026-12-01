@@ -20,9 +20,9 @@ import com.ielali.simpletv.data.QueuePlayback
 import com.ielali.simpletv.data.SecretsStore
 import com.ielali.simpletv.data.ProviderRepository
 import com.ielali.simpletv.data.SettingsRepository
-import com.ielali.simpletv.guard.GuardSetup
+import com.ielali.simpletv.guard.Guard
+import com.ielali.simpletv.guard.GuardFactory
 import com.ielali.simpletv.guard.GuardState
-import com.ielali.simpletv.guard.PickerReferenceStore
 import com.ielali.simpletv.tv.ExternalPlayer
 import com.ielali.simpletv.tv.PrefsLastChannelStore
 import com.ielali.simpletv.tv.TvController
@@ -41,7 +41,8 @@ class SimpleTvApp : Application() {
     lateinit var providers: ProviderRepository
         private set
 
-    lateinit var pickerReference: PickerReferenceStore
+    /** The home guard in the sideload build; NoGuard in the play build (ADR-033, S7). */
+    lateinit var guard: Guard
         private set
 
     /** The TV's channel state; app-scoped so it keeps working while the YouTube app is in front. */
@@ -103,8 +104,8 @@ class SimpleTvApp : Application() {
         channels = ChannelRepository(this)
         settings = SettingsRepository(this)
         providers = ProviderRepository(this)
-        pickerReference = PickerReferenceStore(this)
-        GuardSetup.ensureEnabledIfWanted(this, settings.current().guardEnabled)
+        guard = GuardFactory.create(this)
+        guard.ensureEnabledIfWanted(settings.current().guardEnabled)
         tv = TvController(appScope, channels.channels, settings.settings, ExternalPlayer(this), PrefsLastChannelStore(this), GuardState,
             clock = System::currentTimeMillis)
         secrets = SecretsStore(this)

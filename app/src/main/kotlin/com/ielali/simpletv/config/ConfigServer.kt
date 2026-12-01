@@ -13,14 +13,8 @@ import com.ielali.simpletv.data.ProviderImport
 import com.ielali.simpletv.data.ProviderLoader
 import com.ielali.simpletv.data.SettingsMerge
 import com.ielali.simpletv.data.playsOnSimpleTv
-import com.ielali.simpletv.guard.GuardBridge
-import com.ielali.simpletv.guard.ButtonRoles
-import com.ielali.simpletv.guard.GuardKeys
-import com.ielali.simpletv.guard.GuardSetup
-import com.ielali.simpletv.guard.HomeGuardPolicy
 import com.ielali.simpletv.guard.KeyLog
-import com.ielali.simpletv.guard.ScreenFingerprint
-import com.ielali.simpletv.guard.YouTubeScreenLog
+import com.ielali.simpletv.guard.RememberResult
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
@@ -161,74 +155,46 @@ class ConfigServer(
     data class ImportResult(val added: Int, val total: Int)
 
     @Serializable
-    data class KeyName(val code: Int, val name: String)
-
-    @Serializable
-    data class GuardStatus(
-        val guardEnabled: Boolean,
-        val serviceEnabled: Boolean,
-        val canSelfManage: Boolean,
-        val pausedUntil: Long,
-        val now: Long,
-        val blockedKeys: List<KeyName>,
-        /** Last automatic choice on YouTube's account screen; 0 if it never happened. */
-        val youtubePickerAt: Long = 0L,
-        val youtubePickerAction: String = "",
-        /** When the account screen's look was remembered; 0 if never. */
-        val youtubePickerLearnedAt: Long = 0L,
-        /** Recognising it needs screenshots (Android 11) and pressing OK (Android 13). */
-        val youtubePickerSupported: Boolean = false,
-    )
-
-    @Serializable
     data class PauseRequest(val minutes: Int = 15)
 
-    @Serializable
-    data class KeyRow(
-        val atMillis: Long, val keyCode: Int, val name: String, val source: String, val action: String,
-        val needed: Boolean, val blockedByDefault: Boolean, val blocked: Boolean, val blockable: Boolean,
-        val returnsHome: Boolean,
-        /** "list", "previous" or "" (ButtonRoles), and whether the button may be given a job. */
-        val role: String = "",
-        val assignable: Boolean = false,
-    )
+    private val guard get() = app.guard
 
-    private fun keyName(code: Int) = KeyName(code, android.view.KeyEvent.keyCodeToString(code))
+    private fun guardStatus() =
+        GuardViews.status(guard, settingsRepo.current(), System.currentTimeMillis()) { android.view.KeyEvent.keyCodeToString(it) }
 
-    private fun guardStatus(): GuardStatus {
-        val s = settingsRepo.current()
-        return GuardStatus(
-            guardEnabled = s.guardEnabled,
-            serviceEnabled = GuardSetup.isServiceEnabled(appContext),
-            canSelfManage = GuardSetup.canSelfManage(appContext),
-            pausedUntil = s.guardPausedUntil,
-            now = System.currentTimeMillis(),
-            blockedKeys = s.guardBlockedKeys.map { keyName(it) },
-            youtubePickerAt = YouTubeScreenLog.snapshot.lastActionAt,
-            youtubePickerAction = YouTubeScreenLog.snapshot.lastAction,
-            youtubePickerLearnedAt = (appContext as SimpleTvApp).pickerReference.current().savedAt,
-            youtubePickerSupported = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU,
-        )
-    }
+    private fun keyRows() = GuardViews.keyRows(KeyLog.shared.entries(), settingsRepo.current(), guard.available)
 
-    private fun keyRows(): List<KeyRow> {
-        val s = settingsRepo.current()
-        val extra = s.guardBlockedKeys.toSet()
-        return KeyLog.shared.entries().map {
-            KeyRow(
-                it.atMillis, it.keyCode, it.name, it.source, it.action,
-                needed = it.keyCode in GuardKeys.PROTECTED,
-                blockedByDefault = it.keyCode in GuardKeys.DEFAULT_BLOCKED,
-                blocked = it.keyCode in extra,
-                blockable = HomeGuardPolicy.isBlockable(it.keyCode),
-                returnsHome = it.keyCode in GuardKeys.GO_HOME,
-                role = when (ButtonRoles.roleOf(it.keyCode, s.listButtons, s.previousButtons)) {
-                    ButtonRoles.Role.CHANNEL_LIST -> "list"
-                    ButtonRoles.Role.PREVIOUS_CHANNEL -> "previous"
-                    null -> ""
-                },
-                assignable = ButtonRoles.assignable(it.keyCode),
-            )
+    /** Pausing the guard and teaching it YouTube's account screen; sideload build only. */
+    private fun Route.guardRoutes() {
+        post("/api/guard/pause") {
+            val minutes = call.receive<PauseRequest>().minutes.coerceIn(1, 240)
+            val until = System.currentTimeMillis() + minutes * 60_000L
+            settingsRepo.replace(settingsRepo.current().copy(guardPausedUntil = until))
+            call.respond(guardStatus())
+        }
+        post("/api/guard/resume") {
+            settingsRepo.replace(settingsRepo.current().copy(guardPausedUntil = 0L))
+            call.respond(guardStatus())
+        }
+        get("/api/debug/youtube-screen") { call.respond(guard.youtubeScreen() ?: JsonObject(emptyMap())) }
+        post("/api/guard/youtube-picker/remember") {
+            when (guard.rememberPicker()) {
+                RememberResult.SAVED -> call.respond(guardStatus())
+                RememberResult.NEEDS_ANDROID_13 ->
+                    call.respond(HttpStatusCode.Conflict, ErrorBody("This needs Android 13 or newer on the TV."))
+                RememberResult.NOT_RUNNING, RememberResult.NO_GUARD ->
+                    call.respond(HttpStatusCode.Conflict, ErrorBody("The home guard is not running on the TV. Turn it on first."))
+                RememberResult.NO_CAPTURE ->
+                    call.respond(HttpStatusCode.BadGateway, ErrorBody("The TV did not allow a screen capture. Try again in a moment."))
+                RememberResult.BLANK -> call.respond(
+                    HttpStatusCode.Conflict,
+                    ErrorBody("The TV screen looks blank. Press this while YouTube's account screen is showing."),
+                )
+            }
+        }
+        delete("/api/guard/youtube-picker") {
+            guard.forgetPicker()
+            call.respond(guardStatus())
         }
     }
 
@@ -299,51 +265,15 @@ class ConfigServer(
                 put("/api/settings") {
                     val before = settingsRepo.current()
                     val saved = settingsRepo.replace(SettingsMerge.merge(before, call.receive<JsonObject>()))
-                    if (saved.guardEnabled != before.guardEnabled) GuardSetup.apply(appContext, saved.guardEnabled)
+                    if (saved.guardEnabled != before.guardEnabled) guard.apply(saved.guardEnabled)
                     if (saved.hideAdult != before.hideAdult || saved.ratingCountry != before.ratingCountry) {
                         app.appScope.launch { app.meta.checkChannels() }
                     }
                     call.respond(saved)
                 }
                 get("/api/guard") { call.respond(guardStatus()) }
-                post("/api/guard/pause") {
-                    val minutes = call.receive<PauseRequest>().minutes.coerceIn(1, 240)
-                    val until = System.currentTimeMillis() + minutes * 60_000L
-                    settingsRepo.replace(settingsRepo.current().copy(guardPausedUntil = until))
-                    call.respond(guardStatus())
-                }
-                post("/api/guard/resume") {
-                    settingsRepo.replace(settingsRepo.current().copy(guardPausedUntil = 0L))
-                    call.respond(guardStatus())
-                }
-                get("/api/debug/youtube-screen") { call.respond(YouTubeScreenLog.snapshot) }
-                post("/api/guard/youtube-picker/remember") {
-                    val service = GuardBridge.service
-                    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
-                        call.respond(HttpStatusCode.Conflict, ErrorBody("This needs Android 13 or newer on the TV."))
-                        return@post
-                    }
-                    if (service == null) {
-                        call.respond(HttpStatusCode.Conflict, ErrorBody("The home guard is not running on the TV. Turn it on first."))
-                        return@post
-                    }
-                    val shot = withContext(Dispatchers.Main) { service.captureFingerprint() }
-                    when {
-                        shot == null -> call.respond(HttpStatusCode.BadGateway, ErrorBody("The TV did not allow a screen capture. Try again in a moment."))
-                        ScreenFingerprint.isBlank(shot) -> call.respond(
-                            HttpStatusCode.Conflict,
-                            ErrorBody("The TV screen looks blank. Press this while YouTube's account screen is showing."),
-                        )
-                        else -> {
-                            (appContext as SimpleTvApp).pickerReference.save(shot, System.currentTimeMillis())
-                            call.respond(guardStatus())
-                        }
-                    }
-                }
-                delete("/api/guard/youtube-picker") {
-                    (appContext as SimpleTvApp).pickerReference.clear()
-                    call.respond(guardStatus())
-                }
+                // The play build has no guard (ADR-033, S7): only /api/guard answers there, with available: false.
+                if (guard.available) guardRoutes()
                 get("/api/keys") { call.respond(keyRows()) }
                 // "Erase Simple TV" (ADR-024): signs out of YouTube, deletes everything Simple TV keeps on the
                 // box, then restarts the app so nothing in memory writes it back. The PIN guards this route.
