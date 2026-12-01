@@ -32,6 +32,8 @@ import com.ielali.simpletv.tv.TvController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import com.ielali.simpletv.data.AppSettings
 
 class SimpleTvApp : Application() {
 
@@ -104,6 +106,23 @@ class SimpleTvApp : Application() {
     private var multicastLock: WifiManager.MulticastLock? = null
 
     private var configServer: ConfigServer? = null
+
+    /**
+     * After an import wrote its files (each store already reads its new file, and the TV follows the
+     * lineup by itself): turn the guard on or off as the backup says, drop YouTube's token for the old
+     * sign-in, and fetch the subscriptions' lists, the guide and the film checks again, as saving
+     * subscriptions does. Caches stay as they are; these refreshes replace them.
+     */
+    suspend fun afterRestore(restored: Set<String>, settingsBefore: AppSettings) {
+        val now = settings.current()
+        if (now.guardEnabled != settingsBefore.guardEnabled) guard.apply(now.guardEnabled)
+        if ("secrets.json" in restored) ytSuggestions.forgetSession()
+        if ("providers.json" in restored) providers.current().providers.forEach { catalog.refreshAsync(it.id) }
+        appScope.launch {
+            runCatching { guide.refresh(force = true) }
+            runCatching { meta.checkChannels() }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()

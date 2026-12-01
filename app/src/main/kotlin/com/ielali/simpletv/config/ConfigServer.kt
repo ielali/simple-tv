@@ -16,18 +16,14 @@ import com.ielali.simpletv.data.playsOnSimpleTv
 import com.ielali.simpletv.guard.KeyLog
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
-import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.ApplicationEngine
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
-import io.ktor.server.request.httpMethod
-import io.ktor.server.request.path
 import io.ktor.server.request.receive
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
@@ -95,6 +91,26 @@ class ConfigServer(
     )
     private var tvWatch: Job? = null
 
+    /**
+     * Export and import (ADR-037). An import is applied in place: each store writes its file and reads
+     * it at once, and [SimpleTvApp.afterRestore] refreshes what follows from them, so the TV keeps
+     * playing and no restart is needed.
+     */
+    private val backup = BackupRoutes(
+        files = listOf(
+            app.channels.backup, app.providers.backup, app.settings.backup, app.queue.backup,
+            app.ytProgress.backup, app.secrets.backup, app.guide.overridesBackup,
+        ),
+        pin = { app.secrets.current().pin },
+        auth = auth,
+        appVersion = ::appVersion,
+        restoring = { names, write ->
+            val before = settingsRepo.current()
+            write()
+            app.afterRestore(names, before)
+        },
+    )
+
     @Serializable
     data class ErrorBody(val error: String, val code: String? = null)
 
@@ -157,18 +173,16 @@ class ConfigServer(
 
     private fun keyRows() = GuardViews.keyRows(KeyLog.shared.entries(), settingsRepo.current(), guard.available)
 
-    private fun tokenOf(header: String?): String? =
-        header?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }?.substring(7)?.trim()
+    private fun tokenOf(header: String?): String? = PinGate.tokenOf(header)
 
     private fun pinSet() = !app.secrets.current().pin.isNullOrEmpty()
 
-    private fun isOpen(method: HttpMethod, path: String) =
-        (method == HttpMethod.Get && path == "/api/auth") || (method == HttpMethod.Post && path == "/api/auth/login")
+    private fun appVersion(): String = runCatching {
+        appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
+    }.getOrNull() ?: "dev"
 
     private fun status(): Status {
-        val version = runCatching {
-            appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
-        }.getOrNull() ?: "dev"
+        val version = appVersion()
         val channels = app.channels.current().channels.size
         val providers = app.providers.current().providers.size
         val time = settingsRepo.current().catalogRefreshTime
@@ -194,19 +208,7 @@ class ConfigServer(
         if (engine != null) return
         engine = embeddedServer(CIO, port = page.port, host = "0.0.0.0") {
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }) }
-            intercept(ApplicationCallPipeline.Plugins) {
-                val path = call.request.path()
-                if (path.startsWith("/api/")) {
-                    // The page and its data must never be cached by the browser or a proxy.
-                    call.response.header(HttpHeaders.CacheControl, "no-store")
-                    if (pinSet() && !isOpen(call.request.httpMethod, path) &&
-                        !auth.isValid(tokenOf(call.request.headers[HttpHeaders.Authorization]))
-                    ) {
-                        call.respond(HttpStatusCode.Unauthorized, ErrorBody("Enter the PIN shown on the TV.", "signin"))
-                        finish()
-                    }
-                }
-            }
+            pinGate(auth, ::pinSet)
             routing {
                 get("/") {
                     val html = withContext(Dispatchers.IO) { appContext.assets.open("config/index.html").bufferedReader().readText() }
@@ -287,6 +289,7 @@ class ConfigServer(
                 }
                 with(content) { install() }
                 with(preview) { install() }
+                with(backup) { install() }
             }
         }.also {
             runCatching { it.start(wait = false) }
