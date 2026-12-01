@@ -208,8 +208,8 @@ class ConfigServer(
         if (engine != null) return
         engine = embeddedServer(CIO, port = page.port, host = "0.0.0.0") {
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }) }
-            pinGate(auth, ::pinSet)
             routing {
+                pinGate(auth, ::pinSet)
                 get("/") {
                     val html = withContext(Dispatchers.IO) { appContext.assets.open("config/index.html").bufferedReader().readText() }
                     call.response.header(HttpHeaders.CacheControl, "no-store")

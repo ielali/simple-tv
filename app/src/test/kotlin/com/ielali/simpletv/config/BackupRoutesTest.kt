@@ -111,8 +111,10 @@ class BackupRoutesTest {
     fun start() {
         engine = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }) }
-            pinGate(auth) { !secrets.current().pin.isNullOrEmpty() }
-            routing { with(routes) { install() } }
+            routing {
+                pinGate(auth) { !secrets.current().pin.isNullOrEmpty() }
+                with(routes) { install() }
+            }
         }.start(wait = false)
         port = runBlocking { engine.resolvedConnectors().first().port }
     }
