@@ -3073,9 +3073,15 @@ screens.settings = (() => {
       return `<section class="card col g12" id="backupCard"><h2 class="sec">Backup</h2>
         <div class="f g12" role="status"><span class="spin"></span><div>Restoring… the TV restarts Telly. This page comes back when it is ready.</div></div></section>`;
     }
+    if (st.restorePending && st.restoreStuck) {
+      return `<section class="card col g12" id="backupCard"><h2 class="sec">Backup</h2>
+        <div class="f g12" role="alert"><span class="pill err"><span class="dot"></span>Not finished</span><div>The TV could not finish restoring: free up space or restart the TV. Until it has, changes on this page wait.</div></div></section>`;
+    }
     if (st.restorePending) {
       return `<section class="card col g12" id="backupCard"><h2 class="sec">Backup</h2>
-        <div class="f g12" role="status"><span class="pill info"><span class="dot"></span>Waiting</span><div>Restored. It takes effect when Telly is next opened on the TV. Until then, changes on this page wait too.</div></div></section>`;
+        <div class="f g12" role="status"><span class="pill info"><span class="dot"></span>Waiting</span><div>Restored. It takes effect when Telly is next opened on the TV. Until then, changes on this page wait too.</div></div>
+        ${bk.err ? `<p class="hint err" role="alert">${esc(bk.err)}</p>` : ''}
+        <div><button class="btn" id="bkCancelRestore" ${off}>Cancel the restore</button></div></section>`;
     }
     const out = !st.pinSet
       ? `<p class="muted">Set a PIN first. The backup holds your subscriptions’ passwords, so only someone with the PIN can download it.</p>`
@@ -3143,6 +3149,20 @@ screens.settings = (() => {
       bk.busy = ''; paint();
     };
     const cn = $('#bkCancel', el); if (cn) cn.onclick = () => { bk.summary = null; bk.ierr = ''; paint(); };
+    const cr = $('#bkCancelRestore', el); if (cr) cr.onclick = async () => {
+      if (!(await dialog({ title: 'Cancel the restore?', text: 'The TV keeps everything it has now, and nothing from the backup is used.', ok: 'Cancel the restore', cancel: 'Keep it waiting', danger: true }))) return;
+      bk.busy = 'cancel'; bk.err = ''; paint();
+      try {
+        await POST('/api/backup/cancel');
+        toast('Cancelled. The TV keeps what it has.');
+        state.status = await GET('/api/status');
+      } catch (e) {
+        if (e.status !== 401) bk.err = e.message;
+        try { state.status = await GET('/api/status'); } catch (x) { /* offline */ }
+      }
+      bk.busy = ''; paint();
+    };
+    watchRestore();
     const ap = $('#bkApply', el); if (ap) ap.onclick = async () => {
       const name = bk.checkedName || 'the backup';
       if (!(await dialog({ title: 'Replace everything on this TV?', text: `Its channels, subscriptions, settings, keys and PIN become those in ${name}. What the TV has now is not kept. Telly restarts on the TV to finish.`, ok: 'Replace', danger: true }))) return;
@@ -3156,8 +3176,9 @@ screens.settings = (() => {
       }
       bk = bkFresh();
       if (!r.restartsNow) {
-        // Telly is not in front on the TV (YouTube, or asleep): it is not restarted behind the viewer's back.
-        state.status = Object.assign({}, state.status, { restorePending: true }); paint();
+        // Telly is not in front on the TV (YouTube, or asleep): it is not restarted behind the viewer's
+        // back. The card says so and keeps asking how the restore ends (watchRestore).
+        state.status = Object.assign({}, state.status, { restorePending: true, restoreId: r.restoreId, restoreStuck: false }); paint();
         toast('Restored. It takes effect when Telly is next opened on the TV.', null, 10000);
         return;
       }
@@ -3167,10 +3188,34 @@ screens.settings = (() => {
       const outcome = await restoreOutcome(r.restoreId);
       bk = bkFresh();
       if (!outcome) { paint(); toast('The TV hasn’t come back yet. Reload this page in a minute.', null, 10000); return; }
+      if (outcome === 'stuck') { toast('The TV could not finish restoring: free up space or restart the TV.', null, 12000); setTimeout(() => location.reload(), 4000); return; }
       if (outcome === 'failed') toast('The restore failed; the TV kept its previous settings.', null, 10000);
       else toast(r.signIn ? 'Restored. Sign in with the backup’s PIN.' : 'Restored. The TV uses the backup now.', null, 8000);
       setTimeout(() => location.reload(), outcome === 'failed' ? 4000 : 1500);
     };
+  }
+  /**
+   * While a restore waits for Telly to be opened on the TV, asks every few seconds how it ended, and
+   * says so when it lands (the TV restarts Telly then, and this page reloads).
+   */
+  let watching = null;
+  function watchRestore() {
+    const st = state.status;
+    const id = st && st.restorePending && !st.restoreStuck ? st.restoreId : null;
+    if (!id || (watching && watching.id === id)) return;
+    if (watching) clearInterval(watching.timer);
+    const timer = setInterval(async () => {
+      if (route.name !== 'settings' || !state.status || state.status.restoreId !== id) { clearInterval(timer); watching = null; return; }
+      let b = null;
+      try { const res = await fetch('/api/backup/result?id=' + encodeURIComponent(id), { cache: 'no-store' }); if (res.ok) b = await res.json(); } catch (e) { /* restarting */ }
+      if (!b || b.state === 'pending') return;
+      clearInterval(timer); watching = null;
+      if (b.state === 'ok') toast('Restored. The TV uses the backup now.', null, 8000);
+      else if (b.state === 'failed') toast('The restore failed; the TV kept its previous settings.', null, 10000);
+      else toast('The TV could not finish restoring: free up space or restart the TV.', null, 12000);
+      setTimeout(() => location.reload(), 3000);
+    }, 3000);
+    watching = { id, timer };
   }
   /**
    * Waits for the TV to say how restore [id] ended, after it restarts Telly: 'ok' or 'failed', or null
@@ -3182,7 +3227,7 @@ screens.settings = (() => {
     while (Date.now() < until) {
       try {
         const res = await fetch('/api/backup/result?id=' + encodeURIComponent(id), { cache: 'no-store' });
-        if (res.ok) { const b = await res.json(); if (b.state === 'ok' || b.state === 'failed') return b.state; }
+        if (res.ok) { const b = await res.json(); if (b.state === 'ok' || b.state === 'failed' || b.state === 'stuck') return b.state; }
       } catch (e) { /* still restarting */ }
       await new Promise((ok) => setTimeout(ok, 1500));
     }
