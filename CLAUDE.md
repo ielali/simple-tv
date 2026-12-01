@@ -176,14 +176,17 @@ app/src/main/kotlin/com/ielali/simpletv/
   tv/QrCodeView.kt        Compose canvas renderer for the QR matrix
   boot/BootReceiver.kt    Start on boot (re-enables the guard first; its exemption allows the start)
   guard/Guard.kt          What main code needs from the home guard; each flavour's GuardFactory
-                          builds one (sideload: the guard below; play: NoGuard)
+                          builds one (sideload: the guard below; play: NoGuard). GuardPause: the
+                          TV says "paused" only where a guard exists
   guard/HomeGuardPolicy.kt  Pure decisions for keys and windows; GuardKeys.kt mirrors KeyEvent codes
   guard/KeyLog.kt         Recent key presses for the config page's "Remote buttons" card
-  config/GuardViews.kt    Pure: /api/guard and /api/keys answers; play says available: false
+  config/GuardViews.kt    Pure: /api/keys answers; without a guard no button is blocked
+  config/GuardRouteContext.kt What each flavour's config/GuardRoutes may use
   data/SettingsMerge.kt   Partial PUT /api/settings; also sanitizes blocked keys
 app/src/sideload/         The home guard, sideload build only (S7, ADR-033): its AndroidManifest.xml
                           adds the service and WRITE_SECURE_SETTINGS, res/xml its accessibility XML
   kotlin/.../guard/GuardFactory.kt  HomeGuard: the Guard over the service, GuardSetup and the picker
+  config/GuardRoutes.kt   /api/guard, pause, resume, YouTube account screen (as before)
   guard/HomeGuardService.kt Accessibility service: HOME/TV keys -> Telly, swallows shortcut keys,
                           covers the stock home and sponsored apps (soft kiosk, no factory reset)
   guard/GuardSetup.kt     Enables/disables the service via WRITE_SECURE_SETTINGS (granted over adb)
@@ -191,6 +194,7 @@ app/src/sideload/         The home guard, sideload build only (S7, ADR-033): its
   guard/AccountPicker.kt  Pure detector for YouTube's "Who's watching?" + throttle + screen log
   guard/ScreenFingerprint.kt, PickerReferenceStore.kt  The account screen's look, and where it is kept
 app/src/play/kotlin/.../guard/GuardFactory.kt  NoGuard: no service, no banner over YouTube
+app/src/play/kotlin/.../config/GuardRoutes.kt  Only GET /api/guard, answering {"available":false}
 app/src/main/assets/config/index.html   Caregiver web UI (vanilla JS, one file, no build step);
                                         built from docs/design/handoff/Main.dc.html
 docs/design/full-mode-handover/          Full mode's TV design, Simple-mode changes and the page's update
@@ -203,7 +207,8 @@ tools/tv-playback.py                    adb measurements: past freezes on the TV
                                         prints no stream address, host or credential
 tools/debloat/*.txt                     Reversible debloat lists (disable, never uninstall)
 tools/test/tv-admin.test.sh             Runs tv-admin.sh against a fake adb (CI runs it)
-tools/test/flavour-manifests.sh         Checks the built APKs: guard in sideload, none in play (CI runs it)
+tools/test/flavour-manifests.sh         Checks the built APKs' manifests and code: guard in sideload, none
+                                        in play (CI runs it)
 app/src/test/kotlin/...                 JVM unit tests for everything without Android deps;
                                         src/testSideload and src/testPlay for one flavour's code
 docs/                                   Feasibility, architecture, decisions, backlog, deployment
@@ -242,7 +247,8 @@ docs/                                   Feasibility, architecture, decisions, ba
 - **Two build flavours from M1** (ADR-033): `sideload` carries the home guard, `play` leaves out the
   accessibility service and anything that needs adb-granted permissions. Everything else is shared.
   Guard code that touches Android lives in `app/src/sideload/`; main code reaches it only through
-  `guard/Guard` and `GuardFactory`, which `src/play/` answers with `NoGuard`. Run every Gradle
+  `guard/Guard`, `GuardFactory` and `config/GuardRoutes`, which `src/play/` answers with `NoGuard`
+  and a lone `GET /api/guard`. Run every Gradle
   check for both flavours (`testSideloadDebugUnitTest testPlayDebugUnitTest`, and so on).
   From M1 release builds are signed with a key held only in CI; debug builds keep the committed
   shared key and install as a separate app (`.debug` package suffix), so a laptop build never has
