@@ -157,6 +157,22 @@ printf '   com.netflix.ninja  \r\n' > "$WORK/spaced.txt"; : > "$LOG"
 "$ROOT/tools/tv-admin.sh" debloat "$WORK/spaced.txt" >/dev/null
 grep -q "pm disable-user --user 0 com.netflix.ninja\$" "$LOG" || fail "spaced entry not trimmed before disabling"
 
+# anything that is not a package name is refused before it can reach the TV's shell (A5): quotes
+# would hide the stock home from the protected check, and ";" would run a second command there
+printf "'com.google.android.apps.tv.launcherx'\n" > "$WORK/quoted.txt"
+printf 'com.netflix.ninja; pm disable-user --user 0 com.android.systemui\n' > "$WORK/chained.txt"
+printf 'com.netflix.ninja\n$(reboot)\n' > "$WORK/subst.txt"
+printf 'nodots\n' > "$WORK/nodots.txt"
+for list in quoted chained subst nodots; do
+  : > "$LOG"
+  if out="$("$ROOT/tools/tv-admin.sh" debloat "$WORK/$list.txt" 2>&1)"; then fail "$list entry accepted"; fi
+  [[ "$out" == *"not a package name"* ]] || fail "$list entry refused without saying why: $out"
+  grep -c "pm disable-user" "$LOG" >/dev/null && fail "$list list disabled something"
+  : > "$LOG"
+  if "$ROOT/tools/tv-admin.sh" restore "$WORK/$list.txt" >/dev/null 2>&1; then fail "$list entry restored"; fi
+  grep -c "pm enable" "$LOG" >/dev/null && fail "$list list enabled something"
+done
+
 # an empty or comment-only list is a no-op that still checks the stock home
 for content in "" "# nothing yet\n\n"; do
   printf "$content" > "$WORK/empty.txt"; echo "package:com.google.android.apps.tv.launcherx" > "$DISABLED"; : > "$LOG"

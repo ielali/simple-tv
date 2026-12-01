@@ -102,10 +102,16 @@ GITHUB_RUN_NUMBER=213 ./gradlew assembleSideloadMove   # app/build/outputs/apk/s
 Move such a TV once:
 
 1. `adb install -r app-sideload-move.apk` over the current app (keeps everything).
-2. **Export** a backup from the config page (the Backup card, added in M1's export and import slice).
+2. **Export** a backup from the config page: Settings, Backup, "Download backup". Export needs a
+   PIN on the page; set one first if the TV has none. Type the passphrase (at least 10 characters)
+   twice and keep it: without it the file cannot be opened.
 3. `adb uninstall com.ielali.simpletv`
 4. Install the release `simple-tv.apk` (`adb install simple-tv.apk`).
-5. **Import** the backup on the new install's config page.
+5. **Import** the backup on the new install's config page: Settings, Backup, "Choose the backup
+   file", its passphrase, "Check file", then "Replace everything on this TV". The page then asks for
+   the backup's PIN. With Telly on the TV's screen it restarts to put the backup in place (a few
+   seconds) and the page comes back by itself; otherwise the backup takes effect the next time Telly
+   is opened.
 6. `TV_HOST=<tv-ip> tools/tv-admin.sh guard-on`
 
 The config page header shows the installed build number.

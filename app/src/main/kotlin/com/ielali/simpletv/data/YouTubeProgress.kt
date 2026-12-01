@@ -23,6 +23,9 @@ class YouTubeProgress(context: Context) {
 
     suspend fun save(channelId: String, spot: Spot) {
         if (store.current()[channelId]?.let { it.index == spot.index && it.videoId == spot.videoId && it.seconds == spot.seconds } == true) return
-        store.replace(store.current() + (channelId to spot))
+        store.update { it + (channelId to spot) }
     }
+
+    /** youtube_playlists.json in a backup (ADR-037). */
+    val backup: BackedUpFile = store.backup("youtube_playlists.json")
 }

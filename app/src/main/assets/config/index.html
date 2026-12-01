@@ -578,6 +578,31 @@ async function api(path, opts = {}) {
   if (!res.ok) throw new ApiError((body && body.error) || 'Something went wrong on the TV. Try again.', res.status, body);
   return body;
 }
+/**
+ * Like api(), for a file going up or coming down (the backup): the TV's answer comes back as the
+ * Response when it is OK, and as an ApiError with the TV's words when it is not.
+ */
+async function apiFile(path, { body, type = 'application/json', headers: extra = {} }) {
+  const headers = Object.assign({ 'Content-Type': type }, extra);
+  if (state.token) headers.Authorization = 'Bearer ' + state.token;
+  let res;
+  try {
+    res = await fetch(path, { method: 'POST', headers, body, cache: 'no-store' });
+  } catch (e) {
+    setOnline(false);
+    throw new ApiError("Couldn't reach the TV. Nothing was changed.", 0);
+  }
+  setOnline(true);
+  if (res.ok) return res;
+  let b = null;
+  try { b = await res.json(); } catch (e) { b = null; }
+  if (res.status === 401 && b && b.code === 'signin') {
+    state.token = null; store.sset('stv.token', null);
+    showLogin();
+    throw new ApiError(b.error, 401, b);
+  }
+  throw new ApiError((b && b.error) || (res.status === 413 ? 'This file is too big to be a Telly backup.' : 'Something went wrong on the TV. Try again.'), res.status, b);
+}
 const GET = (p) => api(p);
 const POST = (p, b) => api(p, { method: 'POST', body: b === undefined ? {} : b });
 const PUT = (p, b) => api(p, { method: 'PUT', body: b });
@@ -2867,6 +2892,10 @@ screens.settings = (() => {
   let pinMode = null; // null | 'set'
   let pinDraft = '';
   let pauseTick = null;
+  /** The Backup card's drafts. Passphrases live only here, in this tab's memory, and are dropped once used. */
+  const BK_MIN = 10, BK_MAX_BYTES = 16 * 1024 * 1024;
+  const bkFresh = () => ({ pass: '', again: '', ipass: '', file: null, checkedName: '', summary: null, err: '', ierr: '', busy: '' });
+  let bk = bkFresh();
   async function render(el, seq) {
     // Always ask the TV: which keys are saved can change from another phone, or after a restart.
     if (!state.settings || !state.status) el.innerHTML = loadingCard(4);
@@ -3014,6 +3043,196 @@ screens.settings = (() => {
       </div></details>
     </section>`;
   }
+  /** Characters as people count them: an emoji or an Arabic letter is one (code points, as the TV counts). */
+  const cpLen = (v) => [...v].length;
+  const bkExportProblem = () => {
+    const n = cpLen(bk.pass);
+    if (n < BK_MIN) return n ? `At least ${BK_MIN} characters (${n} so far).` : `At least ${BK_MIN} characters. A few words you can remember work well.`;
+    if (!bk.pass.trim()) return 'It can’t be only spaces.';
+    if (bk.again !== bk.pass) return bk.again ? 'The two aren’t the same yet.' : 'Type it again below.';
+    return '';
+  };
+  /** "12 channels (2 of them film or series channels), 2 subscriptions, … and a PIN." */
+  function bkSummaryText(s) {
+    const has = (f) => s.files.includes(f); const parts = [];
+    if (has('channels.json')) parts.push(plural(s.channels, 'channel') + (s.filmChannels ? ` (${fmtN(s.filmChannels)} of them film or series)` : ''));
+    if (has('providers.json')) parts.push(plural(s.subscriptions, 'subscription'));
+    if (has('queue_progress.json') && s.filmResumePoints) parts.push(`where ${plural(s.filmResumePoints, 'film or series channel')} stopped`);
+    if (has('youtube_playlists.json') && s.youtubeResumePoints) parts.push(`where ${plural(s.youtubeResumePoints, 'YouTube playlist')} stopped`);
+    if (has('guide/overrides.json') && s.guideMatches) parts.push(plural(s.guideMatches, 'guide match', 'guide matches'));
+    if (has('settings.json')) parts.push('the TV’s settings');
+    if (has('secrets.json')) parts.push(s.hasPin ? 'a PIN and keys' : 'keys, but no PIN');
+    const made = new Date(s.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+    return `${parts.length ? cap1(listWords(parts)) : 'Nothing'}. Made by Telly ${s.appVersion || 'unknown'} on ${made}.`;
+  }
+  function backupCard() {
+    const st = state.status; const problem = bkExportProblem();
+    const off = bk.busy ? 'disabled' : '';
+    const pw = (id, label, value, auto) => `<label class="field"><span>${label}</span><span class="inp"><input id="${id}" type="password" autocomplete="${auto}" spellcheck="false" autocapitalize="off" dir="auto" value="${esc(value)}" ${off}></span></label>`;
+    if (bk.busy === 'restart') {
+      return `<section class="card col g12" id="backupCard"><h2 class="sec">Backup</h2>
+        <div class="f g12" role="status"><span class="spin"></span><div>Restoring… the TV restarts Telly. This page comes back when it is ready.</div></div></section>`;
+    }
+    if (st.restorePending && st.restoreStuck) {
+      return `<section class="card col g12" id="backupCard"><h2 class="sec">Backup</h2>
+        <div class="f g12" role="alert"><span class="pill err"><span class="dot"></span>Not finished</span><div>The TV could not finish restoring: free up space or restart the TV. Until it has, changes on this page wait.</div></div></section>`;
+    }
+    if (st.restorePending) {
+      return `<section class="card col g12" id="backupCard"><h2 class="sec">Backup</h2>
+        <div class="f g12" role="status"><span class="pill info"><span class="dot"></span>Waiting</span><div>Restored. It takes effect when Telly is next opened on the TV. Until then, changes on this page wait too.</div></div>
+        ${bk.err ? `<p class="hint err" role="alert">${esc(bk.err)}</p>` : ''}
+        <div><button class="btn" id="bkCancelRestore" ${off}>Cancel the restore</button></div></section>`;
+    }
+    const out = !st.pinSet
+      ? `<p class="muted">Set a PIN first. The backup holds your subscriptions’ passwords, so only someone with the PIN can download it.</p>`
+      : `${pw('bkPass', 'Choose a passphrase', bk.pass, 'new-password')}${pw('bkAgain', 'Type it again', bk.again, 'new-password')}
+        <p class="hint" id="bkHint" aria-live="polite">${esc(problem || 'Ready.')}</p>
+        <p class="hint">Keep this passphrase safe. Without it the file cannot be opened, and anyone with both can read your subscriptions’ passwords. Type it the same way when you import.</p>
+        ${bk.err ? `<p class="hint err" role="alert">${esc(bk.err)}</p>` : ''}
+        <div><button class="btn pri" id="bkExport" ${problem || bk.busy ? 'disabled' : ''}>${bk.busy === 'export' ? '<span class="spin"></span>Making the backup…' : 'Download backup'}</button></div>`;
+    const s = bk.summary;
+    const inn = s
+      ? `<div class="card col g8" style="padding:12px"><div style="font-weight:600" dir="auto">${esc(bk.checkedName || 'The backup')}</div><p class="muted">${esc(bkSummaryText(s))}</p>
+          <p class="hint">Everything in it replaces what this TV has now.${s.hasPin ? ' Afterwards this page asks for the backup’s PIN.' : ''}</p>
+          ${bk.ierr ? `<p class="hint err" role="alert">${esc(bk.ierr)}</p>` : ''}
+          <div class="f fw g8"><button class="btn dng" id="bkApply" ${bk.busy ? 'disabled' : ''}>${bk.busy === 'apply' ? '<span class="spin"></span>Replacing…' : 'Replace everything on this TV'}</button><button class="btn ghost" id="bkCancel" ${off}>Cancel</button></div></div>`
+      : `<div class="f fw g8" style="align-items:center"><label class="btn" ${bk.busy ? 'aria-disabled="true" style="opacity:.5;pointer-events:none"' : ''}>${ico('plus', 18)}${bk.file ? 'Choose another file' : 'Choose the backup file'}<input id="bkFile" class="sr" type="file" accept=".tellybackup" ${off}></label>${bk.file ? `<span class="cap" dir="auto">${esc(bk.file.name)}</span>` : ''}</div>
+        ${pw('bkIPass', 'Its passphrase', bk.ipass, 'off')}
+        ${bk.ierr ? `<p class="hint err" role="alert">${esc(bk.ierr)}</p>` : ''}
+        <div><button class="btn" id="bkCheck" ${bk.file && bk.ipass && !bk.busy ? '' : 'disabled'}>${bk.busy === 'check' ? '<span class="spin"></span>Checking…' : 'Check file'}</button></div>`;
+    return `<section class="card col g12" id="backupCard"><h2 class="sec">Backup</h2>
+      <p class="muted">Everything you set up on this TV in one file: channels, subscriptions with their passwords, film channels, settings, keys, the PIN and where films stopped. Use it to move to a new box or to start again.</p>
+      <div class="col g8"><div style="font-weight:600">Download a backup</div>${out}</div>
+      <div class="col g8"><div style="font-weight:600">Restore a backup</div>${inn}</div>
+    </section>`;
+  }
+  function bindBackup(el) {
+    const pass = $('#bkPass', el), again = $('#bkAgain', el);
+    const liveHint = () => {
+      const p = bkExportProblem(); const h = $('#bkHint'); if (h) h.textContent = p || 'Ready.';
+      const b = $('#bkExport'); if (b) b.disabled = !!p || !!bk.busy;
+    };
+    if (pass) pass.oninput = () => { bk.pass = pass.value; bk.err = ''; liveHint(); };
+    if (again) again.oninput = () => { bk.again = again.value; bk.err = ''; liveHint(); };
+    const ex = $('#bkExport', el); if (ex) ex.onclick = async () => {
+      if (bkExportProblem()) return;
+      bk.busy = 'export'; bk.err = ''; paint();
+      try {
+        const res = await apiFile('/api/backup/export', { body: JSON.stringify({ passphrase: bk.pass, confirm: bk.again }) });
+        const blob = await res.blob();
+        const name = ((res.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/) || [])[1] || 'telly.tellybackup';
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+        document.body.appendChild(a); a.click();
+        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+        bk.pass = ''; bk.again = '';
+        toast(`Downloaded ${name}. Keep it, and the passphrase, somewhere safe.`, null, 8000);
+      } catch (e) { if (e.status !== 401) bk.err = e.message; }
+      bk.busy = ''; paint();
+    };
+    const f = $('#bkFile', el); if (f) f.onchange = () => { bk.file = f.files && f.files[0] || null; bk.ierr = ''; paint(); };
+    const ip = $('#bkIPass', el); if (ip) {
+      ip.oninput = () => { bk.ipass = ip.value; const b = $('#bkCheck'); if (b) b.disabled = !(bk.file && bk.ipass) || !!bk.busy; };
+      ip.onkeydown = (e) => { if (e.key === 'Enter') { const b = $('#bkCheck'); if (b && !b.disabled) b.click(); } };
+    }
+    const ck = $('#bkCheck', el); if (ck) ck.onclick = async () => {
+      if (!bk.file || !bk.ipass) return;
+      if (bk.file.size > BK_MAX_BYTES) { bk.ierr = 'This file is too big to be a Telly backup.'; paint(); return; }
+      let enc;
+      try { enc = encodeURIComponent(bk.ipass); } catch (e) { bk.ierr = 'Wrong passphrase, or the file is damaged.'; paint(); return; }
+      // The file as it is now: what the TV checks is what "Replace" names, even if another is chosen later.
+      const file = bk.file; const name = file.name;
+      bk.busy = 'check'; bk.ierr = ''; paint();
+      try {
+        const res = await apiFile('/api/backup/inspect', { body: file, type: 'application/octet-stream', headers: { 'X-Telly-Passphrase': enc } });
+        bk.summary = await res.json(); bk.checkedName = name; bk.ipass = '';
+      } catch (e) { if (e.status !== 401) bk.ierr = e.message; }
+      bk.busy = ''; paint();
+    };
+    const cn = $('#bkCancel', el); if (cn) cn.onclick = () => { bk.summary = null; bk.ierr = ''; paint(); };
+    const cr = $('#bkCancelRestore', el); if (cr) cr.onclick = async () => {
+      if (!(await dialog({ title: 'Cancel the restore?', text: 'The TV keeps everything it has now, and nothing from the backup is used.', ok: 'Cancel the restore', cancel: 'Keep it waiting', danger: true }))) return;
+      bk.busy = 'cancel'; bk.err = ''; paint();
+      try {
+        await POST('/api/backup/cancel');
+        toast('Cancelled. The TV keeps what it has.');
+        state.status = await GET('/api/status');
+      } catch (e) {
+        if (e.status !== 401) bk.err = e.message;
+        try { state.status = await GET('/api/status'); } catch (x) { /* offline */ }
+      }
+      bk.busy = ''; paint();
+    };
+    watchRestore();
+    const ap = $('#bkApply', el); if (ap) ap.onclick = async () => {
+      const name = bk.checkedName || 'the backup';
+      if (!(await dialog({ title: 'Replace everything on this TV?', text: `Its channels, subscriptions, settings, keys and PIN become those in ${name}. What the TV has now is not kept. Telly restarts on the TV to finish.`, ok: 'Replace', danger: true }))) return;
+      bk.busy = 'apply'; bk.ierr = ''; paint();
+      let r;
+      try { r = await POST('/api/backup/apply', { token: bk.summary.token }); }
+      catch (e) {
+        bk.busy = '';
+        if (e.status !== 401) { bk.ierr = e.message; if (e.body && e.body.code === 'expired') bk.summary = null; }
+        paint(); return;
+      }
+      bk = bkFresh();
+      if (!r.restartsNow) {
+        // Telly is not in front on the TV (YouTube, or asleep): it is not restarted behind the viewer's
+        // back. The card says so and keeps asking how the restore ends (watchRestore).
+        state.status = Object.assign({}, state.status, { restorePending: true, restoreId: r.restoreId, restoreStuck: false }); paint();
+        toast('Restored. It takes effect when Telly is next opened on the TV.', null, 10000);
+        return;
+      }
+      bk.busy = 'restart'; paint();
+      // The TV restarts Telly to put the backup in place; every sign-in ends with it.
+      state.token = null; store.sset('stv.token', null);
+      const outcome = await restoreOutcome(r.restoreId);
+      bk = bkFresh();
+      if (!outcome) { paint(); toast('The TV hasn’t come back yet. Reload this page in a minute.', null, 10000); return; }
+      if (outcome === 'stuck') { toast('The TV could not finish restoring: free up space or restart the TV.', null, 12000); setTimeout(() => location.reload(), 4000); return; }
+      if (outcome === 'failed') toast('The restore failed; the TV kept its previous settings.', null, 10000);
+      else toast(r.signIn ? 'Restored. Sign in with the backup’s PIN.' : 'Restored. The TV uses the backup now.', null, 8000);
+      setTimeout(() => location.reload(), outcome === 'failed' ? 4000 : 1500);
+    };
+  }
+  /**
+   * While a restore waits for Telly to be opened on the TV, asks every few seconds how it ended, and
+   * says so when it lands (the TV restarts Telly then, and this page reloads).
+   */
+  let watching = null;
+  function watchRestore() {
+    const st = state.status;
+    const id = st && st.restorePending && !st.restoreStuck ? st.restoreId : null;
+    if (!id || (watching && watching.id === id)) return;
+    if (watching) clearInterval(watching.timer);
+    const timer = setInterval(async () => {
+      if (route.name !== 'settings' || !state.status || state.status.restoreId !== id) { clearInterval(timer); watching = null; return; }
+      let b = null;
+      try { const res = await fetch('/api/backup/result?id=' + encodeURIComponent(id), { cache: 'no-store' }); if (res.ok) b = await res.json(); } catch (e) { /* restarting */ }
+      if (!b || b.state === 'pending') return;
+      clearInterval(timer); watching = null;
+      if (b.state === 'ok') toast('Restored. The TV uses the backup now.', null, 8000);
+      else if (b.state === 'failed') toast('The restore failed; the TV kept its previous settings.', null, 10000);
+      else toast('The TV could not finish restoring: free up space or restart the TV.', null, 12000);
+      setTimeout(() => location.reload(), 3000);
+    }, 3000);
+    watching = { id, timer };
+  }
+  /**
+   * Waits for the TV to say how restore [id] ended, after it restarts Telly: 'ok' or 'failed', or null
+   * after 90 seconds. Asks by the id "Replace" gave, so an answer from before the restart never counts.
+   */
+  async function restoreOutcome(id) {
+    await new Promise((ok) => setTimeout(ok, 2000));
+    const until = Date.now() + 90000;
+    while (Date.now() < until) {
+      try {
+        const res = await fetch('/api/backup/result?id=' + encodeURIComponent(id), { cache: 'no-store' });
+        if (res.ok) { const b = await res.json(); if (b.state === 'ok' || b.state === 'failed' || b.state === 'stuck') return b.state; }
+      } catch (e) { /* still restarting */ }
+      await new Promise((ok) => setTimeout(ok, 1500));
+    }
+    return null;
+  }
   /** What a button does now: its job, blocked, or its usual use. */
   const keyJob = (k) => k.role === 'list' ? 'list' : k.role === 'previous' ? 'previous' : k.blocked ? 'blocked' : '';
   function keysCard() {
@@ -3076,6 +3295,7 @@ screens.settings = (() => {
             <div class="f fw g8"><button class="btn pri" id="pinSave" ${pinDraft.length >= 4 ? '' : 'disabled'}>Save PIN</button><button class="btn" id="pinCancel">Cancel</button></div>`
             : st.pinSet ? '<div><button class="btn" id="pinChange">Change PIN</button></div>' : ''}
         </section>
+        ${backupCard()}
         ${keysCard()}
         <section class="card col g12"><h2 class="sec" id="pvH">Preview on this page</h2>
           <p class="muted">How long a channel plays here after you press the eye in a channel list. The time counts from the first picture, so a channel that is slow to start still plays for all of it.</p>
@@ -3129,6 +3349,7 @@ screens.settings = (() => {
         setTimeout(() => { try { localStorage.clear(); } catch (x) { /* private mode */ } location.href = location.pathname; }, 7000);
       } catch (e) { if (e.status !== 401) toast(e.message, null, 6000); }
     };
+    bindBackup(el);
     paintGuideCard(); paintYtAccount();
   }
   function bind(el) {
@@ -3243,7 +3464,7 @@ screens.first = (() => {
         <a class="opt" href="#/first/sub" style="color:inherit;text-decoration:none"><span class="icobox pr">${ico('server', 22)}</span><div class="grow"><div class="sec">I have a TV subscription</div><div class="muted">Add the details your provider gave you.</div></div>${ico('right')}</a>
         <a class="opt" href="#/add/youtube" style="color:inherit;text-decoration:none"><span class="icobox pr">${ico('yt', 22)}</span><div class="grow"><div class="sec">I want YouTube channels</div><div class="muted">Paste a link to a live channel.</div></div>${ico('right')}</a>
       </div>
-      <div class="hint">Both can be added later too.</div>`);
+      <div class="hint">Both can be added later too. Moving from another box? <a href="#/settings">Restore a backup</a> in Settings.</div>`);
   }
   function step1Form() {
     const xt = form.kind === 'XTREAM';

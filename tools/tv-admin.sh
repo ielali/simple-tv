@@ -108,6 +108,11 @@ has_guard() {
   return 1
 }
 
+# A package name and nothing else: letters, digits and underscores in two or more dotted parts. The
+# list's entries end up in `adb shell`, which a remote sh runs, so quotes, spaces or ";" must never
+# get there (A5): they could hide the stock home from the protected check or run another command.
+is_package_name() { [[ "$1" =~ ^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$ ]]; }
+
 is_protected() {
   local p
   for p in "${PROTECTED_PACKAGES[@]}"; do [ "$1" = "$p" ] && return 0; done
@@ -131,9 +136,10 @@ load_list() {
   while IFS= read -r pkg; do
     [ -n "$pkg" ] || continue
     LIST_PACKAGES+=("$pkg")
+    if ! is_package_name "$pkg"; then echo "refusing: '$pkg' is not a package name" >&2; bad=1; continue; fi
     if is_protected "$pkg"; then echo "refusing: $pkg is protected and must stay enabled" >&2; bad=1; fi
   done <<< "$content"
-  [ "$bad" = 0 ] || die "remove protected packages from $1; nothing was changed"
+  [ "$bad" = 0 ] || die "fix the entries above in $1; nothing was changed"
 }
 
 # Search captured output, never `cmd | grep -q`: with pipefail an early grep exit makes the pipe fail.
@@ -274,11 +280,18 @@ cmd_debloat() {
 }
 
 cmd_restore() {
-  local list="${1:?usage: $0 restore <list>}" pkg
+  local list="${1:?usage: $0 restore <list>}" pkg content packages=() bad=0
+  content="$(read_list "$list")"
+  while IFS= read -r pkg; do
+    [ -n "$pkg" ] || continue
+    if ! is_package_name "$pkg"; then echo "refusing: '$pkg' is not a package name" >&2; bad=1; continue; fi
+    packages+=("$pkg")
+  done <<< "$content"
+  [ "$bad" = 0 ] || die "fix the entries above in $list; nothing was changed"
   connect
-  while read -r pkg; do
+  for pkg in ${packages[@]+"${packages[@]}"}; do
     tv pm enable "$pkg" >/dev/null 2>&1 && echo "enabled   $pkg" || echo "skipped   $pkg"
-  done < <(read_list "$list")
+  done
   heal_stock_home
 }
 

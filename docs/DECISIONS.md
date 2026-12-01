@@ -101,7 +101,8 @@ Decision: adopt that approach, rewritten in Kotlin with these changes:
   reach Google TV settings, for example to fix Wi-Fi, without a computer.
 - A key log and per-key block list on the config page replace adb logcat for the remote audit.
 - `tools/tv-admin.sh` refuses to disable protected packages and re-enables the stock home if it finds
-  it disabled.
+  it disabled. It also refuses any list entry that is not a plain package name (dotted letters,
+  digits, underscores): entries reach `adb shell`, whose remote sh would read quotes or `;`.
 Not adopted: their launcher UI, HDMI input switching (Realtek TV sets only), targetSdk 29, and
 direct-boot awareness (it would start Simple TV before credential storage unlocks).
 
@@ -235,6 +236,9 @@ Decision:
 - Optional PIN (`config/PinAuth.kt`): 4 to 6 digits, 5 wrong tries lock sign-in for 5 minutes, random
   session tokens kept in memory (signed out when the TV restarts) and sent as `Authorization: Bearer`.
   With a PIN set every `/api/*` route except `GET /api/auth` and `POST /api/auth/login` needs a token.
+  The gate (`config/PinGate.kt`) sits on the routing tree and judges the route Ktor matched, not the
+  raw path: Ktor decodes each segment and skips empty ones before matching, so `/%61pi/erase` and
+  `//api/erase` reach `/api/erase` and must meet the gate too (found in M1's review).
   The PIN shows on the TV's own settings overlay (MENU), so whoever is in the room can sign in.
 - Error messages are plain words and never contain an address.
 
@@ -1299,3 +1303,93 @@ Consequences: the format is versioned and every later Telly keeps reading format
 layout, the key derivation or the manifest takes a new format number, an entry here and a reader
 that keeps the old one; `BackupTest` holds a known file as hex so the format cannot drift silently.
 Applying an import (replace everything, after a summary, #4 Q4) is slice 4's job, not the format's.
+
+**Export and import on the page** (slice 4, `config/BackupRoutes.kt`):
+- **Routes.** `POST /api/backup/export` takes `{"passphrase","confirm"}` and answers the file as
+  `telly-YYYY-MM-DD.tellybackup` (the TV's date). `POST /api/backup/inspect` takes the file as the raw
+  body and the passphrase percent-encoded in `X-Telly-Passphrase` (a header carries only ASCII; the
+  page uses `encodeURIComponent`), reads at most `Backup.MAX_FILE_BYTES` (413 from a larger
+  `Content-Length` before reading, or as soon as the body passes the cap), opens it and answers
+  counts only: lineup and film channels, subscriptions, resume points, guide matches, whether it
+  has a PIN. The cleaned files wait in memory for 5 minutes under a random one-time token, one
+  import at a time, and are dropped when the time is up, when another check replaces them, or once
+  applied. `POST /api/backup/apply {"token"}` replaces every file the backup has and leaves the
+  others. Not adopted: multipart (Ktor's reader buffers parts before a cap can apply).
+- **One at a time.** One export and one check run at once (409 otherwise): each holds up to a whole
+  backup in memory and runs PBKDF2 on a 1 GB dongle.
+- **One lock for the PIN** (`authLock`): signing in (the PIN read and the session issued), saving,
+  changing or removing the PIN, export (from its sign-in check through reading the files), an
+  import's commit and cancelling a restore all take it, and each checks the sign-in again inside it.
+  A first PIN saved while an unsigned export or import waits therefore keeps it out, a PIN saved by
+  one phone cannot be overwritten unsigned by another, and a sign-in with a PIN being changed is
+  judged against the new one. Inside the lock, a PIN change or an export also refuses (409) if a
+  restore was staged since the gate let it in.
+- **Passphrase at export: at most 256 characters**, below the format's 1,024. At import the
+  passphrase travels percent-encoded in a header, 12 bytes for a 4-byte character, and CIO refuses
+  header lines over 8 KiB; 256 such characters (3 KB) fit with room to spare. Import still takes
+  anything the format allows that fits.
+- **Export needs a PIN**, even though the page is otherwise open without one (403 "Set a PIN first"):
+  the file carries every subscription's password and key, and with no PIN anyone on the Wi-Fi could
+  take them away sealed with a passphrase of their choosing. **Import does not**, while no PIN is
+  set: a fresh install (the move to the release key) has none, and the rest of the page is open
+  then too. With a PIN set both need the session, as every route does, and apply checks again as it
+  commits, under the commit's lock, in case a PIN was set after the gate let the request in.
+- **Contents are checked and cleaned** (`BackupContents`). A store falls back to empty on a file it
+  cannot read, so a damaged file would silently wipe that part of the TV: inspect refuses a backup
+  with any file its store's serializer cannot read ("This backup contains a damaged channel list"),
+  and export refuses to copy a file the TV itself cannot read. Each file then goes through the rules
+  of a normal save (the lineup's numbering, `SettingsMerge.sanitize`, a PIN of 4 to 6 digits or none,
+  a subscription's trimmed name and address) and is staged as Telly writes it, not as it came. A
+  guard pause is not restored. Keys a newer Telly added to a file are dropped (same format only).
+- **Applied at the next start** (`RestoreJournal`). Apply writes the cleaned files into
+  `restore-pending/` and a copy of every file they replace into `restore-previous/` (each synced,
+  then each directory), then renames into place a marker with a random restore id, the files, which
+  existed before and the sizes of both, and a phase. `SimpleTvApp.onCreate` completes it before any
+  store is created:
+  1. `staged`: every staged file and every copy must be there at its recorded size; if one is not,
+     nothing has changed, and the failure is recorded.
+  2. `forward`: each staged file is renamed over its target; a file no longer staged was moved before
+     an interruption. A failed rename turns the phase to `rollback`.
+  3. `rollback`: each target gets its previous copy back, or is deleted if it did not exist.
+  The phase is written before each step's work, so a crash anywhere resumes and ends with all of the
+  backup or all of the old files. A staged restore is never replaced by another. No running code can
+  write old state back over it (the player's resume points, a queued guard pause, a catalog or
+  YouTube token refresh were all able to with the in-place reload first tried here), and caches stay
+  as they are and refresh as usual.
+  - **Durability.** A rename or delete survives a power cut only once its directory is synced, so the
+    journal syncs (`DirSync`; `Os.fsync` on the directory on Android, `boot/AndroidDirSync`) the
+    staging and the copies before the marker, the files directory after each marker change and each
+    file put in place or back, and the marker's removal before the copies are deleted. A file system
+    that refuses a directory sync is left to the kernel's writeback.
+  - **The outcome** goes to `restore-result.json` (id, ok, reason, time), and only then does the
+    marker go. That file is advisory: if it cannot be written, the restore still finishes and this
+    process reports the outcome from memory.
+  - **A restore that cannot finish** (a full disk during a rollback) keeps its marker and is tried
+    again at every start. Meanwhile Telly still starts (the TV is never blank), does not restart
+    itself into a loop, keeps refusing changes, and the page shows "The TV could not finish
+    restoring: free up space or restart the TV" (`/api/backup/result` says `stuck`, `/api/status`
+    `restoreStuck`).
+  - **When it takes effect.** Only while Telly's screen is in front (`RestoreRestarter`): "Replace"
+    then restarts its task (`Intent.makeRestartActivityTask` from the activity, a foreground start
+    allowed in both flavours) 800 ms after the answer, checking right before the restart and right
+    before ending the process that the restore is still staged and the screen still resumed; if not,
+    nothing more happens and the restore waits. The page polls the open
+    `GET /api/backup/result?id=` until it says `ok`, `failed` ("The restore failed; the TV kept its
+    previous settings") or `stuck`, then reloads. Otherwise (the YouTube app in front, the TV asleep)
+    nothing is restarted: the page stays up, the Backup card says the restore takes effect when Telly
+    is next opened and keeps polling for that restore's id, and the restart happens the moment
+    Telly's screen resumes (its own button; in sideload the guard or the home button; a reboot
+    completes it at start too). Restarting in the background was tried and dropped: it took the page
+    offline, and a restarted TvController would reselect a channel while YouTube played the old one.
+  - **Cancel.** While the restore is still in phase `staged` (nothing touched), "Cancel the restore"
+    (`POST /api/backup/cancel`, session or no PIN, under the lock) throws it away and lifts the 409;
+    once completion has started it is refused (409) and finishes at the next start.
+  - **Nothing is written meanwhile.** While a restore is staged every `/api` write route, export,
+    inspect and apply answer 409 "A restore is waiting for Telly to restart on the TV"
+    (`restoreGate`); reads, signing in and out and cancelling still work, and `/api/status` says it
+    waits. What a page wrote then would be overwritten by the restore, silently.
+  - Not adopted: reloading each store in place (first tried in this slice): anything running could
+    write old state back after the import, and a failure between files left half a restore.
+- **Declined:** encrypting the page's traffic for the upload. Plain HTTP on the home network is the
+  page's trust model (ADR-015): the PIN and the subscription forms already travel the same way, and
+  the backup itself is sealed.

@@ -3,9 +3,10 @@
 #   tools/test/release-signature.sh <apk> <expected SHA-256 of the signing certificate>
 #   tools/test/release-signature.sh --debug-key <apk>   (the one-off move build: the debug key only)
 # The fingerprint may be written AA:BB:... (as keytool and apksigner show it) or as plain hex. Fails
-# when the APK is unsigned, has another or a second signer, or carries the committed debug key.
-# Finds apksigner in $APKSIGNER, else the newest build-tools under $ANDROID_HOME, $ANDROID_SDK_ROOT or
-# local.properties' sdk.dir.
+# when the APK is unsigned, has another or a second signer, or carries the committed debug key; and,
+# for a release, when it is not com.ielali.simpletv or is debuggable.
+# Finds apksigner in $APKSIGNER and aapt2 in $AAPT2, else the newest build-tools under $ANDROID_HOME,
+# $ANDROID_SDK_ROOT or local.properties' sdk.dir.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 # SHA-256 of the committed shared debug key (app/keystore/debug.keystore). A release must never carry it.
@@ -21,19 +22,20 @@ else
   EXPECTED="${2:?usage: $0 <apk> <expected-sha256>}"
 fi
 
-find_apksigner() {
-  if [[ -n "${APKSIGNER:-}" ]]; then echo "$APKSIGNER"; return; fi
+find_tool() { # <name> <override>
+  if [[ -n "$2" ]]; then echo "$2"; return; fi
   local sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
   if [[ -z "$sdk" && -f "$ROOT/local.properties" ]]; then
     sdk="$(sed -n 's/^sdk\.dir=//p' "$ROOT/local.properties")"
   fi
   local found=""
-  for tool in "$sdk"/build-tools/*/apksigner; do
+  for tool in "$sdk"/build-tools/*/"$1"; do
     [[ -x "$tool" ]] && found="$tool"
   done
-  [[ -n "$found" ]] || { echo "FAIL: apksigner not found; set APKSIGNER or ANDROID_HOME" >&2; exit 1; }
+  [[ -n "$found" ]] || { echo "FAIL: $1 not found; set ANDROID_HOME" >&2; exit 1; }
   echo "$found"
 }
+find_apksigner() { find_tool apksigner "${APKSIGNER:-}"; }
 
 normalise() { tr -d ':[:space:]' <<< "$1" | tr 'A-F' 'a-f'; }
 
@@ -68,6 +70,14 @@ if (( ${#signers[@]} != 1 )); then echo "FAIL: $APK has ${#signers[@]} signers, 
 if [[ "${signers[0]}" != "$want" ]]; then
   echo "FAIL: $APK is signed with ${signers[0]}, expected $want"
   exit 1
+fi
+# A release is the release package, never debuggable (the move build, --debug-key, is checked by
+# move-apk.sh, which wants it debuggable).
+if (( WANT_DEBUG == 0 )); then
+  badging="$("$(find_tool aapt2 "${AAPT2:-}")" dump badging "$APK")"
+  pkg="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<< "$badging")"
+  [[ "$pkg" == "com.ielali.simpletv" ]] || { echo "FAIL: $APK is $pkg, not com.ielali.simpletv"; exit 1; }
+  if [[ $'\n'"$badging"$'\n' == *$'\n'"application-debuggable"$'\n'* ]]; then echo "FAIL: $APK is debuggable"; exit 1; fi
 fi
 if (( WANT_DEBUG == 1 )); then
   echo "OK: $APK is signed with the committed debug key"

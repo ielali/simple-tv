@@ -31,40 +31,31 @@ class ChannelRepository(context: Context) {
     fun current(): ChannelList = _channels.value
 
     /** Replace the whole list. Numbers are validated for uniqueness; ids are filled in when missing. */
-    suspend fun replaceAll(list: ChannelList): ChannelList = mutex.withLock {
-        val normalised = normalise(list)
-        withContext(Dispatchers.IO) { file.writeText(json.encodeToString(normalised)) }
-        _channels.value = normalised
-        normalised
-    }
+    suspend fun replaceAll(list: ChannelList): ChannelList = change { list }
 
     /** Append channels, giving each a free number after the current highest. */
-    suspend fun append(newChannels: List<Channel>): ChannelList {
-        val existing = current()
+    suspend fun append(newChannels: List<Channel>): ChannelList = change { existing ->
         var next = (existing.channels.maxOfOrNull { it.number } ?: 0) + 1
         val numbered = newChannels.map { c -> c.copy(number = next++) }
-        return replaceAll(existing.copy(channels = existing.channels + numbered))
+        existing.copy(channels = existing.channels + numbered)
     }
 
     /** Drop every channel imported from [providerId]. */
     suspend fun removeProvider(providerId: String): ChannelList =
-        replaceAll(current().copy(channels = current().channels.filterNot { it.providerId == providerId }))
+        change { l -> l.copy(channels = l.channels.filterNot { it.providerId == providerId }) }
 
-    private fun normalise(list: ChannelList): ChannelList {
-        val seen = HashSet<Int>()
-        val fixed = list.channels
-            .sortedBy { it.number }
-            .map { c ->
-                var n = c.number.coerceAtLeast(1)
-                while (!seen.add(n)) n++
-                c.copy(
-                    id = c.id.ifBlank { UUID.randomUUID().toString() },
-                    number = n,
-                    name = TextClean.name(c.name).ifBlank { "Channel $n" },
-                    url = c.url.trim(),
-                )
-            }
-        return ChannelList(version = 1, channels = fixed)
+    /** channels.json in a backup (ADR-037). */
+    val backup: BackedUpFile = object : BackedUpFile {
+        override val name = "channels.json"
+        override suspend fun snapshot(): ByteArray? = mutex.withLock { withContext(Dispatchers.IO) { file.takeIf { it.isFile }?.readBytes() } }
+    }
+
+    /** Reads, changes and writes the list as one step, so two changes never undo each other. */
+    private suspend fun change(edit: (ChannelList) -> ChannelList): ChannelList = mutex.withLock {
+        val normalised = normalise(edit(_channels.value))
+        withContext(Dispatchers.IO) { AtomicWrite.write(file, json.encodeToString(normalised).toByteArray()) }
+        _channels.value = normalised
+        normalised
     }
 
     private fun load(): ChannelList = runCatching {
@@ -72,5 +63,28 @@ class ChannelRepository(context: Context) {
     }.getOrElse { ChannelList() }.let { l ->
         // Lineups saved before names were tidied ("Tom &amp; Jerry") read correctly straight away.
         l.copy(channels = l.channels.map { c -> c.copy(name = TextClean.name(c.name).ifBlank { c.name }) })
+    }
+
+    companion object {
+        /**
+         * The lineup as it is saved: numbers unique and at least 1, ids filled in, names tidied. A restored
+         * backup goes through it too (BackupContents), so an import keeps the same rules as an edit.
+         */
+        fun normalise(list: ChannelList): ChannelList {
+            val seen = HashSet<Int>()
+            val fixed = list.channels
+                .sortedBy { it.number }
+                .map { c ->
+                    var n = c.number.coerceAtLeast(1)
+                    while (!seen.add(n)) n++
+                    c.copy(
+                        id = c.id.ifBlank { UUID.randomUUID().toString() },
+                        number = n,
+                        name = TextClean.name(c.name).ifBlank { "Channel $n" },
+                        url = c.url.trim(),
+                    )
+                }
+            return ChannelList(version = 1, channels = fixed)
+        }
     }
 }

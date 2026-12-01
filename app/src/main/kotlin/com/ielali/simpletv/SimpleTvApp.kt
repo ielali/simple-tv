@@ -1,6 +1,13 @@
 package com.ielali.simpletv
 
+import android.app.Activity
 import android.app.Application
+import android.content.Intent
+import android.os.Bundle
+import android.os.Process
+import com.ielali.simpletv.boot.AndroidDirSync
+import com.ielali.simpletv.boot.RestoreRestarter
+import com.ielali.simpletv.data.RestoreJournal
 import android.content.Context
 import android.net.wifi.WifiManager
 import android.util.Log
@@ -105,8 +112,58 @@ class SimpleTvApp : Application() {
 
     private var configServer: ConfigServer? = null
 
+    /** Imported backups: staged by the page, put in place at the start of the process (ADR-037). */
+    val restoreJournal by lazy { RestoreJournal(filesDir, dirSync = AndroidDirSync) }
+
+    /** The activity in front, if Telly's is: a restore restarts its task from there. */
+    @Volatile private var resumed: java.lang.ref.WeakReference<Activity>? = null
+
+    /**
+     * Restarts Telly's task for a staged restore, only while its screen is in front (RestoreRestarter
+     * checks again right before each step), so a viewer elsewhere is never pulled back and the page
+     * stays up until Telly is next opened.
+     */
+    private val restarter by lazy {
+        RestoreRestarter<Activity>(
+            scope = appScope,
+            pending = { restoreJournal.pending() },
+            isResumed = { a -> resumed?.get() === a && !a.isFinishing },
+            start = { a -> a.startActivity(Intent.makeRestartActivityTask(a.componentName)) },
+            exit = { Process.killProcess(Process.myPid()) },
+        )
+    }
+
+    /** After "Replace" staged an import: true when Telly restarts now (its screen is in front). */
+    fun restartForRestore(): Boolean = resumed?.get()?.let(restarter::request) ?: false
+
     override fun onCreate() {
         super.onCreate()
+        // An import staged before this start goes in place first, before any store reads its file.
+        // If it cannot be finished (a full disk), it stays staged for the next start; this process runs
+        // on (the TV is never left blank), says so on the page, refuses changes, and does not restart
+        // itself into a loop.
+        runCatching { restoreJournal.complete() }
+            .onSuccess { o ->
+                if (o != null && !o.done) restarter.blocked = true
+                if (o != null) Log.i("SimpleTvBackup", if (o.ok) "Restored a backup" else "A restore did not complete: ${o.reason}")
+            }
+            .onFailure { e ->
+                restarter.blocked = true
+                Log.e("SimpleTvBackup", "Could not finish a restore", e)
+            }
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityResumed(activity: Activity) {
+                resumed = java.lang.ref.WeakReference(activity)
+                // A restore staged while Telly was not in front takes effect now that it is.
+                if (restoreJournal.pending()) restarter.request(activity)
+            }
+            override fun onActivityPaused(activity: Activity) { if (resumed?.get() === activity) resumed = null }
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
         channels = ChannelRepository(this)
         settings = SettingsRepository(this)
         providers = ProviderRepository(this)

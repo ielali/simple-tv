@@ -1,0 +1,109 @@
+package com.ielali.simpletv.config
+
+import com.ielali.simpletv.data.AppSettings
+import com.ielali.simpletv.data.ChannelList
+import com.ielali.simpletv.data.ChannelRepository
+import com.ielali.simpletv.data.ProviderList
+import com.ielali.simpletv.data.ProviderRepository
+import com.ielali.simpletv.data.QueuePlayback
+import com.ielali.simpletv.data.SecretsStore
+import com.ielali.simpletv.data.SettingsMerge
+import com.ielali.simpletv.data.SourceType
+import com.ielali.simpletv.data.YouTubeProgress
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
+
+/**
+ * What the household's files in a backup must be (ADR-037). A store falls back to empty on a file it
+ * cannot read, so a damaged file in a backup would silently wipe that part of the TV: export and
+ * inspect refuse one. And an import keeps the rules an edit on the page keeps: each file is read by
+ * its store's serializer, put through the same clean-up as a normal save (lineup numbers, settings'
+ * ranges, a PIN of 4 to 6 digits), and staged as written again by Telly, not as it came.
+ * Pure, so the rules are tested on the JVM.
+ */
+object BackupContents {
+
+    private val read = Json { ignoreUnknownKeys = true }
+
+    /** As the stores write their files (JsonStore, ChannelRepository). */
+    private val write = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }
+
+    /**
+     * One file's rules. [noun]: what it is, for the export's message; [damaged]: the import's words.
+     * [clean] returns null when the content breaks a rule no clean-up can mend.
+     */
+    private class Kind<T>(val noun: String, val damaged: String, val serializer: KSerializer<T>, val clean: (T) -> T? = { it }) {
+        fun prepare(bytes: ByteArray): ByteArray? {
+            val value = runCatching { read.decodeFromString(serializer, bytes.decodeToString()) }.getOrNull() ?: return null
+            val cleaned = clean(value) ?: return null
+            return write.encodeToString(serializer, cleaned).toByteArray()
+        }
+    }
+
+    private val spots = MapSerializer(String.serializer(), YouTubeProgress.Spot.serializer())
+    private val matches = MapSerializer(String.serializer(), String.serializer())
+
+    private val kinds: Map<String, Kind<*>> = mapOf(
+        "channels.json" to Kind("channel list", "a damaged channel list", ChannelList.serializer()) { ChannelRepository.normalise(it) },
+        "providers.json" to Kind("subscription list", "a damaged subscription list", ProviderList.serializer()) { l ->
+            ProviderList(version = 1, providers = l.providers.map(ProviderRepository::tidy))
+        },
+        // A pause is a moment's state on the TV it was taken on: a restored TV starts with its guard on.
+        "settings.json" to Kind("settings", "damaged settings", AppSettings.serializer()) { SettingsMerge.sanitize(it).copy(guardPausedUntil = 0L) },
+        "queue_progress.json" to Kind("film and series places", "damaged film and series places", QueuePlayback.ProgressFile.serializer()),
+        "youtube_playlists.json" to Kind("YouTube playlist places", "damaged YouTube playlist places", spots),
+        "secrets.json" to Kind("keys", "damaged keys", SecretsStore.Secrets.serializer()) { s ->
+            val pin = s.pin?.takeIf { it.isNotEmpty() }
+            if (pin != null && !PinAuth.isValidPin(pin)) null else s.copy(pin = pin)
+        },
+        "guide/overrides.json" to Kind("guide matches", "damaged guide matches", matches),
+    )
+
+    /** The backup's files ready to stage, or what is damaged in them. */
+    sealed interface Prepared {
+        class Ready(val files: Map<String, ByteArray>) : Prepared
+        class Damaged(val message: String) : Prepared
+    }
+
+    /** Reads, checks and cleans each of [files] as its store would; the first that fails names the damage. */
+    fun prepare(files: Map<String, ByteArray>): Prepared {
+        val out = LinkedHashMap<String, ByteArray>()
+        for ((name, bytes) in files) {
+            val kind = kinds[name] ?: continue
+            out[name] = kind.prepare(bytes) ?: return Prepared.Damaged("This backup contains ${kind.damaged}.")
+        }
+        return Prepared.Ready(out)
+    }
+
+    /** What, among the TV's own [files], its store could not read; null when all read. For export. */
+    fun unreadable(files: Map<String, ByteArray>): String? =
+        files.entries.firstNotNullOfOrNull { (name, bytes) -> kinds[name]?.takeIf { it.prepare(bytes) == null }?.noun }
+
+    /** Counts of what [files] hold, for the page's summary. Only counts: never a password, key or address. */
+    class Counts(
+        val channels: Int,
+        val filmChannels: Int,
+        val subscriptions: Int,
+        val filmResumePoints: Int,
+        val youtubeResumePoints: Int,
+        val guideMatches: Int,
+        val hasPin: Boolean,
+    )
+
+    fun counts(files: Map<String, ByteArray>): Counts {
+        fun <T> of(name: String, serializer: KSerializer<T>): T? =
+            files[name]?.let { runCatching { read.decodeFromString(serializer, it.decodeToString()) }.getOrNull() }
+        val lineup = of("channels.json", ChannelList.serializer())?.channels.orEmpty()
+        return Counts(
+            channels = lineup.size,
+            filmChannels = lineup.count { it.type == SourceType.FILMS || it.type == SourceType.SERIES },
+            subscriptions = of("providers.json", ProviderList.serializer())?.providers?.size ?: 0,
+            filmResumePoints = of("queue_progress.json", QueuePlayback.ProgressFile.serializer())?.byChannel?.size ?: 0,
+            youtubeResumePoints = of("youtube_playlists.json", spots)?.size ?: 0,
+            guideMatches = of("guide/overrides.json", matches)?.size ?: 0,
+            hasPin = !of("secrets.json", SecretsStore.Secrets.serializer())?.pin.isNullOrEmpty(),
+        )
+    }
+}

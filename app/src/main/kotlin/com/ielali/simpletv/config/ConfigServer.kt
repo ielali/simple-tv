@@ -16,18 +16,14 @@ import com.ielali.simpletv.data.playsOnSimpleTv
 import com.ielali.simpletv.guard.KeyLog
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
-import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.ApplicationEngine
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
-import io.ktor.server.request.httpMethod
-import io.ktor.server.request.path
 import io.ktor.server.request.receive
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
@@ -43,6 +39,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -95,6 +92,36 @@ class ConfigServer(
     )
     private var tvWatch: Job? = null
 
+    /** Taken by every change to the PIN, by export and by an import's commit, so none races another. */
+    private val authLock = Mutex()
+
+    private val pinRoutes = PinRoutes(
+        auth = auth,
+        pin = { app.secrets.current().pin },
+        setPin = { app.secrets.setPin(it) },
+        authLock = authLock,
+        restorePending = { app.restoreJournal.pending() },
+    )
+
+    /**
+     * Export and import (ADR-037). "Replace" stages the backup; Telly restarts at once when its screen is
+     * in front, or else the next time it is opened, and the start puts the backup in place before any
+     * store reads its file ([SimpleTvApp.onCreate]).
+     */
+    private val backup = BackupRoutes(
+        files = listOf(
+            app.channels.backup, app.providers.backup, app.settings.backup, app.queue.backup,
+            app.ytProgress.backup, app.secrets.backup, app.guide.overridesBackup,
+        ),
+        pin = { app.secrets.current().pin },
+        auth = auth,
+        appVersion = ::appVersion,
+        journal = app.restoreJournal,
+        restart = { app.restartForRestore() },
+        scope = app.appScope,
+        authLock = authLock,
+    )
+
     @Serializable
     data class ErrorBody(val error: String, val code: String? = null)
 
@@ -123,6 +150,12 @@ class ConfigServer(
         val refreshTime: String,
         val nextRefresh: Long,
         val now: Long,
+        /** An imported backup waits for Telly to restart on the TV (ADR-037); changes are refused until then. */
+        val restorePending: Boolean = false,
+        /** That restore's id, for the page to ask /api/backup/result about. */
+        val restoreId: String? = null,
+        /** The TV could not finish that restore (a full disk): it tries again at each start. */
+        val restoreStuck: Boolean = false,
     )
 
     @Serializable
@@ -157,18 +190,16 @@ class ConfigServer(
 
     private fun keyRows() = GuardViews.keyRows(KeyLog.shared.entries(), settingsRepo.current(), guard.available)
 
-    private fun tokenOf(header: String?): String? =
-        header?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }?.substring(7)?.trim()
+    private fun tokenOf(header: String?): String? = PinGate.tokenOf(header)
 
     private fun pinSet() = !app.secrets.current().pin.isNullOrEmpty()
 
-    private fun isOpen(method: HttpMethod, path: String) =
-        (method == HttpMethod.Get && path == "/api/auth") || (method == HttpMethod.Post && path == "/api/auth/login")
+    private fun appVersion(): String = runCatching {
+        appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
+    }.getOrNull() ?: "dev"
 
     private fun status(): Status {
-        val version = runCatching {
-            appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
-        }.getOrNull() ?: "dev"
+        val version = appVersion()
         val channels = app.channels.current().channels.size
         val providers = app.providers.current().providers.size
         val time = settingsRepo.current().catalogRefreshTime
@@ -187,6 +218,9 @@ class ConfigServer(
             refreshTime = time,
             nextRefresh = app.catalog.nextRefresh(),
             now = System.currentTimeMillis(),
+            restorePending = app.restoreJournal.pending(),
+            restoreId = app.restoreJournal.pendingId(),
+            restoreStuck = app.restoreJournal.pending() && app.restoreJournal.result()?.done == false,
         )
     }
 
@@ -194,20 +228,9 @@ class ConfigServer(
         if (engine != null) return
         engine = embeddedServer(CIO, port = page.port, host = "0.0.0.0") {
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }) }
-            intercept(ApplicationCallPipeline.Plugins) {
-                val path = call.request.path()
-                if (path.startsWith("/api/")) {
-                    // The page and its data must never be cached by the browser or a proxy.
-                    call.response.header(HttpHeaders.CacheControl, "no-store")
-                    if (pinSet() && !isOpen(call.request.httpMethod, path) &&
-                        !auth.isValid(tokenOf(call.request.headers[HttpHeaders.Authorization]))
-                    ) {
-                        call.respond(HttpStatusCode.Unauthorized, ErrorBody("Enter the PIN shown on the TV.", "signin"))
-                        finish()
-                    }
-                }
-            }
             routing {
+                pinGate(auth, ::pinSet)
+                restoreGate(app.restoreJournal::pending)
                 get("/") {
                     val html = withContext(Dispatchers.IO) { appContext.assets.open("config/index.html").bufferedReader().readText() }
                     call.response.header(HttpHeaders.CacheControl, "no-store")
@@ -287,6 +310,7 @@ class ConfigServer(
                 }
                 with(content) { install() }
                 with(preview) { install() }
+                with(backup) { install() }
             }
         }.also {
             runCatching { it.start(wait = false) }
@@ -315,39 +339,8 @@ class ConfigServer(
             val signedIn = !pinSet() || auth.isValid(tokenOf(call.request.headers[HttpHeaders.Authorization]))
             call.respond(AuthState(pinSet(), signedIn, auth.lockedUntil(), System.currentTimeMillis()))
         }
-        post("/api/auth/login") {
-            val entered = call.receive<LoginRequest>().pin.trim()
-            when (val r = auth.login(entered, app.secrets.current().pin)) {
-                is PinAuth.LoginResult.Ok -> call.respond(LoginResponse(r.token))
-                is PinAuth.LoginResult.NoPin -> call.respond(LoginResponse(""))
-                is PinAuth.LoginResult.Wrong -> call.respond(
-                    HttpStatusCode.Unauthorized,
-                    LoginProblem(
-                        "That PIN didn't match. You have ${r.triesLeft} ${if (r.triesLeft == 1) "try" else "tries"} left.",
-                        "wrong", triesLeft = r.triesLeft,
-                    ),
-                )
-                is PinAuth.LoginResult.Locked -> call.respond(
-                    HttpStatusCode.TooManyRequests,
-                    LoginProblem(
-                        "Too many tries. You can try again in ${(r.retryAfterSeconds + 59) / 60} minutes.",
-                        "locked", retryAfterSeconds = r.retryAfterSeconds,
-                    ),
-                )
-            }
-        }
-        // Setting the first PIN needs no sign-in (there was nothing to sign in with); changing or
-        // removing one does (the interceptor above). Either way everyone else is signed out.
-        put("/api/auth/pin") {
-            val pin = call.receive<PinRequest>().pin.trim()
-            if (pin.isNotEmpty() && !PinAuth.isValidPin(pin)) {
-                call.respond(HttpStatusCode.BadRequest, ErrorBody("Use 4 to 6 digits."))
-                return@put
-            }
-            app.secrets.setPin(pin.ifEmpty { null })
-            auth.reset()
-            call.respond(PinResponse(pinSet = pin.isNotEmpty(), token = if (pin.isNotEmpty()) auth.issue() else null))
-        }
+        // Signing in, and setting, changing or removing the PIN, under the lock export and import take too.
+        with(pinRoutes) { install() }
         post("/api/auth/logout") {
             auth.revoke(tokenOf(call.request.headers[HttpHeaders.Authorization]))
             call.respond(AuthState(pinSet(), false, auth.lockedUntil(), System.currentTimeMillis()))
