@@ -87,7 +87,7 @@ class MetadataService(
     }
 
     suspend fun details(pid: String, type: CatalogType, itemId: String): FilmMeta? {
-        val item = catalogs.catalog(pid)?.items?.firstOrNull { it.type == type && it.id == itemId } ?: return cached(pid, type, itemId)
+        val item = catalogs.item(pid, type, itemId) ?: return cached(pid, type, itemId)
         return details(pid, item)
     }
 
@@ -107,7 +107,7 @@ class MetadataService(
 
     /** How many of a film channel's films have been checked (for "Checking ratings: 340 of 1,172"). */
     suspend fun progress(spec: PlaylistSpec): Pair<Int, Int> {
-        val items = PlaylistQueue.candidates(catalogs.catalog(spec.providerId), spec)
+        val items = PlaylistQueue.candidates(catalogs.store().filmsFor(spec, withSources = false), spec)
         val map = all(spec.providerId)
         return items.count { map.containsKey(FilmMeta.key(it.type, it.id)) && (!hasKey() || map[FilmMeta.key(it.type, it.id)]!!.tmdbAt > 0) } to items.size
     }
@@ -125,7 +125,7 @@ class MetadataService(
 
     suspend fun checkSpec(spec: PlaylistSpec) {
         val map = all(spec.providerId); val key = hasKey()
-        for (item in PlaylistQueue.candidates(catalogs.catalog(spec.providerId), spec)) {
+        for (item in PlaylistQueue.candidates(catalogs.store().filmsFor(spec), spec)) {
             val m = map[FilmMeta.key(item.type, item.id)]
             if (m != null && (!key || m.tmdbAt > 0) && clock() - m.fetchedAt < MAX_AGE_MS) continue
             if (queued.add(spec.providerId + "|" + item.id)) work.trySend(spec.providerId to item)

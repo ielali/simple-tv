@@ -97,9 +97,11 @@ data class CatalogStatus(
 object CatalogDiff {
     data class Counts(val added: Int, val removed: Int)
 
-    fun live(old: Catalog?, new: Catalog): Counts {
-        if (old == null) return Counts(0, 0)
-        val before = old.of(CatalogType.LIVE).map { it.id }.toSet()
+    fun live(old: Catalog?, new: Catalog): Counts = liveFrom(old?.of(CatalogType.LIVE)?.map { it.id }?.toSet(), new)
+
+    /** As [live], from the old catalog's live channel ids (null when there was none). */
+    fun liveFrom(oldLiveIds: Set<String>?, new: Catalog): Counts {
+        val before = oldLiveIds ?: return Counts(0, 0)
         val after = new.of(CatalogType.LIVE).map { it.id }.toSet()
         return Counts(added = (after - before).size, removed = (before - after).size)
     }

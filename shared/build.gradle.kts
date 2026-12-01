@@ -31,7 +31,7 @@ kotlin {
             implementation(libs.okio)
             implementation(libs.ktor.client.core)
             // The catalog and guide cache (ADR-038): Room with its own SQLite, the same on every target.
-            implementation(libs.room.runtime)
+            api(libs.room.runtime)
             implementation(libs.sqlite.bundled)
         }
         androidMain.dependencies {

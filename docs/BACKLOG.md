@@ -204,6 +204,11 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Later
 
+- Film details (TMDB year, score, rating; `MetadataService`, kept as JSON per subscription) in the
+  cache database, so the page's year, score and rating sorts and its year range page in SQL as the
+  name and date-added sorts do since M2. Today they read the matching rows of one request into
+  memory (#5, slice 2).
+
 - TV guide: a fuller "what's on later" list per channel on the page, and the YouTube live video's
   title as the "now" line for YouTube channels.
 

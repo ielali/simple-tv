@@ -17,7 +17,7 @@ object CatalogRows {
     private val namesSerializer = ListSerializer(String.serializer())
 
     /** Keeps a search word from matching across the name and the category. */
-    private const val SEPARATOR = '\u0001'
+    const val SEPARATOR = '\u0001'
 
     /** What a search word is looked for in: the name and the category, lower-cased as CatalogQuery does. */
     fun searchKey(name: String, group: String?): String = name.lowercase() + SEPARATOR + group.orEmpty().lowercase()
@@ -27,7 +27,7 @@ object CatalogRows {
 
     fun row(provider: String, position: Int, item: CatalogItem) = CatalogItemRow(
         provider = provider, type = item.type, position = position, id = item.id, name = item.name,
-        search = searchKey(item.name, item.group), grp = item.group, logo = item.logo, year = item.year,
+        search = searchKey(item.name, item.group), sortName = item.name.lowercase(), grp = item.group, logo = item.logo, year = item.year,
         minutes = item.minutes, ext = item.ext, epgId = item.epgId, score = item.score, added = item.added,
     )
 
@@ -39,8 +39,8 @@ object CatalogRows {
     fun headers(source: ItemSourceRow?): Map<String, String> =
         source?.headers?.let { runCatching { json.decodeFromString(headersSerializer, it) }.getOrNull() }.orEmpty()
 
-    fun episode(provider: String, series: String, e: Episode) =
-        EpisodeRow(provider, series, e.id, e.season, e.episode, e.title, e.ext, e.minutes)
+    fun episode(provider: String, series: String, position: Int, e: Episode) =
+        EpisodeRow(provider, series, position, e.id, e.season, e.episode, e.title, e.ext, e.minutes)
 
     fun channel(c: GuideChannel) = GuideChannelRow(c.key, c.id, c.source, json.encodeToString(namesSerializer, c.names), c.icon)
 
