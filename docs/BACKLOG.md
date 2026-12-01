@@ -164,13 +164,6 @@ Screens follow the design handover in `docs/design/full-mode-handover` (ADR-036)
 lists each screen's board, landing focus and component. The milestone that builds a screen settles
 the handover's open questions for it (section 8) and records them in ADR-036.
 
-19. **M2 Catalog and guide in SQLite (#5).** Starts after item 0 has measured the JSON catalog's size
-    and read time on the Kogan. Room (its multiplatform version, with the bundled SQLite driver, in
-    `:shared`; ADR-035) for the catalog (live channels, films, series, categories) and
-    the guide, so Full mode can search and page 10,000+ entries. Keep the guide for every channel
-    for 24 hours (replacing ADR-020's lineup-only 36 hours); measure size and read time on the Kogan
-    with the household's provider, and fall back to My channels plus the browsed category if it is
-    too much. Lineup, subscriptions and settings stay JSON. Existing caches are rebuilt from the provider, not migrated.
 20. **M3 The two modes and Full mode's shell (#6).** A mode setting (existing installs: Simple). Simple
     to Full from the web page, or hold MENU for 5 s and type the PIN with the number keys (off with
     no PIN). Over YouTube the guard notices the 5 s hold and passes it to Telly; a short MENU press
@@ -291,6 +284,11 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Done
 
+- M2 Catalog and guide in SQLite (#5, ADR-038): the cache database in the shared core, Room 2.8
+  with the bundled SQLite for Android, iOS and tvOS, on Kotlin 2.2.21 and AGP 8.11.1 (#33); the
+  catalogs read from it with the page's answers unchanged, the pre-M2 JSON catalogs moved in once
+  (#34); the guide for every channel a day ahead, staged and swapped in, kept for My channels only
+  when too big (#35). Kogan checks: #36.
 - M1 Release key, build flavours, export and import (#4, ADR-033, ADR-037): `sideload` and `play`
   flavours, the home guard in `sideload` only (#21); release builds signed in CI with a key held in
   Actions secrets, debug builds as `com.ielali.simpletv.debug` on port 8081 that never take over a TV
