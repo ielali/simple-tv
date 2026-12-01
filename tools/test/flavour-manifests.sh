@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks the built APKs for the home guard (ADR-033, S7): the sideload APK must carry it, the play APK
-# must not. Run after assembleSideloadDebug and assemblePlayDebug, or pass the two APKs:
+# must not, neither in its manifest and resources nor in its code (the guard's classes and routes). Run after assembleSideloadDebug and assemblePlayDebug, or pass the two APKs:
 #   tools/test/flavour-manifests.sh [sideload.apk play.apk]
 # Finds aapt2 in $AAPT2, else the newest build-tools under $ANDROID_HOME, $ANDROID_SDK_ROOT or
 # local.properties' sdk.dir.
@@ -50,6 +50,25 @@ PLAY_DUMP="$(dump "$PLAY")"
 for marker in "${MARKERS[@]}"; do
   [[ "$SIDELOAD_DUMP" == *"$marker"* ]] || fail "sideload APK lacks $marker"
   [[ "$PLAY_DUMP" != *"$marker"* ]] || fail "play APK contains $marker"
+done
+
+# The guard's code: its service and its routes. Only GET /api/guard ("not available") stays in play.
+CODE_MARKERS=(
+  "Lcom/ielali/simpletv/guard/HomeGuardService;"
+  "Lcom/ielali/simpletv/guard/GuardSetup;"
+  "Lcom/ielali/simpletv/guard/BannerOverlay;"
+  "/api/guard/pause"
+  "/api/guard/resume"
+  "/api/guard/youtube-picker"
+  "/api/debug/youtube-screen"
+)
+WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
+unzip -q -o "$SIDELOAD" 'classes*.dex' -d "$WORK/sideload"
+unzip -q -o "$PLAY" 'classes*.dex' -d "$WORK/play"
+# grep reads the dex files itself (no pipe), so -q is safe here.
+for marker in "${CODE_MARKERS[@]}"; do
+  grep -a -q -F -- "$marker" "$WORK"/sideload/*.dex || fail "sideload code lacks $marker"
+  if grep -a -q -F -- "$marker" "$WORK"/play/*.dex; then fail "play code contains $marker"; fi
 done
 
 if (( failures > 0 )); then exit 1; fi
