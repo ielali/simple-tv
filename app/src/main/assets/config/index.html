@@ -2894,7 +2894,7 @@ screens.settings = (() => {
   let pauseTick = null;
   /** The Backup card's drafts. Passphrases live only here, in this tab's memory, and are dropped once used. */
   const BK_MIN = 10, BK_MAX_BYTES = 16 * 1024 * 1024;
-  const bkFresh = () => ({ pass: '', again: '', ipass: '', file: null, summary: null, err: '', ierr: '', busy: '' });
+  const bkFresh = () => ({ pass: '', again: '', ipass: '', file: null, checkedName: '', summary: null, err: '', ierr: '', busy: '' });
   let bk = bkFresh();
   async function render(el, seq) {
     // Always ask the TV: which keys are saved can change from another phone, or after a restart.
@@ -3067,7 +3067,12 @@ screens.settings = (() => {
   }
   function backupCard() {
     const st = state.status; const problem = bkExportProblem();
-    const pw = (id, label, value, auto) => `<label class="field"><span>${label}</span><span class="inp"><input id="${id}" type="password" autocomplete="${auto}" spellcheck="false" autocapitalize="off" dir="auto" value="${esc(value)}"></span></label>`;
+    const off = bk.busy ? 'disabled' : '';
+    const pw = (id, label, value, auto) => `<label class="field"><span>${label}</span><span class="inp"><input id="${id}" type="password" autocomplete="${auto}" spellcheck="false" autocapitalize="off" dir="auto" value="${esc(value)}" ${off}></span></label>`;
+    if (bk.busy === 'restart') {
+      return `<section class="card col g12" id="backupCard"><h2 class="sec">Backup</h2>
+        <div class="f g12" role="status"><span class="spin"></span><div>Restoring… the TV restarts Telly. This page comes back when it is ready.</div></div></section>`;
+    }
     const out = !st.pinSet
       ? `<p class="muted">Set a PIN first. The backup holds your subscriptions’ passwords, so only someone with the PIN can download it.</p>`
       : `${pw('bkPass', 'Choose a passphrase', bk.pass, 'new-password')}${pw('bkAgain', 'Type it again', bk.again, 'new-password')}
@@ -3077,11 +3082,11 @@ screens.settings = (() => {
         <div><button class="btn pri" id="bkExport" ${problem || bk.busy ? 'disabled' : ''}>${bk.busy === 'export' ? '<span class="spin"></span>Making the backup…' : 'Download backup'}</button></div>`;
     const s = bk.summary;
     const inn = s
-      ? `<div class="card col g8" style="padding:12px"><div style="font-weight:600">${esc(bk.file ? bk.file.name : 'The backup')}</div><p class="muted">${esc(bkSummaryText(s))}</p>
+      ? `<div class="card col g8" style="padding:12px"><div style="font-weight:600" dir="auto">${esc(bk.checkedName || 'The backup')}</div><p class="muted">${esc(bkSummaryText(s))}</p>
           <p class="hint">Everything in it replaces what this TV has now.${s.hasPin ? ' Afterwards this page asks for the backup’s PIN.' : ''}</p>
           ${bk.ierr ? `<p class="hint err" role="alert">${esc(bk.ierr)}</p>` : ''}
-          <div class="f fw g8"><button class="btn dng" id="bkApply" ${bk.busy ? 'disabled' : ''}>${bk.busy === 'apply' ? '<span class="spin"></span>Replacing…' : 'Replace everything on this TV'}</button><button class="btn ghost" id="bkCancel">Cancel</button></div></div>`
-      : `<div class="f fw g8" style="align-items:center"><label class="btn">${ico('plus', 18)}${bk.file ? 'Choose another file' : 'Choose the backup file'}<input id="bkFile" class="sr" type="file" accept=".tellybackup"></label>${bk.file ? `<span class="cap" dir="auto">${esc(bk.file.name)}</span>` : ''}</div>
+          <div class="f fw g8"><button class="btn dng" id="bkApply" ${bk.busy ? 'disabled' : ''}>${bk.busy === 'apply' ? '<span class="spin"></span>Replacing…' : 'Replace everything on this TV'}</button><button class="btn ghost" id="bkCancel" ${off}>Cancel</button></div></div>`
+      : `<div class="f fw g8" style="align-items:center"><label class="btn" ${bk.busy ? 'aria-disabled="true" style="opacity:.5;pointer-events:none"' : ''}>${ico('plus', 18)}${bk.file ? 'Choose another file' : 'Choose the backup file'}<input id="bkFile" class="sr" type="file" accept=".tellybackup" ${off}></label>${bk.file ? `<span class="cap" dir="auto">${esc(bk.file.name)}</span>` : ''}</div>
         ${pw('bkIPass', 'Its passphrase', bk.ipass, 'off')}
         ${bk.ierr ? `<p class="hint err" role="alert">${esc(bk.ierr)}</p>` : ''}
         <div><button class="btn" id="bkCheck" ${bk.file && bk.ipass && !bk.busy ? '' : 'disabled'}>${bk.busy === 'check' ? '<span class="spin"></span>Checking…' : 'Check file'}</button></div>`;
@@ -3124,16 +3129,19 @@ screens.settings = (() => {
       if (bk.file.size > BK_MAX_BYTES) { bk.ierr = 'This file is too big to be a Telly backup.'; paint(); return; }
       let enc;
       try { enc = encodeURIComponent(bk.ipass); } catch (e) { bk.ierr = 'Wrong passphrase, or the file is damaged.'; paint(); return; }
+      // The file as it is now: what the TV checks is what "Replace" names, even if another is chosen later.
+      const file = bk.file; const name = file.name;
       bk.busy = 'check'; bk.ierr = ''; paint();
       try {
-        const res = await apiFile('/api/backup/inspect', { body: bk.file, type: 'application/octet-stream', headers: { 'X-Telly-Passphrase': enc } });
-        bk.summary = await res.json(); bk.ipass = '';
+        const res = await apiFile('/api/backup/inspect', { body: file, type: 'application/octet-stream', headers: { 'X-Telly-Passphrase': enc } });
+        bk.summary = await res.json(); bk.checkedName = name; bk.ipass = '';
       } catch (e) { if (e.status !== 401) bk.ierr = e.message; }
       bk.busy = ''; paint();
     };
     const cn = $('#bkCancel', el); if (cn) cn.onclick = () => { bk.summary = null; bk.ierr = ''; paint(); };
     const ap = $('#bkApply', el); if (ap) ap.onclick = async () => {
-      if (!(await dialog({ title: 'Replace everything on this TV?', text: 'Its channels, subscriptions, settings, keys and PIN become the backup’s. What the TV has now is not kept.', ok: 'Replace', danger: true }))) return;
+      const name = bk.checkedName || 'the backup';
+      if (!(await dialog({ title: 'Replace everything on this TV?', text: `Its channels, subscriptions, settings, keys and PIN become those in ${name}. What the TV has now is not kept. Telly restarts on the TV to finish.`, ok: 'Replace', danger: true }))) return;
       bk.busy = 'apply'; bk.ierr = ''; paint();
       let r;
       try { r = await POST('/api/backup/apply', { token: bk.summary.token }); }
@@ -3142,16 +3150,25 @@ screens.settings = (() => {
         if (e.status !== 401) { bk.ierr = e.message; if (e.body && e.body.code === 'expired') bk.summary = null; }
         paint(); return;
       }
+      bk = bkFresh(); bk.busy = 'restart'; paint();
+      // The TV restarts Telly to put the backup in place; every sign-in ends with it.
+      state.token = null; store.sset('stv.token', null);
+      const back = await waitForTv();
       bk = bkFresh();
-      if (r.signIn) {
-        state.token = null; store.sset('stv.token', null);
-        toast('Restored. Sign in with the backup’s PIN.', null, 8000);
-        showLogin(); return;
-      }
-      toast('Restored. The TV uses the backup now.', null, 6000);
-      try { await loadCore(); state.guard = await GET('/api/guard').catch(() => state.guard); } catch (e) { /* offline is shown elsewhere */ }
-      paint();
+      if (!back) { paint(); toast('The TV hasn’t come back yet. Reload this page in a minute.', null, 10000); return; }
+      toast(r.signIn ? 'Restored. Sign in with the backup’s PIN.' : 'Restored. The TV uses the backup now.', null, 8000);
+      setTimeout(() => location.reload(), 1500);
     };
+  }
+  /** Waits for the TV's page to answer again after it restarts Telly; false after 90 seconds. */
+  async function waitForTv() {
+    await new Promise((ok) => setTimeout(ok, 3000));
+    const until = Date.now() + 90000;
+    while (Date.now() < until) {
+      try { const res = await fetch('/api/auth', { cache: 'no-store' }); if (res.ok) return true; } catch (e) { /* still restarting */ }
+      await new Promise((ok) => setTimeout(ok, 1500));
+    }
+    return false;
   }
   /** What a button does now: its job, blocked, or its usual use. */
   const keyJob = (k) => k.role === 'list' ? 'list' : k.role === 'previous' ? 'previous' : k.blocked ? 'blocked' : '';
