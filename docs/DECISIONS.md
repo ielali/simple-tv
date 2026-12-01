@@ -1064,6 +1064,19 @@ Decision:
   M1–M8 in `docs/BACKLOG.md`. Every milestone is checked on the Kogan; a second device (a Chromecast
   with Google TV or a Google TV Streamer) and the Android TV emulator join before Play.
 
+M1 (#4) settled the open points, approved with the plan:
+- The release key was generated for the project (RSA 4096, 30 years) and lives only in the
+  repository's Actions secrets; the owner keeps an offline copy. Losing it means every TV moves
+  again by export and import.
+- A debug build beside the release one serves its page on port 8081 as `telly-debug.local`, never
+  starts at boot and never turns its guard on while the release app is installed.
+- TVs installed before M1 run `com.ielali.simpletv` signed with the public debug key; a one-off
+  `move` build of that package carries export, so they can move (docs/DEPLOYMENT.md).
+- The export passphrase is 10 to 256 characters, typed twice, never stored; export needs a PIN.
+- Import replaces every file the backup holds, after a summary and a confirmation; it does not
+  merge. It is applied at Telly's next start, not in place (ADR-037).
+- The `play` build's Simple mode gets nothing extra in M1: it relies on Telly being the home app.
+
 Consequences: CLAUDE.md's product rules are split into All modes, Simple mode and Full mode. Old
 rule 8 ("configuration happens off the TV") becomes A6, "configuration is possible off the TV".
 On-screen keyboards are allowed in Full mode only, always with a QR code to type on a phone

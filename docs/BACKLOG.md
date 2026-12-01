@@ -148,17 +148,6 @@ Screens follow the design handover in `docs/design/full-mode-handover` (ADR-036)
 lists each screen's board, landing focus and component. The milestone that builds a screen settles
 the handover's open questions for it (section 8) and records them in ADR-036.
 
-18. **M1 Release key, build flavours, export and import (#4).** A release keystore held in GitHub Actions
-    secrets, never in the repo; CI signs release builds with it. Debug builds keep the shared key
-    and get a `.debug` package suffix so they install beside the release app; update DEPLOYMENT.md. `sideload` and `play` flavours: `play` leaves out
-    `HomeGuardService`, `WRITE_SECURE_SETTINGS` and the guard's page card, and Simple mode there
-    relies on Telly being the home app. Export and import on the web page, with everything ADR-033
-    lists: lineup, subscriptions with their passwords, film channels, settings, playback progress,
-    `secrets.json` and `guide/overrides.json` (caches stay out). It holds passwords, so
-    it is encrypted with a passphrase typed at export (a 4–6 digit PIN is too weak for a file that
-    can be copied); record the format in an ADR.
-    Then move the Kogan to the new key: export, uninstall, install, import. CI builds both flavours.
-
 19. **M2 Catalog and guide in SQLite (#5).** Starts after item 0 has measured the JSON catalog's size
     and read time on the Kogan. Room (its multiplatform version, with the bundled SQLite driver, in
     `:shared`; ADR-035) for the catalog (live channels, films, series, categories) and
@@ -280,6 +269,14 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 - Accessibility: optional spoken channel name on tune (TextToSpeech).
 
 ## Done
+
+- M1 Release key, build flavours, export and import (#4, ADR-033, ADR-037): `sideload` and `play`
+  flavours, the home guard in `sideload` only (#21); release builds signed in CI with a key held in
+  Actions secrets, debug builds as `com.ielali.simpletv.debug` on port 8081 that never take over a TV
+  with the release app, and a one-off `move` build for TVs installed before M1 (#22); the encrypted
+  backup format in the shared core (#23); export and import on the page, applied by a crash-safe
+  journal at Telly's next start, and a fix for a PIN-gate bypass that predates M1 (#24). Checked on a
+  Google TV emulator (Android 14); moving the Kogan to the release key is in #20.
 
 - M1b Shared core (#13, ADR-035): the pure logic is in a Kotlin Multiplatform `:shared` module that
   builds for Android, iOS and tvOS, with Simple mode unchanged on the TV (#14, #15, #16, #17, #18
