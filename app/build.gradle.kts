@@ -5,6 +5,10 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// Read from the environment only, never printed (see the signing configs below).
+val releaseKey = listOf("RELEASE_KEYSTORE_FILE", "RELEASE_STORE_PASSWORD", "RELEASE_KEY_ALIAS", "RELEASE_KEY_PASSWORD")
+    .associateWith { System.getenv(it) }
+
 android {
     namespace = "com.ielali.simpletv"
     compileSdk = 35
@@ -33,6 +37,16 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        // The release key lives only in CI's secrets (docs/DEPLOYMENT.md). Without all four variables,
+        // as on a laptop or a fork's pull request, release builds are left unsigned and still build.
+        if (releaseKey.values.all { !it.isNullOrBlank() }) {
+            create("release") {
+                storeFile = file(releaseKey.getValue("RELEASE_KEYSTORE_FILE")!!)
+                storePassword = releaseKey["RELEASE_STORE_PASSWORD"]
+                keyAlias = releaseKey["RELEASE_KEY_ALIAS"]
+                keyPassword = releaseKey["RELEASE_KEY_PASSWORD"]
+            }
+        }
     }
 
     // ADR-033: sideload carries the home guard (an accessibility service and WRITE_SECURE_SETTINGS,
@@ -57,6 +71,7 @@ android {
             buildConfigField("String", "PAGE_NAME", "\"telly-debug\"")
         }
         release {
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
