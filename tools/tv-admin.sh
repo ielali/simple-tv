@@ -2,7 +2,10 @@
 # Simple TV admin over adb. Safe by design: packages are disabled, never uninstalled, and the stock
 # Google TV home is never touched (disabling it can loop Android 14 Google TV into recovery).
 #
-#   TV_HOST=192.168.1.50 tools/tv-admin.sh <command>
+#   TV_HOST=192.168.1.50 tools/tv-admin.sh [--debug] <command>
+#
+# --debug works on the debug build (com.ielali.simpletv.debug, page on port 8081) instead of the
+# release app (com.ielali.simpletv, port 8080). CONFIG_PORT overrides the port either way.
 #
 # Commands
 #   status              model, Simple TV build, guard state, stock home health
@@ -17,10 +20,19 @@
 # Idea credit: tv-vibehack (MIT), github.com/toomramcharan/tv-vibehack.
 set -euo pipefail
 
-APP=com.ielali.simpletv
-GUARD="$APP/$APP.guard.HomeGuardService"
+RELEASE_APP=com.ielali.simpletv
+DEBUG_APP=com.ielali.simpletv.debug
+APP="$RELEASE_APP" DEFAULT_PORT=8080
+if [ "${1:-}" = "--debug" ]; then
+  APP="$DEBUG_APP" DEFAULT_PORT=8081
+  shift
+fi
+# The debug app keeps the release app's class names (its namespace); only the package differs.
+CLASSES=com.ielali.simpletv
+GUARD="$APP/$CLASSES.guard.HomeGuardService"
+MAIN_ACTIVITY="$APP/$CLASSES.MainActivity"
 STOCK_HOME=com.google.android.apps.tv.launcherx
-CONFIG_PORT="${CONFIG_PORT:-8080}"
+CONFIG_PORT="${CONFIG_PORT:-$DEFAULT_PORT}"
 ADB="${ADB:-adb}"
 
 # Never disabled by this script, whatever a list says.
@@ -36,7 +48,8 @@ PROTECTED_PACKAGES=(
   com.android.vending
   com.google.android.youtube.tv
   android
-  "$APP"
+  "$RELEASE_APP"
+  "$DEBUG_APP"
 )
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -143,7 +156,7 @@ cmd_guard_on() {
   tv settings put secure accessibility_enabled 1
   curl -fsS -m 5 -X PUT -H 'Content-Type: application/json' \
     --data '{"guardEnabled":true}' "http://${TV_HOST}:${CONFIG_PORT}/api/settings" >/dev/null 2>&1 || true
-  tv am start -n "$APP/.MainActivity" >/dev/null
+  tv am start -n "$MAIN_ACTIVITY" >/dev/null
   echo "Home guard enabled. Simple TV is in front."
 }
 
@@ -220,5 +233,5 @@ case "${1:-}" in
   debloat) shift; cmd_debloat "$@" ;;
   restore) shift; cmd_restore "$@" ;;
   packages) cmd_packages ;;
-  *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac
