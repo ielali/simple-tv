@@ -87,7 +87,6 @@ class GuideService(
     private val overridesFile get() = File(dir, "overrides.json")
 
     private fun loadOverrides() {
-        overrides.clear()
         runCatching { json.decodeFromString(MapSerializer(String.serializer(), String.serializer()), overridesFile.readText()) }
             .getOrNull()?.let(overrides::putAll)
     }
@@ -97,13 +96,6 @@ class GuideService(
         override val name = "guide/overrides.json"
         override suspend fun snapshot(): ByteArray? = overridesLock.withLock {
             withContext(Dispatchers.IO) { overridesFile.takeIf { it.isFile }?.readBytes() }
-        }
-        override suspend fun restore(bytes: ByteArray) {
-            overridesLock.withLock {
-                withContext(Dispatchers.IO) { AtomicWrite.write(overridesFile, bytes) }
-                loadOverrides()
-            }
-            _version.value++
         }
     }
 

@@ -117,16 +117,6 @@ class YouTubeSuggestions(
         }
     }
 
-    /**
-     * After a backup is restored: the stored sign-in may now be another account's, so the token held in
-     * memory and any sign-in under way are dropped. The next call signs in with the restored one.
-     */
-    fun forgetSession() {
-        pollJob?.cancel(); pending = null
-        access = null
-        error = null
-    }
-
     /** Signs the TV out of YouTube and deletes everything it kept. */
     suspend fun disconnect() {
         pollJob?.cancel(); pending = null

@@ -14,7 +14,7 @@ import java.io.File
 /**
  * One JSON file, one value, one StateFlow. Whole-file rewrite on every change (values are small),
  * written to a temporary file and renamed over the old one, so a reader (an export, the next start)
- * never sees half a file. Changes, backup copies and restores take one lock, so none undoes another.
+ * never sees half a file. Changes and backup copies take one lock, so none undoes another.
  */
 class JsonStore<T>(
     private val file: File,
@@ -38,10 +38,6 @@ class JsonStore<T>(
     fun backup(name: String): BackedUpFile = object : BackedUpFile {
         override val name = name
         override suspend fun snapshot(): ByteArray? = lock.withLock { withContext(Dispatchers.IO) { readBytes(file) } }
-        override suspend fun restore(bytes: ByteArray) = lock.withLock {
-            withContext(Dispatchers.IO) { AtomicWrite.write(file, bytes) }
-            _value.value = load()
-        }
     }
 
     private suspend fun write(newValue: T): T {
@@ -60,8 +56,8 @@ class JsonStore<T>(
 }
 
 /**
- * One of the household's files in a backup (`Backup.FILES`): read as it is now, or replaced by the
- * backup's copy with the running app switching to it at once.
+ * One of the household's files in a backup (`Backup.FILES`), read for an export. An import is not
+ * written through here: it is staged and put in place at the next start (RestoreJournal).
  */
 interface BackedUpFile {
     /** Its name in the backup, relative to the app's files directory. */
@@ -69,9 +65,6 @@ interface BackedUpFile {
 
     /** The file's bytes, or null when the TV has none. Never half a write. */
     suspend fun snapshot(): ByteArray?
-
-    /** Writes [bytes] in place of the file (temporary file, then rename) and makes its owner read them. */
-    suspend fun restore(bytes: ByteArray)
 }
 
 /** Writing a whole file so that a crash or a reader sees the old one or the new one, never a mix. */

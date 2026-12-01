@@ -9,7 +9,6 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
@@ -38,32 +37,12 @@ class JsonStoreTest {
     }
 
     @Test
-    fun `restoring writes the file and the running store reads it`() = runBlocking {
-        val s = store()
-        s.replace(Counter(1, "before"))
-        val restored = """{"n":42,"label":"after"}""".toByteArray()
-        s.backup("counter.json").restore(restored)
-        assertEquals(Counter(42, "after"), s.current())
-        assertEquals(Counter(42, "after"), s.value.value)
-        assertArrayEquals(restored, file.readBytes())
-        // A second store opened on the same file (the next start) sees the same.
-        assertEquals(Counter(42, "after"), store().current())
-    }
-
-    @Test
-    fun `restoring bytes the store cannot read leaves it at its default`() = runBlocking {
-        val s = store()
-        s.replace(Counter(5))
-        s.backup("counter.json").restore("not json".toByteArray())
-        assertEquals(Counter(), s.current())
-    }
-
-    @Test
     fun `writes leave no temporary file behind`() = runBlocking {
         val s = store()
         s.replace(Counter(1))
-        s.backup("counter.json").restore("""{"n":2}""".toByteArray())
+        s.update { it.copy(n = 2) }
         assertEquals(listOf("counter.json"), dir.list()!!.sorted())
+        assertEquals(Counter(2), store().current())
     }
 
     @Test
@@ -74,15 +53,5 @@ class JsonStoreTest {
         }
         assertEquals(200, s.current().n)
         assertEquals(200, store().current().n)
-    }
-
-    @Test
-    fun `an update after a restore builds on the restored value`() = runBlocking {
-        val s = store()
-        s.replace(Counter(1, "old"))
-        s.backup("counter.json").restore("""{"n":10,"label":"restored"}""".toByteArray())
-        s.update { it.copy(n = it.n + 1) }
-        assertEquals(Counter(11, "restored"), s.current())
-        assertTrue(file.readText().contains("restored"))
     }
 }

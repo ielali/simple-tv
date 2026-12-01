@@ -3,11 +3,8 @@ package com.ielali.simpletv.config
 import com.ielali.simpletv.data.BackedUpFile
 import com.ielali.simpletv.data.Backup
 import com.ielali.simpletv.data.BackupError
-import com.ielali.simpletv.data.ChannelList
 import com.ielali.simpletv.data.OpenedBackup
-import com.ielali.simpletv.data.ProviderList
-import com.ielali.simpletv.data.SecretsStore
-import com.ielali.simpletv.data.SourceType
+import com.ielali.simpletv.data.RestoreJournal
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -22,12 +19,15 @@ import io.ktor.server.response.respondBytes
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.post
 import io.ktor.utils.io.ByteReadChannel
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
 import java.io.ByteArrayOutputStream
 import java.security.SecureRandom
 import java.text.SimpleDateFormat
@@ -40,27 +40,35 @@ import java.util.TimeZone
  *
  * - `POST /api/backup/export` `{"passphrase","confirm"}`: the household's files ([files]) sealed with
  *   the passphrase, as `telly-YYYY-MM-DD.tellybackup` (the TV's date). Refused (403) while no PIN is
- *   set: the file carries the subscriptions' passwords, and only the household may take them away.
+ *   set: the file carries the subscriptions' passwords. A passphrase over [MAX_EXPORT_PASSPHRASE]
+ *   characters is refused, so it always fits the import's header.
  * - `POST /api/backup/inspect`: the file as the raw body, the passphrase percent-encoded (UTF-8) in
- *   `X-Telly-Passphrase`. Read up to [Backup.MAX_FILE_BYTES] and no further (413 beyond). Opens it
- *   and answers a [Summary] of counts only, never a password, key or address; the opened files wait
- *   in memory under a one-time token for [PENDING_MS]. One pending import at a time.
- * - `POST /api/backup/apply` `{"token"}`: replaces each file the backup has (one it lacks is left as
- *   it is), each written whole and read at once by the store that owns it ([BackedUpFile.restore]).
- *   A changed PIN signs every page out.
+ *   [PASSPHRASE_HEADER]. Read up to [Backup.MAX_FILE_BYTES] and no further (413 beyond). Opened,
+ *   checked and cleaned as each store would ([BackupContents]); answers a [Summary] of counts only
+ *   and keeps the cleaned files in memory under a one-time token for [pendingMs]. One check at a time
+ *   (409 while another runs), one pending import at a time, dropped when its time is up.
+ * - `POST /api/backup/apply` `{"token"}`: stages the files in the [journal] and [restart]s the app;
+ *   the next start puts them in place before any store reads its file. A file the backup lacks is
+ *   left as it is. Nothing running can write the old state back over the import, and an interrupted
+ *   one either never happened or finishes at the next start.
  *
  * Sign-in is the PIN gate's ([pinGate]): with a PIN set, every route needs the session; with none (a
- * fresh install, as when moving to the release key), inspect and apply are as open as the rest of the page.
+ * fresh install, as when moving to the release key), inspect and apply are as open as the rest of the
+ * page. Apply checks again as it commits, in case a PIN was set since the gate let it in.
  */
 class BackupRoutes(
     private val files: List<BackedUpFile>,
     private val pin: () -> String?,
     private val auth: PinAuth,
     private val appVersion: () -> String,
-    /** Wraps the writing of an import, so the app can compare before and after and refresh what follows from it. */
-    private val restoring: suspend (names: Set<String>, write: suspend () -> Unit) -> Unit = { _, write -> write() },
+    private val journal: RestoreJournal,
+    /** Restarts Telly once the answer is on its way, so the staged import is put in place. */
+    private val restart: () -> Unit,
+    private val scope: CoroutineScope,
     private val clock: () -> Long = System::currentTimeMillis,
     private val zone: TimeZone = TimeZone.getDefault(),
+    private val pendingMs: Long = PENDING_MS,
+    private val open: (ByteArray, String) -> OpenedBackup = Backup::open,
     private val random: SecureRandom = SecureRandom(),
 ) {
     @Serializable data class ExportRequest(val passphrase: String = "", val confirm: String = "")
@@ -90,13 +98,24 @@ class BackupRoutes(
         val expiresInSeconds: Int,
     )
 
-    /** [signIn]: the backup set a new PIN, so the page signs in again with it. */
+    /** [signIn]: the TV will have a PIN when it is back, so the page signs in again. */
     @Serializable data class Applied(val ok: Boolean = true, val restored: List<String>, val signIn: Boolean)
 
-    private class Pending(val token: String, val opened: OpenedBackup, val until: Long)
+    private class Pending(val token: String, val files: Map<String, ByteArray>, val hasPin: Boolean, val until: Long)
 
     private val lock = Any()
     private var pending: Pending? = null
+    private var expiry: Job? = null
+
+    /** One export and one check at a time: each holds up to a whole backup in memory and runs PBKDF2. */
+    private val exporting = Mutex()
+    private val inspecting = Mutex()
+
+    /** Taken while committing, so the sign-in check and the staging are one step. */
+    private val committing = Mutex()
+
+    /** True while a checked backup waits for "Replace". */
+    fun hasPending(): Boolean = synchronized(lock) { pending != null }
 
     fun Route.install() {
         post("/api/backup/export") {
@@ -105,54 +124,116 @@ class BackupRoutes(
             if (req.passphrase != req.confirm) {
                 return@post call.problem(HttpStatusCode.BadRequest, "The two passphrases are not the same.", "mismatch")
             }
-            val now = clock()
-            val contents = LinkedHashMap<String, ByteArray>()
-            for (slot in files) if (slot.name in Backup.FILES) slot.snapshot()?.let { contents[slot.name] = it }
-            val sealed = try {
-                // PBKDF2 takes a moment on the TV: never on the thread that serves requests.
-                withContext(Dispatchers.Default) { Backup.seal(contents, req.passphrase, appVersion(), now) }
-            } catch (e: BackupError) {
-                return@post call.problem(statusOf(e), messageOf(e), codeOf(e))
+            if (Backup.passphraseLength(req.passphrase) > MAX_EXPORT_PASSPHRASE) {
+                return@post call.problem(HttpStatusCode.BadRequest, "The passphrase can have at most $MAX_EXPORT_PASSPHRASE characters.", "passphrase")
             }
-            call.response.header(HttpHeaders.ContentDisposition, "attachment; filename=\"${fileName(now)}\"")
+            if (!exporting.tryLock()) return@post call.problem(HttpStatusCode.Conflict, "A backup is already being made. Try again in a moment.", "busy")
+            val sealed = try {
+                val now = clock()
+                val contents = LinkedHashMap<String, ByteArray>()
+                for (slot in files) if (slot.name in Backup.FILES) slot.snapshot()?.let { contents[slot.name] = it }
+                BackupContents.unreadable(contents)?.let { what ->
+                    return@post call.problem(HttpStatusCode.InternalServerError, "Telly could not read its own $what, so no backup was made.", "damaged")
+                }
+                try {
+                    // PBKDF2 takes a moment on the TV: never on the thread that serves requests.
+                    withContext(Dispatchers.Default) { Backup.seal(contents, req.passphrase, appVersion(), now) }
+                        .also { call.response.header(HttpHeaders.ContentDisposition, "attachment; filename=\"${fileName(now)}\"") }
+                } catch (e: BackupError) {
+                    return@post call.problem(statusOf(e), messageOf(e), codeOf(e))
+                }
+            } finally {
+                exporting.unlock()
+            }
             call.respondBytes(sealed, ContentType.Application.OctetStream)
         }
 
         post("/api/backup/inspect") {
-            val passphrase = call.request.headers[PASSPHRASE_HEADER]?.let { runCatching { it.decodeURLPart() }.getOrNull() }
             val stated = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
             if (stated != null && stated > Backup.MAX_FILE_BYTES) return@post call.tooLarge()
-            val bytes = readCapped(call.receiveChannel(), Backup.MAX_FILE_BYTES) ?: return@post call.tooLarge()
-            if (passphrase.isNullOrEmpty()) return@post call.problem(HttpStatusCode.BadRequest, "Type the passphrase the backup was made with.", "passphrase")
-            val opened = try {
-                withContext(Dispatchers.Default) { Backup.open(bytes, passphrase) }
-            } catch (e: BackupError) {
-                return@post call.problem(statusOf(e), messageOf(e), codeOf(e))
+            if (!inspecting.tryLock()) {
+                return@post call.problem(HttpStatusCode.Conflict, "Another file is being checked. Try again in a moment.", "busy")
             }
-            val token = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
-            synchronized(lock) { pending = Pending(token, opened, clock() + PENDING_MS) }
-            call.respond(summaryOf(opened, token))
+            try {
+                val passphrase = call.request.headers[PASSPHRASE_HEADER]?.let { runCatching { it.decodeURLPart() }.getOrNull() }
+                val bytes = readCapped(call.receiveChannel(), Backup.MAX_FILE_BYTES) ?: return@post call.tooLarge()
+                if (passphrase.isNullOrEmpty()) {
+                    return@post call.problem(HttpStatusCode.BadRequest, "Type the passphrase the backup was made with.", "passphrase")
+                }
+                val opened = try {
+                    withContext(Dispatchers.Default) { open(bytes, passphrase) }
+                } catch (e: BackupError) {
+                    return@post call.problem(statusOf(e), messageOf(e), codeOf(e))
+                }
+                val ready = when (val p = BackupContents.prepare(opened.files)) {
+                    is BackupContents.Prepared.Damaged -> return@post call.problem(HttpStatusCode.BadRequest, p.message, "damaged")
+                    is BackupContents.Prepared.Ready -> p.files
+                }
+                val counts = BackupContents.counts(ready)
+                val token = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
+                hold(Pending(token, ready, counts.hasPin, clock() + pendingMs))
+                call.respond(
+                    Summary(
+                        token = token, format = opened.info.format, appVersion = opened.info.appVersion,
+                        createdAt = opened.info.createdAtMillis, files = ready.keys.toList(),
+                        channels = counts.channels, filmChannels = counts.filmChannels, subscriptions = counts.subscriptions,
+                        filmResumePoints = counts.filmResumePoints, youtubeResumePoints = counts.youtubeResumePoints,
+                        guideMatches = counts.guideMatches, hasPin = counts.hasPin, expiresInSeconds = (pendingMs / 1000).toInt(),
+                    ),
+                )
+            } finally {
+                inspecting.unlock()
+            }
         }
 
         post("/api/backup/apply") {
             val token = call.receive<ApplyRequest>().token
-            val p = synchronized(lock) {
-                pending?.takeIf { it.token == token && token.isNotEmpty() && clock() <= it.until }?.also { pending = null }
-            } ?: return@post call.problem(HttpStatusCode.BadRequest, "This check has run out. Check the file again.", "expired")
-            val names = p.opened.files.keys
-            val pinBefore = pin().orEmpty()
-            try {
-                restoring(names) {
-                    for (slot in files) p.opened.files[slot.name]?.let { slot.restore(it) }
+            val session = PinGate.tokenOf(call.request.headers[HttpHeaders.Authorization])
+            val outcome: Any = committing.withLock {
+                // The gate let this request in; a PIN may have been set since. Check again, now.
+                if (!pin().isNullOrEmpty() && !auth.isValid(session)) return@withLock HttpStatusCode.Unauthorized
+                val p = take(token) ?: return@withLock HttpStatusCode.BadRequest
+                try {
+                    withContext(Dispatchers.IO) { journal.stage(p.files) }
+                } catch (e: Exception) {
+                    runCatching { journal.discard() }
+                    return@withLock HttpStatusCode.InternalServerError
                 }
-            } catch (e: Exception) {
-                return@post call.problem(HttpStatusCode.InternalServerError, "The TV could not save all of the backup. Check the file again.", "write")
+                // The TV is about to restart, which ends every session anyway; none outlives the import.
+                auth.reset()
+                Applied(restored = p.files.keys.toList(), signIn = if ("secrets.json" in p.files) p.hasPin else !pin().isNullOrEmpty())
             }
-            val pinAfter = pin().orEmpty()
-            val pinChanged = pinAfter != pinBefore
-            if (pinChanged) auth.reset()
-            call.respond(Applied(restored = names.toList(), signIn = pinChanged && pinAfter.isNotEmpty()))
+            when (outcome) {
+                HttpStatusCode.Unauthorized -> call.respond(HttpStatusCode.Unauthorized, ConfigServer.ErrorBody("Enter the PIN shown on the TV.", "signin"))
+                HttpStatusCode.BadRequest -> call.problem(HttpStatusCode.BadRequest, "This check has run out. Check the file again.", "expired")
+                HttpStatusCode.InternalServerError -> call.problem(HttpStatusCode.InternalServerError, "The TV could not save the backup. Nothing was changed.", "write")
+                is Applied -> {
+                    call.respond(outcome)
+                    restart()
+                }
+            }
         }
+    }
+
+    /** Keeps [p] as the one pending import, and drops its files from memory when its time is up. */
+    private fun hold(p: Pending) {
+        synchronized(lock) {
+            pending = p
+            expiry?.cancel()
+            expiry = scope.launch {
+                delay(pendingMs)
+                synchronized(lock) { if (pending === p) pending = null }
+            }
+        }
+    }
+
+    /** The pending import for [token], once: it is gone from memory after this. */
+    private fun take(token: String): Pending? = synchronized(lock) {
+        val p = pending
+        if (p == null || token.isEmpty() || p.token != token) return null
+        pending = null
+        expiry?.cancel()
+        p.takeIf { clock() <= it.until }
     }
 
     private fun fileName(now: Long): String =
@@ -170,7 +251,11 @@ class BackupRoutes(
         /** How long a checked backup waits for "Replace". */
         const val PENDING_MS = 5 * 60_000L
 
-        private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+        /**
+         * The longest passphrase export takes, in characters. Percent-encoded, a 4-byte character takes
+         * 12 bytes, so 256 of them fit easily in CIO's 8 KiB header line at import.
+         */
+        const val MAX_EXPORT_PASSPHRASE = 256
 
         /**
          * All of [body] when it is at most [max] bytes, null as soon as it is longer: it never holds
@@ -212,35 +297,6 @@ class BackupRoutes(
             is BackupError.NotABackup -> "notbackup"
             is BackupError.NewerFormat -> "newer"
             is BackupError.WrongPassphraseOrDamaged -> "wrong"
-        }
-
-        /** Counts of what [opened] holds. Each file is read leniently: one it cannot read counts as empty. */
-        fun summaryOf(opened: OpenedBackup, token: String): Summary {
-            fun text(name: String) = opened.files[name]?.decodeToString()
-            fun objectSize(name: String, field: String? = null): Int = text(name)?.let { t ->
-                runCatching {
-                    val o = json.parseToJsonElement(t).jsonObject
-                    (if (field == null) o else (o[field] as? JsonObject) ?: JsonObject(emptyMap())).size
-                }.getOrNull()
-            } ?: 0
-            val lineup = text("channels.json")?.let { runCatching { json.decodeFromString(ChannelList.serializer(), it) }.getOrNull() }
-            val subs = text("providers.json")?.let { runCatching { json.decodeFromString(ProviderList.serializer(), it) }.getOrNull() }
-            val secrets = text("secrets.json")?.let { runCatching { json.decodeFromString(SecretsStore.Secrets.serializer(), it) }.getOrNull() }
-            return Summary(
-                token = token,
-                format = opened.info.format,
-                appVersion = opened.info.appVersion,
-                createdAt = opened.info.createdAtMillis,
-                files = opened.files.keys.toList(),
-                channels = lineup?.channels?.size ?: 0,
-                filmChannels = lineup?.channels?.count { it.type == SourceType.FILMS || it.type == SourceType.SERIES } ?: 0,
-                subscriptions = subs?.providers?.size ?: 0,
-                filmResumePoints = objectSize("queue_progress.json", "byChannel"),
-                youtubeResumePoints = objectSize("youtube_playlists.json"),
-                guideMatches = objectSize("guide/overrides.json"),
-                hasPin = !secrets?.pin.isNullOrEmpty(),
-                expiresInSeconds = (PENDING_MS / 1000).toInt(),
-            )
         }
     }
 }

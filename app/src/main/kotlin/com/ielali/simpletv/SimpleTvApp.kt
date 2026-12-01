@@ -1,6 +1,18 @@
 package com.ielali.simpletv
 
+import android.app.Activity
+import android.app.AlarmManager
 import android.app.Application
+import android.app.PendingIntent
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.os.Process
+import android.os.SystemClock
+import com.ielali.simpletv.boot.RestartReceiver
+import com.ielali.simpletv.data.RestoreJournal
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import android.content.Context
 import android.net.wifi.WifiManager
 import android.util.Log
@@ -32,8 +44,6 @@ import com.ielali.simpletv.tv.TvController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import com.ielali.simpletv.data.AppSettings
 
 class SimpleTvApp : Application() {
 
@@ -107,25 +117,60 @@ class SimpleTvApp : Application() {
 
     private var configServer: ConfigServer? = null
 
+    /** The activity in front, if Telly's is: a restore restarts its task from there. */
+    @Volatile private var resumed: java.lang.ref.WeakReference<Activity>? = null
+
     /**
-     * After an import wrote its files (each store already reads its new file, and the TV follows the
-     * lineup by itself): turn the guard on or off as the backup says, drop YouTube's token for the old
-     * sign-in, and fetch the subscriptions' lists, the guide and the film checks again, as saving
-     * subscriptions does. Caches stay as they are; these refreshes replace them.
+     * After "Replace" staged an import (ADR-037): ends this process so the next start puts the backup in
+     * place before anything reads the files. With Telly's screen in front, its task is restarted from
+     * the activity (a foreground start, allowed in both flavours), so the screen comes straight back.
+     * Otherwise (the YouTube app in front, or the TV asleep) an alarm a second later wakes Telly's own
+     * receiver, which starts the process, and with it the page and, in sideload, the guard; whatever
+     * was in front stays there. The short delay lets the page's answer leave first.
      */
-    suspend fun afterRestore(restored: Set<String>, settingsBefore: AppSettings) {
-        val now = settings.current()
-        if (now.guardEnabled != settingsBefore.guardEnabled) guard.apply(now.guardEnabled)
-        if ("secrets.json" in restored) ytSuggestions.forgetSession()
-        if ("providers.json" in restored) providers.current().providers.forEach { catalog.refreshAsync(it.id) }
+    fun restartForRestore() {
         appScope.launch {
-            runCatching { guide.refresh(force = true) }
-            runCatching { meta.checkChannels() }
+            delay(RESTART_DELAY_MS)
+            val activity = resumed?.get()?.takeIf { !it.isFinishing }
+            if (activity != null) {
+                runCatching { activity.startActivity(Intent.makeRestartActivityTask(activity.componentName)) }
+                    .onFailure { scheduleRestart() }
+            } else {
+                scheduleRestart()
+            }
+            Process.killProcess(Process.myPid())
+        }
+    }
+
+    private fun scheduleRestart() {
+        val am = getSystemService(AlarmManager::class.java) ?: return
+        val pi = PendingIntent.getBroadcast(
+            this, 0, Intent(this, RestartReceiver::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val at = SystemClock.elapsedRealtime() + 1_000L
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms()) {
+            am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
+        } else {
+            am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
         }
     }
 
     override fun onCreate() {
         super.onCreate()
+        // An import staged before the restart goes in place first, before any store reads its file.
+        runCatching { RestoreJournal(filesDir).complete() }
+            .onSuccess { if (it.isNotEmpty()) Log.i("SimpleTvBackup", "Restored ${it.size} files from a backup") }
+            .onFailure { Log.e("SimpleTvBackup", "Could not finish a restore", it) }
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityResumed(activity: Activity) { resumed = java.lang.ref.WeakReference(activity) }
+            override fun onActivityPaused(activity: Activity) { if (resumed?.get() === activity) resumed = null }
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
         channels = ChannelRepository(this)
         settings = SettingsRepository(this)
         providers = ProviderRepository(this)
@@ -158,5 +203,10 @@ class SimpleTvApp : Application() {
             (getSystemService(Context.WIFI_SERVICE) as WifiManager).createMulticastLock("telly-name").apply { setReferenceCounted(false); acquire() }
         }.getOrNull()
         localName.start()
+    }
+
+    private companion object {
+        /** Long enough for the page's answer to "Replace" to leave the TV. */
+        const val RESTART_DELAY_MS = 800L
     }
 }

@@ -5,13 +5,17 @@ import com.ielali.simpletv.data.Backup
 import com.ielali.simpletv.data.Channel
 import com.ielali.simpletv.data.ChannelList
 import com.ielali.simpletv.data.JsonStore
+import com.ielali.simpletv.data.OpenedBackup
 import com.ielali.simpletv.data.PlaylistMode
 import com.ielali.simpletv.data.PlaylistSpec
 import com.ielali.simpletv.data.Provider
 import com.ielali.simpletv.data.ProviderKind
 import com.ielali.simpletv.data.ProviderList
+import com.ielali.simpletv.data.QueuePlayback
+import com.ielali.simpletv.data.RestoreJournal
 import com.ielali.simpletv.data.SecretsStore
 import com.ielali.simpletv.data.SourceType
+import com.ielali.simpletv.data.YouTubeProgress
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
@@ -21,19 +25,20 @@ import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.writeFully
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -46,10 +51,14 @@ import java.net.URL
 import java.net.URLEncoder
 import java.nio.file.Files
 import java.util.TimeZone
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /**
  * Export and import end to end (ADR-037): a real config-server engine with the PIN gate in front of
- * the backup routes, and the household's stores on files in a temporary directory.
+ * the backup routes, and the household's stores on files in a temporary directory. "Replace" only
+ * stages the backup for the next start; [RestoreJournal.complete] stands in for that start.
  */
 class BackupRoutesTest {
 
@@ -64,8 +73,11 @@ class BackupRoutesTest {
     private val channels = JsonStore(File(dir, "channels.json"), ChannelList.serializer()) { ChannelList() }
     private val providers = JsonStore(File(dir, "providers.json"), ProviderList.serializer()) { ProviderList() }
     private val settings = JsonStore(File(dir, "settings.json"), AppSettings.serializer()) { AppSettings() }
-    private val queue = JsonStore(File(dir, "queue_progress.json"), JsonObject.serializer()) { JsonObject(emptyMap()) }
-    private val ytPlaylists = JsonStore(File(dir, "youtube_playlists.json"), JsonObject.serializer()) { JsonObject(emptyMap()) }
+    private val queue = JsonStore(File(dir, "queue_progress.json"), QueuePlayback.ProgressFile.serializer()) { QueuePlayback.ProgressFile() }
+    private val ytPlaylists = JsonStore(
+        File(dir, "youtube_playlists.json"),
+        MapSerializer(String.serializer(), YouTubeProgress.Spot.serializer()),
+    ) { emptyMap() }
     private val secrets = JsonStore(File(dir, "secrets.json"), SecretsStore.Secrets.serializer()) { SecretsStore.Secrets() }
     private val overrides = JsonStore(
         File(dir, "guide/overrides.json").also { it.parentFile.mkdirs() },
@@ -83,19 +95,29 @@ class BackupRoutesTest {
     )
 
     private val auth = PinAuth()
-    private var now = 1_764_547_200_000L // 2025-12-01T00:00:00Z
-    private val restoredNames = mutableListOf<Set<String>>()
-    private val routes = BackupRoutes(
+    private val journal = RestoreJournal(dir)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    @Volatile private var now = 1_764_547_200_000L // 2025-12-01T00:00:00Z
+    @Volatile private var restarts = 0
+    private val engines = ArrayList<ApplicationEngine>()
+    private var port = 0
+
+    private fun routes(
+        pendingMs: Long = BackupRoutes.PENDING_MS,
+        open: (ByteArray, String) -> OpenedBackup = Backup::open,
+    ) = BackupRoutes(
         files = slots,
         pin = { secrets.current().pin },
         auth = auth,
         appVersion = { "0.1.130" },
-        restoring = { names, write -> write(); restoredNames += names },
+        journal = journal,
+        restart = { restarts++ },
+        scope = scope,
         clock = { now },
         zone = TimeZone.getTimeZone("Australia/Sydney"),
+        pendingMs = pendingMs,
+        open = open,
     )
-    private lateinit var engine: ApplicationEngine
-    private var port = 0
 
     private val passphrase = "correct horse battery"
     private val providerPassword = "pa55-word-xyz"
@@ -108,20 +130,25 @@ class BackupRoutesTest {
     private val provider = Provider(id = "p1", name = "Sub", kind = ProviderKind.XTREAM, url = "http://$streamHost", username = "alice", password = providerPassword)
 
     @Before
-    fun start() {
-        engine = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
+    fun start() = serve(routes())
+
+    /** Serves [r] behind the gate, as ConfigServer does (or, for one test, without it), and points [ask] at it. */
+    private fun serve(r: BackupRoutes, gate: Boolean = true) {
+        val engine = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }) }
             routing {
-                pinGate(auth) { !secrets.current().pin.isNullOrEmpty() }
-                with(routes) { install() }
+                if (gate) pinGate(auth) { !secrets.current().pin.isNullOrEmpty() }
+                with(r) { install() }
             }
         }.start(wait = false)
+        engines += engine
         port = runBlocking { engine.resolvedConnectors().first().port }
     }
 
     @After
     fun stop() {
-        engine.stop(100, 500)
+        engines.forEach { it.stop(100, 500) }
+        scope.cancel()
         dir.deleteRecursively()
     }
 
@@ -150,8 +177,10 @@ class BackupRoutesTest {
         return Answer(status, c.contentType, c.getHeaderField("Content-Disposition"), bytes).also { c.disconnect() }
     }
 
+    private fun quote(s: String) = Json.encodeToString(String.serializer(), s)
+
     private fun export(pass: String, confirm: String = pass, token: String? = null) =
-        ask("POST", "/api/backup/export", """{"passphrase":${Json.encodeToString(String.serializer(), pass)},"confirm":${Json.encodeToString(String.serializer(), confirm)}}""".toByteArray(), token = token)
+        ask("POST", "/api/backup/export", """{"passphrase":${quote(pass)},"confirm":${quote(confirm)}}""".toByteArray(), token = token)
 
     private fun encode(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
@@ -168,7 +197,7 @@ class BackupRoutesTest {
         channels.replace(ChannelList(channels = listOf(live, yt, films, series)))
         providers.replace(ProviderList(providers = listOf(provider)))
         settings.replace(AppSettings(guardEnabled = false))
-        queue.replace(json.decodeFromString(JsonObject.serializer(), """{"byChannel":{"c3":{"itemId":"9","positionMs":1000}}}"""))
+        queue.replace(QueuePlayback.ProgressFile(mapOf("c3" to QueuePlayback.Progress("9", 1000))))
         secrets.replace(SecretsStore.Secrets(pin = pin, tmdbKey = "tmdb-key-123", ytRefreshToken = "refresh-tok-456"))
         overrides.replace(mapOf("c1" to "bbc.uk|BBC", "c2" to ""))
         // youtube_playlists.json is left out: this TV never played a YouTube playlist.
@@ -190,6 +219,8 @@ class BackupRoutesTest {
         )
     }
 
+    private fun liveFiles() = Backup.FILES.associateWith { File(dir, it).takeIf(File::exists)?.readText() }
+
     // ---- Export ----
 
     @Test
@@ -208,7 +239,7 @@ class BackupRoutesTest {
     }
 
     @Test
-    fun `export refuses a passphrase typed differently, too short or blank`() {
+    fun `export refuses a passphrase typed differently, too short, blank or too long`() {
         setUpTv(pin = "1234")
         val session = auth.issue()
         val mismatch = export(passphrase, "$passphrase!", session)
@@ -221,6 +252,9 @@ class BackupRoutesTest {
         assertEquals(400, blank.status)
         assertTrue(error(blank), error(blank).contains("spaces"))
         assertEquals(400, export("", token = session).status)
+        val long = export("🔑".repeat(257), token = session)
+        assertEquals(400, long.status)
+        assertTrue(error(long), error(long).contains("256"))
     }
 
     @Test
@@ -237,6 +271,28 @@ class BackupRoutesTest {
         val expected = Backup.FILES - "youtube_playlists.json"
         assertEquals(expected, opened.files.keys.toList())
         for (name in expected) assertArrayEquals(name, File(dir, name).readBytes(), opened.files.getValue(name))
+    }
+
+    @Test
+    fun `export refuses to copy a damaged file, which would wipe the lineup on import`() {
+        setUpTv(pin = "1234")
+        File(dir, "channels.json").writeText("{\"channels\":[{\"broken")
+        val a = export(passphrase, token = auth.issue())
+        assertEquals(500, a.status)
+        assertTrue(error(a), error(a).contains("channel list"))
+    }
+
+    @Test
+    fun `the longest passphrase export allows round-trips through inspect`() {
+        setUpTv(pin = "1234")
+        val session = auth.issue()
+        // 256 four-byte characters: 3 KB once percent-encoded, inside CIO's 8 KB header line.
+        val longest = "🔑".repeat(256)
+        val file = export(longest, token = session)
+        assertEquals(200, file.status)
+        val a = inspect(file.body, longest, session)
+        assertEquals(a.text, 200, a.status)
+        assertEquals(4, summary(a).channels)
     }
 
     // ---- Inspect ----
@@ -275,6 +331,64 @@ class BackupRoutesTest {
     }
 
     @Test
+    fun `inspect refuses a backup with a file its store cannot read`() {
+        val cases = mapOf(
+            "channels.json" to "a damaged channel list",
+            "providers.json" to "a damaged subscription list",
+            "settings.json" to "damaged settings",
+            "queue_progress.json" to "damaged film and series places",
+            "youtube_playlists.json" to "damaged YouTube playlist places",
+            "secrets.json" to "damaged keys",
+            "guide/overrides.json" to "damaged guide matches",
+        )
+        for ((name, what) in cases) {
+            val a = inspect(backupOf(sampleBackup + (name to "[1, 2, ")))
+            assertEquals(name, 400, a.status)
+            assertEquals(name, "This backup contains $what.", error(a))
+        }
+        // A lineup entry without its required fields is damage too, not an empty lineup.
+        assertEquals(400, inspect(backupOf(sampleBackup + ("channels.json" to """{"channels":[{"name":"x"}]}"""))).status)
+        // Not JSON at all.
+        assertEquals("This backup contains damaged keys.", error(inspect(backupOf(sampleBackup + ("secrets.json" to "PIN=4321")))))
+        // A PIN the page could never have set.
+        val badPin = inspect(backupOf(sampleBackup + ("secrets.json" to """{"pin":"abc"}""")))
+        assertEquals(400, badPin.status)
+        assertEquals("This backup contains damaged keys.", error(badPin))
+        assertFalse(journal.pending())
+    }
+
+    @Test
+    fun `an import keeps the rules an edit on the page keeps`() {
+        val files = sampleBackup + mapOf(
+            "settings.json" to """{"previewMinutes":99999,"guardPausedUntil":9999999999999,"guideSources":["ftp://x","https://a","https://a"],"catalogRefreshTime":"99:99"}""",
+            "channels.json" to """{"channels":[{"id":"","number":0,"name":"Tom &amp; Jerry","url":" http://x "},{"id":"b","number":0,"name":"","url":"u"}]}""",
+            "providers.json" to """{"providers":[{"id":"p","name":"  ","url":" http://h ","password":"pw"}]}""",
+            "secrets.json" to """{"pin":""}""",
+        )
+        val a = inspect(backupOf(files))
+        assertEquals(a.text, 200, a.status)
+        assertFalse(summary(a).hasPin)
+        assertEquals(200, apply(summary(a).token).status)
+        journal.complete()
+
+        val st = JsonStore(File(dir, "settings.json"), AppSettings.serializer()) { AppSettings() }.current()
+        assertEquals(AppSettings.MAX_PREVIEW_MINUTES, st.previewMinutes)
+        assertEquals(0L, st.guardPausedUntil)
+        assertEquals(listOf("https://a"), st.guideSources)
+        val lineup = JsonStore(File(dir, "channels.json"), ChannelList.serializer()) { ChannelList() }.current().channels
+        assertEquals(listOf(1, 2), lineup.map { it.number })
+        assertTrue(lineup.all { it.id.isNotBlank() })
+        assertEquals("Tom & Jerry", lineup[0].name)
+        assertEquals("http://x", lineup[0].url)
+        assertEquals("Channel 2", lineup[1].name)
+        val subs = JsonStore(File(dir, "providers.json"), ProviderList.serializer()) { ProviderList() }.current().providers
+        assertEquals("Provider", subs.single().name)
+        assertEquals("http://h", subs.single().url)
+        assertEquals("pw", subs.single().password)
+        assertEquals(null, JsonStore(File(dir, "secrets.json"), SecretsStore.Secrets.serializer()) { SecretsStore.Secrets() }.current().pin)
+    }
+
+    @Test
     fun `inspect says what is wrong with a file`() {
         val file = backupOf(sampleBackup)
         val wrong = inspect(file, "wrong horse battery")
@@ -289,6 +403,35 @@ class BackupRoutesTest {
         assertTrue(error(newer), error(newer).contains("update this TV first"))
         val noPass = inspect(file, "")
         assertEquals(400, noPass.status)
+    }
+
+    @Test
+    fun `one file is checked at a time`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        serve(routes(open = { b, p -> entered.countDown(); release.await(10, TimeUnit.SECONDS); Backup.open(b, p) }))
+        var first: Answer? = null
+        val t = thread { first = inspect(backupOf(sampleBackup)) }
+        assertTrue(entered.await(10, TimeUnit.SECONDS))
+        val second = inspect(backupOf(sampleBackup))
+        assertEquals(409, second.status)
+        assertTrue(error(second), error(second).contains("Another file is being checked"))
+        release.countDown()
+        t.join(10_000)
+        assertEquals(200, first!!.status)
+        // Free again afterwards.
+        assertEquals(200, inspect(backupOf(sampleBackup)).status)
+    }
+
+    @Test
+    fun `a checked backup is dropped from memory when its time is up`() {
+        val r = routes(pendingMs = 300)
+        serve(r)
+        assertEquals(200, inspect(backupOf(sampleBackup)).status)
+        assertTrue(r.hasPending())
+        val deadline = System.currentTimeMillis() + 5_000
+        while (r.hasPending() && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertFalse(r.hasPending())
     }
 
     @Test
@@ -332,7 +475,7 @@ class BackupRoutesTest {
             // Some systems reset the connection before the answer is read; readCapped's own test holds the cap.
             if (head != null) assertTrue(head, head.startsWith("HTTP/1.1 413"))
         }
-        // Still answering afterwards.
+        // Still answering afterwards, and free for the next check.
         assertEquals(400, inspect("x".toByteArray()).status)
     }
 
@@ -358,63 +501,58 @@ class BackupRoutesTest {
     // ---- Apply ----
 
     @Test
-    fun `apply replaces the files the backup has and leaves the rest and the caches alone`() {
+    fun `apply stages the backup, restarts, and the next start puts it in place`() {
         setUpTv(pin = "1234")
         val session = auth.issue()
         val ytBefore = """{"c9":{"index":1}}"""
-        runBlocking { ytPlaylists.backup("youtube_playlists.json").restore(ytBefore.toByteArray()) }
+        File(dir, "youtube_playlists.json").writeText(ytBefore)
         File(dir, "catalog").mkdirs(); File(dir, "catalog/catalog_p1.json").writeText("cached catalog")
         File(dir, "preview_checks.json").writeText("cached checks")
         File(dir, "guide/src_x.json").writeText("cached guide")
         val files = sampleBackup - "youtube_playlists.json"
         val token = summary(inspect(backupOf(files), token = session)).token
+        val before = liveFiles()
 
         val a = apply(token, session)
         assertEquals(200, a.status)
-        assertTrue(applied(a).ok)
-        for ((name, text) in files) assertEquals(name, text, File(dir, name).readText())
+        val done = applied(a)
+        assertTrue(done.ok)
+        assertTrue(done.signIn)
+        assertEquals(files.keys, done.restored.toSet())
+        assertEquals(1, restarts)
+        // Nothing live has changed yet: the running app could only write the old state back.
+        assertEquals(before, liveFiles())
+        assertTrue(journal.pending())
+        // The page's session is gone; the TV is about to restart in any case.
+        assertFalse(auth.isValid(session))
+
+        // The next start, before any store opens its file.
+        journal.complete()
+        // Each file as the store reads it now: the backup's values.
+        fun <T> stored(name: String, ser: kotlinx.serialization.KSerializer<T>, default: T) = JsonStore(File(dir, name), ser) { default }.current()
+        fun <T> sent(name: String, ser: kotlinx.serialization.KSerializer<T>) = json.decodeFromString(ser, files.getValue(name))
+        assertEquals(sent("channels.json", ChannelList.serializer()), stored("channels.json", ChannelList.serializer(), ChannelList()))
+        assertEquals(sent("providers.json", ProviderList.serializer()), stored("providers.json", ProviderList.serializer(), ProviderList()))
+        assertEquals(sent("settings.json", AppSettings.serializer()), stored("settings.json", AppSettings.serializer(), AppSettings()))
+        assertEquals(sent("queue_progress.json", QueuePlayback.ProgressFile.serializer()), stored("queue_progress.json", QueuePlayback.ProgressFile.serializer(), QueuePlayback.ProgressFile()))
+        assertEquals(sent("secrets.json", SecretsStore.Secrets.serializer()), stored("secrets.json", SecretsStore.Secrets.serializer(), SecretsStore.Secrets()))
+        val matches = MapSerializer(String.serializer(), String.serializer())
+        assertEquals(sent("guide/overrides.json", matches), stored("guide/overrides.json", matches, emptyMap()))
         assertEquals(ytBefore, File(dir, "youtube_playlists.json").readText())
         assertEquals("cached catalog", File(dir, "catalog/catalog_p1.json").readText())
         assertEquals("cached checks", File(dir, "preview_checks.json").readText())
         assertEquals("cached guide", File(dir, "guide/src_x.json").readText())
-        // No temporary files left beside them.
-        assertTrue(dir.walk().none { it.name.endsWith(".tmp") })
-        assertEquals(listOf(files.keys), restoredNames)
+        assertFalse(File(dir, RestoreJournal.STAGING).exists())
+        val reopened = JsonStore(File(dir, "channels.json"), ChannelList.serializer()) { ChannelList() }
+        assertEquals(4, reopened.current().channels.size)
     }
 
     @Test
-    fun `after apply the running stores hold the backup`() {
-        setUpTv(pin = "1234")
-        val session = auth.issue()
-        val imported = ChannelList(channels = listOf(live.copy(id = "n1", number = 7, name = "Imported")))
-        val files = mapOf(
-            "channels.json" to json.encodeToString(ChannelList.serializer(), imported),
-            "settings.json" to """{"guardEnabled":true,"previewMinutes":5}""",
-            "secrets.json" to """{"pin":"1234","tmdbKey":"new-key"}""",
-        )
-        val token = summary(inspect(backupOf(files), token = session)).token
-        assertEquals(200, apply(token, session).status)
-        assertEquals(listOf("Imported"), channels.current().channels.map { it.name })
-        assertEquals(listOf("Imported"), channels.value.value.channels.map { it.name })
-        assertEquals(5, settings.current().previewMinutes)
-        assertTrue(settings.current().guardEnabled)
-        assertEquals("new-key", secrets.current().tmdbKey)
-        // The PIN did not change: the page stays signed in.
-        assertFalse(applied(apply(summary(inspect(backupOf(files), token = session)).token, session)).signIn)
-        assertTrue(auth.isValid(session))
-    }
-
-    @Test
-    fun `a new PIN in the backup signs everyone out`() {
-        setUpTv(pin = "1234")
-        val session = auth.issue()
-        val token = summary(inspect(backupOf(sampleBackup), token = session)).token
-        val a = apply(token, session)
+    fun `without a PIN before or after, the page need not sign in`() {
+        val token = summary(inspect(backupOf(mapOf("settings.json" to """{"previewMinutes":5}""")))).token
+        val a = apply(token)
         assertEquals(200, a.status)
-        assertTrue(applied(a).signIn)
-        assertEquals("4321", secrets.current().pin)
-        assertFalse(auth.isValid(session))
-        assertEquals(401, inspect(backupOf(sampleBackup), token = session).status)
+        assertFalse(applied(a).signIn)
     }
 
     @Test
@@ -433,7 +571,7 @@ class BackupRoutesTest {
         val late = summary(inspect(backupOf(files))).token
         now += 5 * 60_000L + 1
         assertEquals(400, apply(late).status)
-        assertEquals(9, settings.current().previewMinutes)
+        assertEquals(1, restarts)
     }
 
     @Test
@@ -442,17 +580,20 @@ class BackupRoutesTest {
         val newer = summary(inspect(backupOf(mapOf("settings.json" to """{"previewMinutes":2}""")))).token
         assertEquals(400, apply(older).status)
         assertEquals(200, apply(newer).status)
-        assertEquals(2, settings.current().previewMinutes)
+        journal.complete()
+        assertTrue(File(dir, "settings.json").readText().contains("2"))
     }
 
     @Test
     fun `a bad file leaves everything as it was`() {
         setUpTv(pin = null)
-        val before = Backup.FILES.associateWith { File(dir, it).takeIf(File::exists)?.readText() }
+        val before = liveFiles()
         assertEquals(400, inspect(backupOf(sampleBackup), "wrong horse battery").status)
         assertEquals(400, inspect("TELLYBAK".toByteArray() + ByteArray(80)).status)
-        assertEquals(before, Backup.FILES.associateWith { File(dir, it).takeIf(File::exists)?.readText() })
-        assertTrue(restoredNames.isEmpty())
+        assertEquals(400, inspect(backupOf(sampleBackup + ("secrets.json" to "{"))).status)
+        assertEquals(before, liveFiles())
+        assertFalse(journal.pending())
+        assertEquals(0, restarts)
     }
 
     // ---- Who may import ----
@@ -464,8 +605,8 @@ class BackupRoutesTest {
         val a = apply(token)
         assertEquals(200, a.status)
         assertTrue(applied(a).signIn)
-        assertEquals(4, channels.current().channels.size)
-        assertEquals(401, inspect(backupOf(sampleBackup)).status)
+        journal.complete()
+        assertTrue(File(dir, "secrets.json").readText().contains("4321"))
     }
 
     @Test
@@ -474,7 +615,25 @@ class BackupRoutesTest {
         assertEquals(401, inspect(backupOf(sampleBackup)).status)
         val token = summary(inspect(backupOf(sampleBackup), token = auth.issue())).token
         assertEquals(401, apply(token).status)
-        assertNotNull(channels.current())
-        assertEquals("1234", secrets.current().pin)
+        assertFalse(journal.pending())
+        assertEquals(0, restarts)
+    }
+
+    @Test
+    fun `apply checks the sign-in again when it commits`() {
+        // Checked on a TV with no PIN; then a PIN is set (from another phone) before "Replace". The
+        // gate let the request in a moment ago; the commit itself must still refuse it. Served
+        // without the gate here, so only the commit's own check stands.
+        setUpTv(pin = null)
+        serve(routes(), gate = false)
+        val token = summary(inspect(backupOf(sampleBackup))).token
+        runBlocking { secrets.update { it.copy(pin = "5555") } }
+        val refused = apply(token)
+        assertEquals(401, refused.status)
+        assertFalse(journal.pending())
+        assertEquals(0, restarts)
+        // The same check, signed in, goes through.
+        assertEquals(200, apply(token, auth.issue()).status)
+        assertTrue(journal.pending())
     }
 }

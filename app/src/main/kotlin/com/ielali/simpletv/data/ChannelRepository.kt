@@ -44,17 +44,13 @@ class ChannelRepository(context: Context) {
     suspend fun removeProvider(providerId: String): ChannelList =
         change { l -> l.copy(channels = l.channels.filterNot { it.providerId == providerId }) }
 
-    /** channels.json in a backup (ADR-037). A restore reaches the TV at once through [channels]. */
+    /** channels.json in a backup (ADR-037). */
     val backup: BackedUpFile = object : BackedUpFile {
         override val name = "channels.json"
         override suspend fun snapshot(): ByteArray? = mutex.withLock { withContext(Dispatchers.IO) { file.takeIf { it.isFile }?.readBytes() } }
-        override suspend fun restore(bytes: ByteArray) = mutex.withLock {
-            withContext(Dispatchers.IO) { AtomicWrite.write(file, bytes) }
-            _channels.value = load()
-        }
     }
 
-    /** Reads, changes and writes the list as one step, so two changes (or a restore) never undo each other. */
+    /** Reads, changes and writes the list as one step, so two changes never undo each other. */
     private suspend fun change(edit: (ChannelList) -> ChannelList): ChannelList = mutex.withLock {
         val normalised = normalise(edit(_channels.value))
         withContext(Dispatchers.IO) { AtomicWrite.write(file, json.encodeToString(normalised).toByteArray()) }
@@ -62,27 +58,33 @@ class ChannelRepository(context: Context) {
         normalised
     }
 
-    private fun normalise(list: ChannelList): ChannelList {
-        val seen = HashSet<Int>()
-        val fixed = list.channels
-            .sortedBy { it.number }
-            .map { c ->
-                var n = c.number.coerceAtLeast(1)
-                while (!seen.add(n)) n++
-                c.copy(
-                    id = c.id.ifBlank { UUID.randomUUID().toString() },
-                    number = n,
-                    name = TextClean.name(c.name).ifBlank { "Channel $n" },
-                    url = c.url.trim(),
-                )
-            }
-        return ChannelList(version = 1, channels = fixed)
-    }
-
     private fun load(): ChannelList = runCatching {
         if (file.exists()) json.decodeFromString<ChannelList>(file.readText()) else ChannelList()
     }.getOrElse { ChannelList() }.let { l ->
         // Lineups saved before names were tidied ("Tom &amp; Jerry") read correctly straight away.
         l.copy(channels = l.channels.map { c -> c.copy(name = TextClean.name(c.name).ifBlank { c.name }) })
+    }
+
+    companion object {
+        /**
+         * The lineup as it is saved: numbers unique and at least 1, ids filled in, names tidied. A restored
+         * backup goes through it too (BackupContents), so an import keeps the same rules as an edit.
+         */
+        fun normalise(list: ChannelList): ChannelList {
+            val seen = HashSet<Int>()
+            val fixed = list.channels
+                .sortedBy { it.number }
+                .map { c ->
+                    var n = c.number.coerceAtLeast(1)
+                    while (!seen.add(n)) n++
+                    c.copy(
+                        id = c.id.ifBlank { UUID.randomUUID().toString() },
+                        number = n,
+                        name = TextClean.name(c.name).ifBlank { "Channel $n" },
+                        url = c.url.trim(),
+                    )
+                }
+            return ChannelList(version = 1, channels = fixed)
+        }
     }
 }

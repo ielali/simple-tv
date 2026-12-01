@@ -11,6 +11,7 @@ import com.ielali.simpletv.data.PreviewChecks
 import com.ielali.simpletv.data.PreviewSessions
 import com.ielali.simpletv.data.ProviderImport
 import com.ielali.simpletv.data.ProviderLoader
+import com.ielali.simpletv.data.RestoreJournal
 import com.ielali.simpletv.data.SettingsMerge
 import com.ielali.simpletv.data.playsOnSimpleTv
 import com.ielali.simpletv.guard.KeyLog
@@ -92,9 +93,8 @@ class ConfigServer(
     private var tvWatch: Job? = null
 
     /**
-     * Export and import (ADR-037). An import is applied in place: each store writes its file and reads
-     * it at once, and [SimpleTvApp.afterRestore] refreshes what follows from them, so the TV keeps
-     * playing and no restart is needed.
+     * Export and import (ADR-037). "Replace" stages the backup and restarts Telly; the next start puts
+     * it in place before any store reads its file ([SimpleTvApp.onCreate]).
      */
     private val backup = BackupRoutes(
         files = listOf(
@@ -104,11 +104,9 @@ class ConfigServer(
         pin = { app.secrets.current().pin },
         auth = auth,
         appVersion = ::appVersion,
-        restoring = { names, write ->
-            val before = settingsRepo.current()
-            write()
-            app.afterRestore(names, before)
-        },
+        journal = RestoreJournal(appContext.filesDir),
+        restart = { app.restartForRestore() },
+        scope = app.appScope,
     )
 
     @Serializable
