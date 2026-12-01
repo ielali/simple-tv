@@ -146,8 +146,10 @@ app/src/main/kotlin/com/ielali/simpletv/
   data/XtreamApi.kt       player_api.php URLs and lenient JSON parsing (account, categories, streams)
   data/FetchErrors.kt     Caregiver-readable failure messages; redact() strips credentials
   data/HttpFetcher.kt     HTTP GET that returns status codes instead of throwing
-  data/JsonStore.kt       Generic one-file JSON persistence with a StateFlow, written atomically; BackedUpFile
-                          (a household file in a backup: read, or restored and reread at once), AtomicWrite
+  data/JsonStore.kt       Generic one-file JSON persistence with a StateFlow, written atomically, changes
+                          under one lock; BackedUpFile (a household file read for an export), AtomicWrite
+  data/RestoreJournal.kt  An imported backup staged with a marker, put in place at the next start before
+                          any store opens its file; finishes an interrupted restore (ADR-037)
   data/SettingsRepository.kt settings.json persistence
   data/M3uParser.kt       IPTV playlist import
   config/ConfigServer.kt  Ktor CIO server on :8080 (:8081 debug): web UI, PIN sign-in, status, settings, guard
@@ -162,9 +164,12 @@ app/src/main/kotlin/com/ielali/simpletv/
   data/PreviewChecks.kt   What each preview showed about its channel (worked, failed, not for
                           browsers), kept in preview_checks.json for the lists' marks
   config/PinAuth.kt       PIN rules: 4-6 digits, 5 tries then 5-minute lock, in-memory sessions
-  config/PinGate.kt       The sign-in gate in front of /api (no-store, session token once a PIN is set)
+  config/PinGate.kt       The sign-in gate on the routing tree: judges the matched route, so encoded or
+                          doubled-slash spellings of /api routes meet it too (no-store, session once a PIN is set)
   config/BackupRoutes.kt  Export, inspect and apply of the backup file (ADR-037): PIN-only export,
-                          capped upload, counts-only summary, restore in place
+                          capped upload, one check at a time, counts-only summary, staged restore + restart
+  config/BackupContents.kt Pure: a backup's files read and cleaned with each store's rules; summary counts
+  boot/RestartReceiver.kt Woken by an alarm to start Telly again after a restore restarted it in the background
   data/Catalog*.kt        Cached catalogs, refresh service and schedule, queries, lineup flags
   data/PlaylistQueue.kt   Film/series queue rules (pure); data/QueuePlayback.kt plays and resumes
   data/SecretsStore.kt    Page PIN, YouTube key and TMDB key, never returned by the API

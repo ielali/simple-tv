@@ -101,7 +101,8 @@ Decision: adopt that approach, rewritten in Kotlin with these changes:
   reach Google TV settings, for example to fix Wi-Fi, without a computer.
 - A key log and per-key block list on the config page replace adb logcat for the remote audit.
 - `tools/tv-admin.sh` refuses to disable protected packages and re-enables the stock home if it finds
-  it disabled.
+  it disabled. It also refuses any list entry that is not a plain package name (dotted letters,
+  digits, underscores): entries reach `adb shell`, whose remote sh would read quotes or `;`.
 Not adopted: their launcher UI, HDMI input switching (Realtek TV sets only), targetSdk 29, and
 direct-boot awareness (it would start Simple TV before credential storage unlocks).
 
@@ -235,6 +236,9 @@ Decision:
 - Optional PIN (`config/PinAuth.kt`): 4 to 6 digits, 5 wrong tries lock sign-in for 5 minutes, random
   session tokens kept in memory (signed out when the TV restarts) and sent as `Authorization: Bearer`.
   With a PIN set every `/api/*` route except `GET /api/auth` and `POST /api/auth/login` needs a token.
+  The gate (`config/PinGate.kt`) sits on the routing tree and judges the route Ktor matched, not the
+  raw path: Ktor decodes each segment and skips empty ones before matching, so `/%61pi/erase` and
+  `//api/erase` reach `/api/erase` and must meet the gate too (found in M1's review).
   The PIN shows on the TV's own settings overlay (MENU), so whoever is in the room can sign in.
 - Error messages are plain words and never contain an address.
 
@@ -1307,23 +1311,48 @@ Applying an import (replace everything, after a summary, #4 Q4) is slice 4's job
   page uses `encodeURIComponent`), reads at most `Backup.MAX_FILE_BYTES` (413 from a larger
   `Content-Length` before reading, or as soon as the body passes the cap), opens it and answers
   counts only: lineup and film channels, subscriptions, resume points, guide matches, whether it
-  has a PIN. The opened files wait in memory for 5 minutes under a random one-time token, one import
-  at a time. `POST /api/backup/apply {"token"}` replaces every file the backup has and leaves the
+  has a PIN. The cleaned files wait in memory for 5 minutes under a random one-time token, one
+  import at a time, and are dropped when the time is up, when another check replaces them, or once
+  applied. `POST /api/backup/apply {"token"}` replaces every file the backup has and leaves the
   others. Not adopted: multipart (Ktor's reader buffers parts before a cap can apply).
+- **One at a time.** One export and one check run at once (409 otherwise): each holds up to a whole
+  backup in memory and runs PBKDF2 on a 1 GB dongle.
+- **Passphrase at export: at most 256 characters**, below the format's 1,024. At import the
+  passphrase travels percent-encoded in a header, 12 bytes for a 4-byte character, and CIO refuses
+  header lines over 8 KiB; 256 such characters (3 KB) fit with room to spare. Import still takes
+  anything the format allows that fits.
 - **Export needs a PIN**, even though the page is otherwise open without one (403 "Set a PIN first"):
   the file carries every subscription's password and key, and with no PIN anyone on the Wi-Fi could
   take them away sealed with a passphrase of their choosing. **Import does not**, while no PIN is
   set: a fresh install (the move to the release key) has none, and the rest of the page is open
-  then too. With a PIN set both need the session, as every route does.
-- **Applied in place, not by restarting.** Each store writes its file (temporary file, fsync, rename)
-  and reads it back under the same lock its own changes take (`BackedUpFile.restore`), so a
-  progress save racing the import cannot write the old state back. Every reader holds the stores'
-  StateFlows or reads them on demand, so the TV follows at once: `TvController` reconciles the new
-  lineup and never goes blank (S4), and `SimpleTvApp.afterRestore` turns the guard on or off as the
-  backup says, drops YouTube's in-memory token, and refreshes the subscriptions' lists, the guide
-  and the film checks as saving a subscription does. A changed PIN signs every page out (the page
-  then asks for the backup's PIN). Caches are left alone; the refreshes replace them. This is what
-  #4 planned to do by restarting the process; restarting was not adopted because bringing Telly back
-  in front needs a background activity start, which the `play` build has no exemption for, and a
-  TV left on the Google TV home, or on a black screen, after "Replace" is what A2 and S4 forbid. Restoring in place is also what
-  the route tests can check.
+  then too. With a PIN set both need the session, as every route does, and apply checks again as it
+  commits, under the commit's lock, in case a PIN was set after the gate let the request in.
+- **Contents are checked and cleaned** (`BackupContents`). A store falls back to empty on a file it
+  cannot read, so a damaged file would silently wipe that part of the TV: inspect refuses a backup
+  with any file its store's serializer cannot read ("This backup contains a damaged channel list"),
+  and export refuses to copy a file the TV itself cannot read. Each file then goes through the rules
+  of a normal save (the lineup's numbering, `SettingsMerge.sanitize`, a PIN of 4 to 6 digits or none,
+  a subscription's trimmed name and address) and is staged as Telly writes it, not as it came. A
+  guard pause is not restored. Keys a newer Telly added to a file are dropped (same format only).
+- **Applied at the next start, by restarting.** Apply writes the cleaned files into
+  `restore-pending/` (each synced), then renames a marker listing them into place, and restarts
+  Telly. `SimpleTvApp.onCreate` runs `RestoreJournal.complete()` before any store is created: each
+  staged file is renamed over its target, then the marker and the staging go. A crash while staging
+  leaves no marker, and the staging is thrown away; a crash between renames leaves the marker, and
+  the next start finishes. No running code can write old state back over the import (the player's
+  resume points, a queued guard pause, a catalog or YouTube token refresh were all able to before),
+  and every page session ends with the process. Caches stay as they are and refresh as usual.
+  - **The restart.** With Telly's screen in front, its task is restarted from the activity
+    (`Intent.makeRestartActivityTask`, a foreground start allowed in both flavours), then the process
+    exits. Otherwise (the YouTube app in front, the TV asleep) an alarm a second later wakes Telly's
+    own unexported `RestartReceiver`, which starts the process and with it the page and, in
+    sideload, the guard; what was in front stays in front. The alarm is exact where Android allows
+    it without a permission (below 12); from 12 it may come a little late. The page's answer leaves
+    before the exit (800 ms); the page then waits for the TV and reloads, asking for the PIN if
+    there is one.
+  - Not adopted: reloading each store in place (first tried in this slice). It could not be made
+    reliable: anything running could write old state back after the import, and a failure between
+    files left half a restore.
+- **Declined:** encrypting the page's traffic for the upload. Plain HTTP on the home network is the
+  page's trust model (ADR-015): the PIN and the subscription forms already travel the same way, and
+  the backup itself is sealed.

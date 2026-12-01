@@ -109,7 +109,8 @@ Move such a TV once:
 4. Install the release `simple-tv.apk` (`adb install simple-tv.apk`).
 5. **Import** the backup on the new install's config page: Settings, Backup, "Choose the backup
    file", its passphrase, "Check file", then "Replace everything on this TV". The page then asks for
-   the backup's PIN. The TV switches to the restored lineup at once, without a restart.
+   the backup's PIN. Telly restarts on the TV to put the backup in place (a few seconds), and the
+   page comes back by itself.
 6. `TV_HOST=<tv-ip> tools/tv-admin.sh guard-on`
 
 The config page header shows the installed build number.
