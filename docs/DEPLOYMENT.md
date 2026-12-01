@@ -113,6 +113,14 @@ Move such a TV once:
    seconds) and the page comes back by itself; otherwise the backup takes effect the next time Telly
    is opened.
 6. `TV_HOST=<tv-ip> tools/tv-admin.sh guard-on`
+7. **Remember YouTube's account screen again** if the TV has YouTube channels. The guard's picture of
+   "Who's watching?" is not in the backup, so until then a YouTube channel can stop on that screen.
+   Tune to a YouTube channel, leave the screen up, then on the page: Home guard, YouTube account
+   screen, "Remember this screen".
+
+Not in the backup either, and back on their own: the catalogs and guide (downloaded again within
+minutes; about 1.5 min for 22 MB of catalogs on the Kogan) and the last channel watched (the TV
+starts on the first one).
 
 The config page header shows the installed build number.
 
