@@ -245,7 +245,7 @@ class HomeGuardService : AccessibilityService() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return // pressing OK needs Android 13
         val launchAt = GuardState.externalLaunchedAt
         if (launchAt == samplerLaunch && samplerJob?.isActive == true) return
-        val reference = (application as SimpleTvApp).pickerReference.current().fingerprint ?: return
+        val reference = ((application as SimpleTvApp).guard as HomeGuard).pickerReference.current().fingerprint ?: return
         samplerLaunch = launchAt
         samplerJob?.cancel()
         samplerJob = scope.launch {

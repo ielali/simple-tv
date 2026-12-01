@@ -101,8 +101,8 @@ home screen instead, and `tv-admin.sh` refuses to disable it.
 ```bash
 # On the TV: Settings > Device Preferences > About > tap "Build" 7x, then enable USB/Network debugging
 adb connect <tv-ip>:5555
-./gradlew assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleSideloadDebug   # the sideload build carries the home guard
+adb install -r app/build/outputs/apk/sideload/debug/app-sideload-debug.apk
 adb shell am start -n com.ielali.simpletv/.MainActivity
 ```
 

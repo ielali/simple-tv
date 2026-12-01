@@ -31,6 +31,18 @@ android {
         }
     }
 
+    // ADR-033: sideload carries the home guard (an accessibility service and WRITE_SECURE_SETTINGS,
+    // granted over adb); play leaves both out. Everything else is shared through src/main.
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("sideload") {
+            dimension = "distribution"
+        }
+        create("play") {
+            dimension = "distribution"
+        }
+    }
+
     buildTypes {
         debug {
             signingConfig = signingConfigs.getByName("shared")
@@ -55,6 +67,10 @@ android {
 
     sourceSets["main"].kotlin.srcDirs("src/main/kotlin")
     sourceSets["test"].kotlin.srcDirs("src/test/kotlin")
+    for (flavour in listOf("sideload", "play")) {
+        sourceSets[flavour].kotlin.srcDirs("src/$flavour/kotlin")
+        sourceSets["test" + flavour.replaceFirstChar { it.uppercase() }].kotlin.srcDirs("src/test${flavour.replaceFirstChar { it.uppercase() }}/kotlin")
+    }
 
     packaging {
         resources.excludes += setOf(

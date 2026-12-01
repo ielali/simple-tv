@@ -30,7 +30,7 @@ Telly was called Simple TV. The package (`com.ielali.simpletv`), the repository 
 Requires JDK 17+ and the Android SDK (platform 35).
 
 ```bash
-./gradlew testDebugUnitTest assembleDebug
+./gradlew testSideloadDebugUnitTest testPlayDebugUnitTest assembleSideloadDebug assemblePlayDebug
 ```
 
 CI builds the debug APK on every push to `main` and attaches it to the workflow run.

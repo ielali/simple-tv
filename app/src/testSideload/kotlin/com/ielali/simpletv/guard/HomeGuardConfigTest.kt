@@ -9,7 +9,7 @@ class HomeGuardConfigTest {
 
     @Test
     fun `accessibility xml watches the policy packages`() {
-        val xml = File("src/main/res/xml/home_guard_service.xml").readText()
+        val xml = File("src/sideload/res/xml/home_guard_service.xml").readText()
         val listed = Regex("""android:packageNames="([^"]*)"""").find(xml)!!.groupValues[1].split(',').map { it.trim() }.toSet()
         assertEquals(HomeGuardPolicy.WATCHED_PACKAGES, listed)
     }
