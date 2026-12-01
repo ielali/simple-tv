@@ -1,5 +1,6 @@
 package com.ielali.simpletv
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlarmManager
 import android.app.Application
@@ -142,6 +143,9 @@ class SimpleTvApp : Application() {
         }
     }
 
+    // Exact only where it needs no permission (below Android 12) or the TV granted it; otherwise an
+    // inexact alarm, which Android delivers a few seconds late on a TV that is awake.
+    @SuppressLint("MissingPermission")
     private fun scheduleRestart() {
         val am = getSystemService(AlarmManager::class.java) ?: return
         val pi = PendingIntent.getBroadcast(

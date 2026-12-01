@@ -1347,7 +1347,7 @@ Applying an import (replace everything, after a summary, #4 Q4) is slice 4's job
     exits. Otherwise (the YouTube app in front, the TV asleep) an alarm a second later wakes Telly's
     own unexported `RestartReceiver`, which starts the process and with it the page and, in
     sideload, the guard; what was in front stays in front. The alarm is exact where Android allows
-    it without a permission (below 12); from 12 it may come a little late. The page's answer leaves
+    it without a permission (below 12); from 12 it is inexact, which Android delivers a few seconds late on a TV that is awake (later in deep sleep, when nobody is watching). The page's answer leaves
     before the exit (800 ms); the page then waits for the TV and reloads, asking for the PIN if
     there is one.
   - Not adopted: reloading each store in place (first tried in this slice). It could not be made
