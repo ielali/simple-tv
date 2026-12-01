@@ -114,9 +114,11 @@ is_protected() {
   return 1
 }
 
+# One package per line: CRs, comments and surrounding spaces or tabs removed, blank lines dropped.
+# Never fails on an empty list (grep would, and set -e would then exit without a word).
 read_list() {
   [ -f "$1" ] || die "list not found: $1"
-  grep -vE '^\s*(#|$)' "$1" | sed -E 's/[[:space:]]+#.*$//; s/[[:space:]]+$//'
+  tr -d '\r' < "$1" | sed -E 's/#.*$//; s/^[[:space:]]+//; s/[[:space:]]+$//; /^$/d'
 }
 
 # Reads a list once into LIST_PACKAGES and refuses it if it names a protected package (A5). Callers
@@ -179,6 +181,8 @@ cmd_guard_on() {
   heal_stock_home
   tv pm grant "$APP" android.permission.WRITE_SECURE_SETTINGS
   if [ "$APP" = "$RELEASE_APP" ]; then
+    # The debug app must not put its guard back by itself either (fails harmlessly if not installed).
+    tv pm revoke "$DEBUG_APP" android.permission.WRITE_SECURE_SETTINGS >/dev/null 2>&1 || true
     rest="$(services_without "$current" "$GUARD" "$DEBUG_GUARD")"
   else
     rest="$(services_without_guard "$current")"
@@ -257,6 +261,7 @@ cmd_debloat() {
   local list="${1:?usage: $0 debloat <list>}" pkg
   load_list "$list"
   connect
+  [ "${#LIST_PACKAGES[@]}" -gt 0 ] || echo "nothing to disable in $list"
   for pkg in ${LIST_PACKAGES[@]+"${LIST_PACKAGES[@]}"}; do
     local result; result="$(tv pm disable-user --user 0 "$pkg" 2>&1 || true)"
     if contains_text "$result" "new state: disabled"; then

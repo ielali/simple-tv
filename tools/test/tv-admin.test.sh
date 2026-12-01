@@ -114,6 +114,8 @@ grep -c "settings put\|pm grant\|am start" "$LOG" >/dev/null && fail "debug guar
 echo "com.other/.Svc:$DEBUG_GUARD" > "$STATE"; : > "$LOG"
 "$ROOT/tools/tv-admin.sh" guard-on >/dev/null
 grep -q "settings put secure enabled_accessibility_services com.other/.Svc:$GUARD\$" "$LOG" || fail "release guard-on removes debug guard"
+grep -q "pm revoke com.ielali.simpletv.debug android.permission.WRITE_SECURE_SETTINGS" "$LOG" \
+  || fail "release guard-on revokes the debug app's self-repair"
 
 # CONFIG_PORT still overrides the page's port
 echo "com.other/.Svc" > "$STATE"; : > "$LOG"
@@ -141,6 +143,28 @@ printf 'com.netflix.ninja\n' > "$WORK/tampered.txt"
 TAMPER="$WORK/tampered.txt" "$ROOT/tools/tv-admin.sh" debloat "$WORK/tampered.txt" >/dev/null
 grep "disable-user" "$LOG" | grep -c launcherx >/dev/null && fail "debloat re-read a changed list and disabled the stock home"
 [ "$(grep -c 'pm disable-user' "$LOG")" = "1" ] || fail "debloat should disable the one checked package"
+
+# entries are trimmed before the protected check: indented or CRLF lines cannot sneak the stock home in
+printf '  com.google.android.apps.tv.launcherx\n' > "$WORK/indented.txt"
+printf '\tcom.google.android.apps.tv.launcherx\t# tab\n' > "$WORK/tabbed.txt"
+printf 'com.google.android.apps.tv.launcherx\r\n' > "$WORK/crlf.txt"
+for list in indented tabbed crlf; do
+  : > "$LOG"
+  if "$ROOT/tools/tv-admin.sh" debloat "$WORK/$list.txt" >/dev/null 2>&1; then fail "$list protected entry accepted"; fi
+  grep -c "pm disable-user" "$LOG" >/dev/null && fail "$list list disabled something"
+done
+printf '   com.netflix.ninja  \r\n' > "$WORK/spaced.txt"; : > "$LOG"
+"$ROOT/tools/tv-admin.sh" debloat "$WORK/spaced.txt" >/dev/null
+grep -q "pm disable-user --user 0 com.netflix.ninja\$" "$LOG" || fail "spaced entry not trimmed before disabling"
+
+# an empty or comment-only list is a no-op that still checks the stock home
+for content in "" "# nothing yet\n\n"; do
+  printf "$content" > "$WORK/empty.txt"; echo "package:com.google.android.apps.tv.launcherx" > "$DISABLED"; : > "$LOG"
+  out="$("$ROOT/tools/tv-admin.sh" debloat "$WORK/empty.txt" 2>&1)" || fail "empty list failed: $out"
+  [[ "$out" == *"nothing to disable"* ]] || fail "empty list said nothing: $out"
+  grep -q "pm enable com.google.android.apps.tv.launcherx" "$LOG" || fail "empty list skipped the stock-home check"
+done
+: > "$DISABLED"
 
 # install reads the APK's package and refuses the other build's
 printf "package: name='com.ielali.simpletv' versionCode='5'\n" > "$WORK/release.apk"
