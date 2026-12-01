@@ -36,9 +36,10 @@ LG sets run webOS. Two routes:
 Every push to `main` publishes the newest release build as the GitHub pre-release named **latest**,
 with two files: `simple-tv.apk`, the `sideload` build with the home guard (the file keeps Telly's
 former name, Simple TV), and `telly-play.apk`, the `play` build without it (ADR-033). Releases do not
-expire. The repository is private, so download them while signed in to GitHub. To rebuild without a
+expire, and anyone can download them from the repository's Releases page. To rebuild without a
 code change: Actions tab, Android CI, Run workflow. Every CI run also keeps its APKs as artifacts for
-14 days: `simple-tv-debug-apk` and `telly-play-debug-apk`, and, when it could sign them,
+14 days (downloading an artifact needs a GitHub sign-in): `simple-tv-debug-apk`,
+`telly-play-debug-apk` and the one-off `simple-tv-move-apk`, and, when it signed and checked them,
 `simple-tv-release-apk` and `telly-play-release-apk`.
 
 ### Two packages, two keys
@@ -53,6 +54,12 @@ own channels and settings, and its page on another port and name so the two neve
 device already answers to the name, the TV takes `telly-2.local` (or `telly-debug-2.local`) instead.
 Each release APK installs over the previous release and keeps everything; each debug APK over the
 previous debug one.
+
+**The release app wins.** With both on one TV, only the release app comes up after a boot or an
+update; the debug app stays down until opened by hand. `tools/tv-admin.sh --debug guard-on` refuses
+while the release app's guard is on (run `tools/tv-admin.sh guard-off` first), and the release
+`guard-on` turns the debug guard off. `tools/tv-admin.sh install` reads the APK's package and refuses
+one that does not match `--debug` (or its absence).
 
 **Where the release key lives.** The keystore (PKCS12) and its passwords are GitHub Actions secrets
 of this repository: `RELEASE_KEYSTORE_B64` (the keystore in base64), `RELEASE_STORE_PASSWORD`,
@@ -71,13 +78,18 @@ request), release builds are simply unsigned; to sign one locally, set the same 
 Builds before M1 were all debug builds signed with the shared debug key, but installed as
 `com.ielali.simpletv`. A release APK cannot install over such an install: Android refuses with a
 signature mismatch (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`), and uninstalling deletes the channels,
-subscriptions and PIN. Move such a TV once:
+subscriptions and PIN. Neither can a new debug build, which is now `com.ielali.simpletv.debug`.
 
-1. **Export** a backup from the config page (the Backup card, added in M1's export and import slice).
-2. `adb uninstall com.ielali.simpletv`
-3. Install the release `simple-tv.apk` (`adb install simple-tv.apk`).
-4. **Import** the backup on the new install's config page.
-5. `TV_HOST=<tv-ip> tools/tv-admin.sh guard-on`
+The one-off **move** build (`./gradlew assembleSideloadMove`, CI artifact `simple-tv-move-apk`) is
+that old package, signed with the shared debug key, labelled Telly and on port 8080, so it updates
+such a TV in place and keeps its data. It exists only to export. Move such a TV once:
+
+1. `adb install -r app-sideload-move.apk` over the current app (keeps everything).
+2. **Export** a backup from the config page (the Backup card, added in M1's export and import slice).
+3. `adb uninstall com.ielali.simpletv`
+4. Install the release `simple-tv.apk` (`adb install simple-tv.apk`).
+5. **Import** the backup on the new install's config page.
+6. `TV_HOST=<tv-ip> tools/tv-admin.sh guard-on`
 
 The config page header shows the installed build number.
 
