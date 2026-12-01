@@ -1250,23 +1250,33 @@ Decision:
   | 8 | 1 | format version, 1 |
   | 9 | 1 | key derivation, 1 = PBKDF2-HMAC-SHA256 |
   | 10 | 4 | iteration count, big-endian, 600,000 |
-  | 14 | 1 | salt length, 16 |
+  | 14 | 1 | salt length: exactly 16 in format 1 |
   | 15 | 16 | salt, random |
   | 31 | 12 | AES-GCM nonce, random |
   | 43 | rest | AES-256-GCM ciphertext with the 16-byte tag appended |
 
-  Bytes 0 to 42 (the header) are GCM's additional authenticated data, so a changed version or
+  Format 1's header is always 43 bytes. Bytes 0 to 42 are GCM's additional authenticated data, so a changed version or
   iteration count fails like any other changed byte. The key is 32 bytes of PBKDF2 over the
-  passphrase's UTF-8 bytes (no trimming, no Unicode normalisation) and the salt. The plaintext is a
+  passphrase's UTF-8 bytes (no trimming, no Unicode normalisation) and the salt; a passphrase
+  over 64 UTF-8 bytes is first replaced by its SHA-256, exactly as HMAC itself would (RFC 2104), so
+  the result is standard PBKDF2 but Android 7's `Mac` does not rehash the key every round. The plaintext is a
   UTF-8 JSON manifest: `{"format":1,"appVersion":"…","createdAt":<epoch millis>,"files":{"channels.json":"<base64>",…}}`,
   standard Base64 with padding, files in `Backup.FILES` order.
+- **Size**: a backup is at most 16 MiB (`Backup.MAX_FILE_BYTES`). Real ones are far smaller: a
+  lineup entry is a few hundred bytes of JSON, so even 5,000 channels and every other file come to
+  a few MB after Base64's third. `open` refuses a larger input before reading anything else, and
+  `seal` refuses to write one; slice 4 caps the upload with the same constant before buffering it,
+  so the 1 GB dongle never holds a huge body.
 - **Reading**: no `TELLYBAK` is "not a Telly backup"; a version above the reader's is "made by a
-  newer Telly"; an iteration count outside 100,000 to 2,000,000 (a little over three times today's 600,000), an unknown key derivation, a
-  short salt or a cut header are refused before any key is derived (a doctored count cannot stall
-  the TV); a failed tag is "wrong passphrase, or the file is damaged", since GCM cannot tell the two
-  apart. A format number inside the manifest above the reader's is also "newer".
-- **Passphrase**: at least 10 characters, counted in Unicode code points (an emoji or an Arabic
-  letter is one) without trimming, and not only whitespace; typed twice at export and never stored
+  newer Telly"; an iteration count outside 100,000 to 2,000,000 (a little over three times today's
+  600,000), an unknown key derivation, a salt that is not 16 bytes, a cut header, or a passphrase
+  that seal would have refused (too long, or malformed) are refused before any key is derived (a
+  doctored count cannot stall the TV); a failed tag is "wrong passphrase, or the file is damaged",
+  since GCM cannot tell the two apart. The manifest's `format` must equal the header's version;
+  anything else, missing included, is damage.
+- **Passphrase**: 10 to 1,024 characters, counted in Unicode code points (an emoji or an Arabic
+  letter is one) without trimming, not only whitespace, and well-formed (an unpaired UTF-16
+  surrogate has no UTF-8 form and would silently become `?`); typed twice at export and never stored
   (#4, Q3). Losing it loses the file. It is not Unicode-normalised (there is no normaliser in
   common Kotlin), so the same words typed on another keyboard could give different bytes: the
   page warns to type the passphrase the same way, on the same kind of device, at import.
@@ -1275,7 +1285,7 @@ Decision:
   while `javax.crypto.Mac` HmacSHA256 and `Cipher` AES/GCM exist on every supported Android. It
   takes about 80 ms on a laptop JVM; the Kogan will be slower, and #20's device check times an
   export.
-- **Crypto behind `expect`** (`BackupCrypto`, `HmacSha256`): `javax.crypto` and `SecureRandom` on
+- **Crypto behind `expect`** (`BackupCrypto`, `hmacSha256`): `javax.crypto` and `SecureRandom` on
   Android. On Apple, HMAC (okio) and `SecRandomCopyBytes` work, so the header checks and PBKDF2
   run in the common tests there; AES-GCM is not in Apple's public C crypto, so sealing and opening
   throw until the Apple app passes CryptoKit in from Swift (backlog).

@@ -39,6 +39,15 @@ object Backup {
     /** At least this many characters (Unicode code points, not trimmed) in a passphrase. */
     const val MIN_PASSPHRASE_LENGTH = 10
 
+    /** At most this many characters (code points) in a passphrase, so a pasted book cannot slow the key derivation. */
+    const val MAX_PASSPHRASE_LENGTH = 1024
+
+    /**
+     * The largest backup file written or read: 16 MiB. Real ones are far smaller (a lineup of a few
+     * thousand channels is a few hundred KB); slice 4 caps the upload with it before buffering.
+     */
+    const val MAX_FILE_BYTES = 16 * 1024 * 1024
+
     /** PBKDF2-HMAC-SHA256 rounds written at export: OWASP's 2023 figure. */
     const val ITERATIONS = 600_000
 
@@ -71,6 +80,20 @@ object Backup {
         return n
     }
 
+    /** False when [s] has an unpaired UTF-16 surrogate, which UTF-8 cannot encode (it would become `?`). */
+    internal fun isWellFormed(s: String): Boolean {
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            when {
+                c.isHighSurrogate() -> if (i + 1 < s.length && s[i + 1].isLowSurrogate()) i++ else return false
+                c.isLowSurrogate() -> return false
+            }
+            i++
+        }
+        return true
+    }
+
     // ---- Below: the format itself, with its randomness and key derivation open to tests. ----
 
     internal const val MAGIC = "TELLYBAK"
@@ -79,6 +102,9 @@ object Backup {
     internal const val NONCE_BYTES = 12
     internal const val TAG_BYTES = 16
     internal const val KEY_BYTES = 32
+
+    /** Format 1's header: magic, version, KDF, count, salt length, a 16-byte salt and the nonce. */
+    internal const val HEADER_BYTES = 8 + 1 + 1 + 4 + 1 + SALT_BYTES + NONCE_BYTES
 
     internal class Params(
         val iterations: Int = ITERATIONS,
@@ -136,7 +162,7 @@ object Backup {
 
     @Serializable
     internal class Manifest(
-        val format: Int,
+        val format: Int = 0,
         val appVersion: String = "",
         val createdAt: Long = 0,
         val files: Map<String, String> = emptyMap(),
@@ -161,8 +187,12 @@ object Backup {
 
     /** Seals any manifest text; tests use it to write manifests this version would not. */
     internal fun sealPlaintext(plaintext: ByteArray, passphrase: String, params: Params): ByteArray {
-        if (passphraseLength(passphrase) < MIN_PASSPHRASE_LENGTH) throw BackupError.TooShortPassphrase(MIN_PASSPHRASE_LENGTH)
+        if (!isWellFormed(passphrase)) throw BackupError.MalformedPassphrase()
+        val length = passphraseLength(passphrase)
+        if (length < MIN_PASSPHRASE_LENGTH) throw BackupError.TooShortPassphrase(MIN_PASSPHRASE_LENGTH)
+        if (length > MAX_PASSPHRASE_LENGTH) throw BackupError.TooLongPassphrase(MAX_PASSPHRASE_LENGTH)
         if (passphrase.all { it.isWhitespace() }) throw BackupError.BlankPassphrase()
+        if (HEADER_BYTES.toLong() + plaintext.size + TAG_BYTES > MAX_FILE_BYTES) throw BackupError.TooLarge(MAX_FILE_BYTES)
         val salt = params.random(SALT_BYTES)
         val nonce = params.random(NONCE_BYTES)
         val header = Header(FORMAT, KDF_PBKDF2_SHA256, params.iterations.toLong(), salt, nonce).encode()
@@ -171,12 +201,17 @@ object Backup {
     }
 
     internal fun open(bytes: ByteArray, passphrase: String, params: Params): OpenedBackup {
+        if (bytes.size > MAX_FILE_BYTES) throw BackupError.TooLarge(MAX_FILE_BYTES)
         val header = Header.decode(bytes)
         if (header.kdf != KDF_PBKDF2_SHA256) throw BackupError.WrongPassphraseOrDamaged()
         if (header.iterations !in params.allowedIterations.first.toLong()..params.allowedIterations.last.toLong()) {
             throw BackupError.WrongPassphraseOrDamaged()
         }
-        if (header.salt.size < SALT_BYTES || bytes.size < header.size + TAG_BYTES) throw BackupError.WrongPassphraseOrDamaged()
+        if (header.salt.size != SALT_BYTES || bytes.size < header.size + TAG_BYTES) throw BackupError.WrongPassphraseOrDamaged()
+        // A passphrase seal would refuse cannot have made this file; no need to derive a key to say so.
+        if (!isWellFormed(passphrase) || passphraseLength(passphrase) > MAX_PASSPHRASE_LENGTH) {
+            throw BackupError.WrongPassphraseOrDamaged()
+        }
         val aad = bytes.copyOfRange(0, header.size)
         val key = params.derive(passphrase.encodeToByteArray(), header.salt, header.iterations.toInt())
         val plaintext = BackupCrypto.aesGcmOpen(key, header.nonce, aad, bytes.copyOfRange(header.size, bytes.size))
@@ -187,7 +222,8 @@ object Backup {
         } catch (e: Exception) {
             throw BackupError.WrongPassphraseOrDamaged()
         }
-        if (manifest.format > FORMAT) throw BackupError.NewerFormat(manifest.format)
+        // The manifest repeats the header's version; anything else is a writer's bug.
+        if (manifest.format != header.version) throw BackupError.WrongPassphraseOrDamaged()
         val files = LinkedHashMap<String, ByteArray>()
         for (name in FILES) {
             val data = manifest.files[name] ?: continue
@@ -210,6 +246,15 @@ sealed class BackupError(message: String) : Exception(message) {
 
     /** The passphrase is only spaces or other whitespace, however long. */
     class BlankPassphrase : BackupError("The passphrase cannot be only spaces")
+
+    /** The passphrase has more than [maximum] characters. */
+    class TooLongPassphrase(val maximum: Int) : BackupError("The passphrase can have at most $maximum characters")
+
+    /** The passphrase has a broken character (an unpaired UTF-16 surrogate), which has no UTF-8 form. */
+    class MalformedPassphrase : BackupError("The passphrase has a character that cannot be stored")
+
+    /** The file is over [Backup.MAX_FILE_BYTES]: too big to write, or too big to be a Telly backup. */
+    class TooLarge(val maximum: Int) : BackupError("A backup can be at most ${maximum / (1024 * 1024)} MB")
 
     /** Not a Telly backup at all: the file does not start with `TELLYBAK`. */
     class NotABackup : BackupError("Not a Telly backup")

@@ -1,5 +1,7 @@
 package com.ielali.simpletv.data
 
+import okio.ByteString.Companion.toByteString
+
 /**
  * The platform crypto a backup needs (ADR-037). Android uses `javax.crypto`; Apple's AES-GCM waits
  * for the Apple app, which reaches CryptoKit from Swift (backlog). Plain functions behind it, not
@@ -41,10 +43,14 @@ internal expect fun platformRandomBytes(size: Int): ByteArray
  */
 internal object Pbkdf2 {
     private const val H_LEN = 32
+    private const val SHA256_BLOCK = 64
 
     fun hmacSha256(password: ByteArray, salt: ByteArray, iterations: Int, keyLength: Int): ByteArray {
         require(iterations >= 1 && keyLength >= 1)
-        val prf = hmacSha256(password)
+        // HMAC replaces a key longer than its 64-byte block by the key's SHA-256 (RFC 2104). Doing it
+        // once here gives the same result, where Android 7's Mac would redo it every round.
+        val key = if (password.size > SHA256_BLOCK) password.toByteString().sha256().toByteArray() else password
+        val prf = hmacSha256(key)
         val out = ByteArray(keyLength)
         val u = ByteArray(H_LEN)
         val t = ByteArray(H_LEN)

@@ -71,7 +71,10 @@ class BackupFormatTest {
     fun `a broken header is damage`() {
         assertFailsWith<BackupError.WrongPassphraseOrDamaged> { open(file(header(version = 0))) }
         assertFailsWith<BackupError.WrongPassphraseOrDamaged> { open(file(header(kdf = 2))) }
-        assertFailsWith<BackupError.WrongPassphraseOrDamaged> { open(file(header(salt = ByteArray(4)))) }
+        // Format 1's salt is exactly 16 bytes, so its header is exactly 43.
+        for (n in listOf(0, 4, 15, 17, 32, 255)) {
+            assertFailsWith<BackupError.WrongPassphraseOrDamaged>("salt $n") { open(file(header(salt = ByteArray(n)))) }
+        }
         assertFailsWith<BackupError.WrongPassphraseOrDamaged> { open("TELLYBAK".encodeToByteArray() + byteArrayOf(1)) }
         // Header complete but no room for the tag.
         assertFailsWith<BackupError.WrongPassphraseOrDamaged> { open(header() + ByteArray(15)) }
@@ -108,6 +111,51 @@ class BackupFormatTest {
         assertEquals(10, Backup.passphraseLength(" abc  def "))
     }
 
+    /** Draws nothing and derives nothing: every refusal below must come first. */
+    private val untouched = Backup.Params(random = { fail("drew random bytes") }, derive = { _, _, _ -> fail("derived a key") })
+
+    @Test
+    fun `a file over the size cap is refused before anything else`() {
+        assertEquals(16 * 1024 * 1024, Backup.MAX_FILE_BYTES)
+        val big = file() + ByteArray(Backup.MAX_FILE_BYTES - file().size + 1)
+        assertFailsWith<BackupError.TooLarge> { open(big) }
+        // Not even the magic is read.
+        assertFailsWith<BackupError.TooLarge> { open(ByteArray(Backup.MAX_FILE_BYTES + 1)) }
+    }
+
+    @Test
+    fun `a backup that would pass the size cap is not sealed`() {
+        // Base64 grows 3 bytes to 4, so 12 MiB of files is over 16 MiB sealed.
+        val files = mapOf("channels.json" to ByteArray(12 * 1024 * 1024))
+        assertFailsWith<BackupError.TooLarge> { Backup.seal(files, "a long passphrase", "1.0", 0, untouched) }
+    }
+
+    @Test
+    fun `a passphrase over 1024 code points is refused`() {
+        val long = "a".repeat(1025)
+        val e = assertFailsWith<BackupError.TooLongPassphrase> { Backup.seal(emptyMap(), long, "1.0", 0, untouched) }
+        assertEquals(1024, e.maximum)
+        assertFailsWith<BackupError.TooLongPassphrase> { Backup.seal(emptyMap(), "😀".repeat(1025), "1.0", 0, untouched) }
+        // Opening treats it as a wrong passphrase, without deriving.
+        assertFailsWith<BackupError.WrongPassphraseOrDamaged> { Backup.open(file(), long, noDerive) }
+    }
+
+    @Test
+    fun `a passphrase with an unpaired surrogate is refused`() {
+        val broken = listOf("abcdefghij\uD83D", "\uDE00abcdefghij", "abcde\uDE00\uD83Dfghij", "abcdefghij\uD83Dk")
+        for (p in broken) {
+            assertFailsWith<BackupError.MalformedPassphrase>(p) { Backup.seal(emptyMap(), p, "1.0", 0, untouched) }
+            assertFailsWith<BackupError.WrongPassphraseOrDamaged>(p) { Backup.open(file(), p, noDerive) }
+        }
+    }
+
+    @Test
+    fun `PBKDF2 hashes a password longer than 64 bytes once as HMAC would`() {
+        // Python: hashlib.pbkdf2_hmac("sha256", b"a" * 65, b"salt", 2, 32), and with the password's SHA-256.
+        val expected = "9f3e73a7a18ef815e92cfde43cccc37df2e505e2e62cad65b1ccd33521fc680d"
+        assertEquals(expected, Portable.hex(Pbkdf2.hmacSha256("a".repeat(65).encodeToByteArray(), "salt".encodeToByteArray(), 2, 32)))
+    }
+
     @Test
     fun `passphrases are counted in code points`() {
         assertEquals(0, Backup.passphraseLength(""))
@@ -120,7 +168,7 @@ class BackupFormatTest {
 
     @Test
     fun `a short passphrase is refused before anything random is drawn`() {
-        val params = Backup.Params(random = { fail("drew random bytes") }, derive = { _, _, _ -> fail("derived a key") })
+        val params = untouched
         for (p in listOf("", "123456789", "😀".repeat(9), "         ", "كلمةسرقصي")) {
             val e = assertFailsWith<BackupError.TooShortPassphrase>(p) {
                 Backup.seal(emptyMap(), p, "1.0", 0, params)

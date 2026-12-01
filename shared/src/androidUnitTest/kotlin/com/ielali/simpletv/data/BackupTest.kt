@@ -62,6 +62,25 @@ class BackupTest {
     }
 
     @Test
+    fun `PBKDF2 with passwords longer than a SHA-256 block matches the JVM`() {
+        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+        val salt = "telly salt 16 by".encodeToByteArray()
+        for (n in listOf(63, 64, 65, 200, 1000)) {
+            val password = String(CharArray(n) { 'a' + it % 26 })
+            val expected = factory.generateSecret(PBEKeySpec(password.toCharArray(), salt, 500, 256)).encoded
+            assertEquals(Portable.hex(expected), Portable.hex(Pbkdf2.hmacSha256(password.encodeToByteArray(), salt, 500, 32)), "$n")
+        }
+    }
+
+    @Test
+    fun `a 1024 code point passphrase round trips`() {
+        val p = "كلمة سر 😀 ".repeat(102) + "كلمة" // 1024 code points, 1126 chars, 1946 UTF-8 bytes
+        assertEquals(1024, Backup.passphraseLength(p))
+        val opened = Backup.open(Backup.seal(everyFile, p, "1", 0, quick), p, quick)
+        assertEquals(everyFile.size, opened.files.size)
+    }
+
+    @Test
     fun `PBKDF2 with 600000 rounds takes this long on the JVM`() {
         val start = System.nanoTime()
         Pbkdf2.hmacSha256(pass.encodeToByteArray(), ByteArray(16), Backup.ITERATIONS, 32)
@@ -152,9 +171,13 @@ class BackupTest {
     }
 
     @Test
-    fun `a newer format inside the manifest is refused`() {
-        val bytes = Backup.sealPlaintext("""{"format":2,"files":{}}""".encodeToByteArray(), pass, quick)
-        assertEquals(2, assertFailsWith<BackupError.NewerFormat> { Backup.open(bytes, pass, quick) }.version)
+    fun `a manifest format other than the header's is damage`() {
+        for (format in listOf(0, 2, -1)) {
+            val bytes = Backup.sealPlaintext("""{"format":$format,"files":{}}""".encodeToByteArray(), pass, quick)
+            assertFailsWith<BackupError.WrongPassphraseOrDamaged>("$format") { Backup.open(bytes, pass, quick) }
+        }
+        val missing = Backup.sealPlaintext("""{"files":{}}""".encodeToByteArray(), pass, quick)
+        assertFailsWith<BackupError.WrongPassphraseOrDamaged> { Backup.open(missing, pass, quick) }
     }
 
     @Test
@@ -180,11 +203,16 @@ class BackupTest {
             for (flip in intArrayOf(0x01, 0x80)) {
                 val changed = bytes.copyOf()
                 changed[i] = (changed[i].toInt() xor flip).toByte()
-                try {
-                    val opened = Backup.open(changed, pass, quick)
-                    fail("byte $i xor $flip opened: ${opened.files.keys}")
-                } catch (e: BackupError) {
-                    // Any refusal will do; a wrong result would not.
+                if (i >= HEADER_BYTES) {
+                    // Ciphertext and tag: only the tag check can catch it.
+                    assertFailsWith<BackupError.WrongPassphraseOrDamaged>("byte $i xor $flip") { Backup.open(changed, pass, quick) }
+                } else {
+                    try {
+                        val opened = Backup.open(changed, pass, quick)
+                        fail("byte $i xor $flip opened: ${opened.files.keys}")
+                    } catch (e: BackupError) {
+                        // In the header any refusal will do (not a backup, newer, damaged); a wrong result would not.
+                    }
                 }
             }
         }
@@ -237,6 +265,8 @@ class BackupTest {
     }
 
     private companion object {
+        const val HEADER_BYTES = 43
+
         const val KNOWN =
             "54454c4c5942414b0101000927c010000102030405060708090a0b0c0d0e0fa0a1a2a3a4a5a6a7a8a9aaab4b3b159650" +
             "2fb942605d855e464f520ef2eb76d00713ec22d4cb3252826f4e7db9893fef600ae6fdf1c32071ebbecd3f2fd80dd362" +
