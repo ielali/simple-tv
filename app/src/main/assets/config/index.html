@@ -3073,6 +3073,10 @@ screens.settings = (() => {
       return `<section class="card col g12" id="backupCard"><h2 class="sec">Backup</h2>
         <div class="f g12" role="status"><span class="spin"></span><div>Restoring… the TV restarts Telly. This page comes back when it is ready.</div></div></section>`;
     }
+    if (st.restorePending) {
+      return `<section class="card col g12" id="backupCard"><h2 class="sec">Backup</h2>
+        <div class="f g12" role="status"><span class="pill info"><span class="dot"></span>Waiting</span><div>Restored. It takes effect when Telly is next opened on the TV. Until then, changes on this page wait too.</div></div></section>`;
+    }
     const out = !st.pinSet
       ? `<p class="muted">Set a PIN first. The backup holds your subscriptions’ passwords, so only someone with the PIN can download it.</p>`
       : `${pw('bkPass', 'Choose a passphrase', bk.pass, 'new-password')}${pw('bkAgain', 'Type it again', bk.again, 'new-password')}
@@ -3150,25 +3154,39 @@ screens.settings = (() => {
         if (e.status !== 401) { bk.ierr = e.message; if (e.body && e.body.code === 'expired') bk.summary = null; }
         paint(); return;
       }
-      bk = bkFresh(); bk.busy = 'restart'; paint();
+      bk = bkFresh();
+      if (!r.restartsNow) {
+        // Telly is not in front on the TV (YouTube, or asleep): it is not restarted behind the viewer's back.
+        state.status = Object.assign({}, state.status, { restorePending: true }); paint();
+        toast('Restored. It takes effect when Telly is next opened on the TV.', null, 10000);
+        return;
+      }
+      bk.busy = 'restart'; paint();
       // The TV restarts Telly to put the backup in place; every sign-in ends with it.
       state.token = null; store.sset('stv.token', null);
-      const back = await waitForTv();
+      const outcome = await restoreOutcome(r.restoreId);
       bk = bkFresh();
-      if (!back) { paint(); toast('The TV hasn’t come back yet. Reload this page in a minute.', null, 10000); return; }
-      toast(r.signIn ? 'Restored. Sign in with the backup’s PIN.' : 'Restored. The TV uses the backup now.', null, 8000);
-      setTimeout(() => location.reload(), 1500);
+      if (!outcome) { paint(); toast('The TV hasn’t come back yet. Reload this page in a minute.', null, 10000); return; }
+      if (outcome === 'failed') toast('The restore failed; the TV kept its previous settings.', null, 10000);
+      else toast(r.signIn ? 'Restored. Sign in with the backup’s PIN.' : 'Restored. The TV uses the backup now.', null, 8000);
+      setTimeout(() => location.reload(), outcome === 'failed' ? 4000 : 1500);
     };
   }
-  /** Waits for the TV's page to answer again after it restarts Telly; false after 90 seconds. */
-  async function waitForTv() {
-    await new Promise((ok) => setTimeout(ok, 3000));
+  /**
+   * Waits for the TV to say how restore [id] ended, after it restarts Telly: 'ok' or 'failed', or null
+   * after 90 seconds. Asks by the id "Replace" gave, so an answer from before the restart never counts.
+   */
+  async function restoreOutcome(id) {
+    await new Promise((ok) => setTimeout(ok, 2000));
     const until = Date.now() + 90000;
     while (Date.now() < until) {
-      try { const res = await fetch('/api/auth', { cache: 'no-store' }); if (res.ok) return true; } catch (e) { /* still restarting */ }
+      try {
+        const res = await fetch('/api/backup/result?id=' + encodeURIComponent(id), { cache: 'no-store' });
+        if (res.ok) { const b = await res.json(); if (b.state === 'ok' || b.state === 'failed') return b.state; }
+      } catch (e) { /* still restarting */ }
       await new Promise((ok) => setTimeout(ok, 1500));
     }
-    return false;
+    return null;
   }
   /** What a button does now: its job, blocked, or its usual use. */
   const keyJob = (k) => k.role === 'list' ? 'list' : k.role === 'previous' ? 'previous' : k.blocked ? 'blocked' : '';
