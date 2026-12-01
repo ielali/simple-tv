@@ -2991,8 +2991,11 @@ screens.settings = (() => {
       ${has ? '<p class="cap">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>' : ''}
     </section>`;
   }
+  /** The play build has no home guard (ADR-033): /api/guard says available: false. */
+  const noGuard = () => !!state.guard && state.guard.available === false;
   function guardCard() {
     const g = state.guard;
+    if (noGuard()) return '';
     if (!g) return `<section class="card col g12"><h2 class="sec">Home guard</h2><div class="skel"></div></section>`;
     const paused = g.pausedUntil > g.now; const left = Math.max(0, g.pausedUntil - g.now - (Date.now() - (g.fetchedAt || Date.now())));
     const word = !g.guardEnabled ? 'Off' : !g.serviceEnabled ? 'Not active' : paused ? 'Paused' : 'On';
@@ -3025,7 +3028,7 @@ screens.settings = (() => {
     };
     return `<section class="card col g8">
       <div class="f g12"><div class="grow"><h2 class="sec">Remote buttons</h2><p class="cap">Press a button on the remote, then refresh.</p></div><button class="btn" id="kRefresh">${ico('refresh', 18)}Refresh</button></div>
-      <div class="muted" style="line-height:22px">On the TV, <b>channel up and down</b> change channel. The blue <b>Live TV</b> button opens the channel list: up and down choose, OK watches, Back goes back to the channel that was on. Holding <b>Back</b> for 5 seconds pauses Telly and opens the TV’s Wi-Fi settings. For “previous channel” on one press, give a spare button that job below.</div>
+      <div class="muted" style="line-height:22px">On the TV, <b>channel up and down</b> change channel. The blue <b>Live TV</b> button opens the channel list: up and down choose, OK watches, Back goes back to the channel that was on.${noGuard() ? '' : ' Holding <b>Back</b> for 5 seconds pauses Telly and opens the TV’s Wi-Fi settings.'} For “previous channel” on one press, give a spare button that job below.</div>
       ${latest.length ? `<div class="list">${latest.map((k) => { const r = result(k);
         const extra = k.action === 'PASS' || k.action === 'SYSTEM' ? ' · opened another app' : '';
         const right = k.assignable ? picker(k) : k.blocked ? `<button class="btn" data-unblock="${k.keyCode}">Unblock</button>` : r ? `<span class="pill ${r[0]}"><span class="dot"></span>${r[1]}</span>` : k.blockable ? `<button class="btn" data-block="${k.keyCode}">Block this button</button>` : '<span class="pill info">Passed on</span>';
