@@ -235,6 +235,9 @@ Decision:
 - Optional PIN (`config/PinAuth.kt`): 4 to 6 digits, 5 wrong tries lock sign-in for 5 minutes, random
   session tokens kept in memory (signed out when the TV restarts) and sent as `Authorization: Bearer`.
   With a PIN set every `/api/*` route except `GET /api/auth` and `POST /api/auth/login` needs a token.
+  The gate (`config/PinGate.kt`) sits on the routing tree and judges the route Ktor matched as well
+  as the raw path: the router decodes segments and skips empty ones, so `//api/erase` or
+  `/%61pi/erase` reach the erase route and must meet the gate too.
   The PIN shows on the TV's own settings overlay (MENU), so whoever is in the room can sign in.
 - Error messages are plain words and never contain an address.
 
