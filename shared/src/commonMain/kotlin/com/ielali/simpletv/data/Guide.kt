@@ -97,9 +97,10 @@ object XmltvTime {
 /**
  * Streams an XMLTV document (never loading it whole: provider guides can list tens of thousands of
  * channels). Programmes are kept only for channels [keep] accepts and only inside [from]..[to].
+ * Inline, so a caller in a coroutine can write what it reads as it goes (GuideImport).
  */
 object XmltvReader {
-    fun read(
+    inline fun read(
         parser: XmlPull,
         from: Long,
         to: Long,
@@ -126,7 +127,7 @@ object XmltvReader {
         }
     }
 
-    private fun readChannel(p: XmlPull): Triple<String, List<String>, String?>? {
+    @PublishedApi internal fun readChannel(p: XmlPull): Triple<String, List<String>, String?>? {
         val id = p.getAttributeValue(null, "id") ?: return null.also { skip(p) }
         val names = ArrayList<String>()
         var icon: String? = null
@@ -141,7 +142,7 @@ object XmltvReader {
         return Triple(id, names.filter { it.isNotEmpty() }, icon)
     }
 
-    private fun readProgramme(p: XmlPull, start: Long, stopAttr: Long?): Programme? {
+    @PublishedApi internal fun readProgramme(p: XmlPull, start: Long, stopAttr: Long?): Programme? {
         var title: String? = null; var desc: String? = null; var category: String? = null; var episode: String? = null
         val depth = p.depth
         while (!(p.next() == XmlPull.END_TAG && p.depth == depth)) {
@@ -175,7 +176,7 @@ object XmltvReader {
         }
     }
 
-    private fun skip(p: XmlPull) {
+    @PublishedApi internal fun skip(p: XmlPull) {
         if (p.eventType != XmlPull.START_TAG) return
         var depth = 1
         while (depth > 0) {

@@ -2924,7 +2924,7 @@ screens.settings = (() => {
   function paintGuideCard() {
     const el = $('#guideCard'); if (!el || !guideV) return;
     const g = guideV;
-    const srcLine = (s) => s.fetchedAt ? (s.ok ? `${fmtN(s.channels)} channels · updated ${esc(whenPast(s.fetchedAt))}` : esc(s.error || 'It didn’t work last time.')) : (s.chosen ? 'Not downloaded yet' : '');
+    const srcLine = (s) => s.fetchedAt ? (s.ok ? `${fmtN(s.channels)} channels · updated ${esc(whenPast(s.fetchedAt))}` + (s.limited ? ' · too big for this TV, so it keeps only My channels’ programmes' : '') : esc(s.error || 'It didn’t work last time.')) : (s.chosen ? 'Not downloaded yet' : '');
     const provider = g.sources.filter((s) => s.kind === 'provider');
     const presets = g.sources.filter((s) => s.kind === 'preset');
     const links = g.sources.filter((s) => s.kind === 'link');
