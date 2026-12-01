@@ -39,12 +39,18 @@ if ! out="$("$(find_apksigner)" verify --print-certs "$APK" 2>&1)"; then
   sed -n 's/^\(ERROR\|DOES NOT VERIFY\).*/  &/p' <<< "$out"
   exit 1
 fi
+# "Signer #1 ..." from older apksigners, "Signer (minSdkVersion=...) ..." per signing block from newer
+# ones; the same certificate can appear once per block, so count distinct certificates.
 signers=()
 while IFS= read -r line; do
   signers+=("$(normalise "$line")")
-done < <(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: *//p' <<< "$out")
+done < <(sed -n 's/^Signer[^:]* certificate SHA-256 digest: *//p' <<< "$out" | sort -u)
 
-if (( ${#signers[@]} == 0 )); then echo "FAIL: $APK has no signer"; exit 1; fi
+if (( ${#signers[@]} == 0 )); then
+  echo "FAIL: $APK has no signer that apksigner names; it said:"
+  grep -v '^WARNING' <<< "$out" | sed 's/^/  /'
+  exit 1
+fi
 for s in "${signers[@]}"; do
   if [[ "$s" == "$DEBUG_SHA" ]]; then echo "FAIL: $APK is signed with the committed debug key"; exit 1; fi
 done
