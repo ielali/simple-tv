@@ -101,7 +101,8 @@ shared/                   Kotlin Multiplatform core for Android, iOS and tvOS (A
                           youtube/YouTubeEmbed, YouTubeAccount, YouTubeLookup;
                           data/HttpFetcher (HttpURLConnection on Android, KtorTransport on Apple),
                           FetchErrors, ProviderLoader, TmdbClient, Guide, ChannelLogos,
-                          WikiLogos. Shared-only:
+                          WikiLogos, Backup (the encrypted backup file, ADR-037; its AES-GCM
+                          is BackupCrypto, javax.crypto on Android, not yet on Apple). Shared-only:
                           tv/RemoteKey (Telly's key names), tv/ScreenKeys (which keys the TV
                           screen keeps), data/Portable (stand-ins for JVM calls), data/UriParts (java.net.URI
                           on Android, PortableUriParser on Apple) and data/XmlPull (the guide's

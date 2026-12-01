@@ -240,6 +240,9 @@ the handover's open questions for it (section 8) and records them in ADR-036.
   engine in CI's simulator job (today `HttpFetcherParityTest` runs it on Android's engine only),
   and handle a redirect it will not follow whose body stalls: Darwin hands over the response only
   with the first body bytes, so the call waits for the read timeout instead of returning the 3xx.
+- Apple backup crypto: AES-GCM via CryptoKit from Swift when the Apple app exists (ADR-037).
+  Until then `BackupCrypto` on Apple throws for sealing and opening; PBKDF2 and the header checks
+  already run there.
 - Shared core on Apple, guide (`XmlPull`, M1b slice 4): an Apple implementation of `XmlPull`
   (xmlutil's streaming reader or `NSXMLParser`) when an Apple app first reads guides. It must
   stream a large XMLTV file (tens of MB, gzipped) without loading it whole, and pass the same

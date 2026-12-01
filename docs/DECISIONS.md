@@ -1225,3 +1225,64 @@ Consequences: the handover's open questions (its section 8: what BACK does on Ho
 keys tune from every screen, the one-time code and now-playing API, the guide's paging) are decided
 in the milestone that builds each screen and recorded here. Sizes are drawn, not yet seen on a TV:
 each screen is checked at 1080p on the Kogan. The Arabic strings are a draft.
+
+## ADR-037 Backup file format
+
+Context: M1 changes Telly's signing key, so the Kogan cannot update in place; ADR-033's export file
+moves it once and then serves as a backup. The file holds provider passwords and `secrets.json`, so
+it must be encrypted (A8: secrets only leave the TV sealed), and it must stay readable by later
+versions of Telly. The page's PIN (4 to 6 digits) is far too weak to protect a file that can be
+copied and attacked offline, so the file is sealed with a passphrase typed at export.
+
+Decision:
+- **Contents**, by name relative to the app's files directory (`Backup.FILES`): `channels.json`,
+  `providers.json`, `settings.json`, `queue_progress.json`, `youtube_playlists.json`,
+  `secrets.json`, `guide/overrides.json`. Caches stay out: catalogs, guide listings, logos,
+  `youtube_account.json`, `preview_checks.json`, the guard's screen reference
+  (`youtube_picker.json`). A file the TV does not have is left out of the manifest; on import it
+  is absent, not emptied. Names a reader does not know (from a newer Telly) are ignored, and only
+  names in its own list are ever returned, so a manifest cannot name a path outside them.
+- **Layout**, byte for byte:
+
+  | Offset | Bytes | Value |
+  |---|---|---|
+  | 0 | 8 | `TELLYBAK` (ASCII) |
+  | 8 | 1 | format version, 1 |
+  | 9 | 1 | key derivation, 1 = PBKDF2-HMAC-SHA256 |
+  | 10 | 4 | iteration count, big-endian, 600,000 |
+  | 14 | 1 | salt length, 16 |
+  | 15 | 16 | salt, random |
+  | 31 | 12 | AES-GCM nonce, random |
+  | 43 | rest | AES-256-GCM ciphertext with the 16-byte tag appended |
+
+  Bytes 0 to 42 (the header) are GCM's additional authenticated data, so a changed version or
+  iteration count fails like any other changed byte. The key is 32 bytes of PBKDF2 over the
+  passphrase's UTF-8 bytes (no trimming, no Unicode normalisation) and the salt. The plaintext is a
+  UTF-8 JSON manifest: `{"format":1,"appVersion":"…","createdAt":<epoch millis>,"files":{"channels.json":"<base64>",…}}`,
+  standard Base64 with padding, files in `Backup.FILES` order.
+- **Reading**: no `TELLYBAK` is "not a Telly backup"; a version above the reader's is "made by a
+  newer Telly"; an iteration count outside 100,000 to 10,000,000, an unknown key derivation, a
+  short salt or a cut header are refused before any key is derived (a doctored count cannot stall
+  the TV); a failed tag is "wrong passphrase, or the file is damaged", since GCM cannot tell the two
+  apart. A format number inside the manifest above the reader's is also "newer".
+- **Passphrase**: at least 10 characters, counted in Unicode code points (an emoji or an Arabic
+  letter is one), typed twice at export and never stored (#4, Q3). Losing it loses the file.
+- **PBKDF2-HMAC-SHA256 with 600,000 rounds** (OWASP's 2023 figure), written once in `:shared` on
+  top of a platform HMAC: `PBKDF2WithHmacSHA256` only exists from Android API 26 and minSdk is 24,
+  while `javax.crypto.Mac` HmacSHA256 and `Cipher` AES/GCM exist on every supported Android. It
+  takes about 80 ms on a laptop JVM; the Kogan will be slower, and #20's device check times an
+  export.
+- **Crypto behind `expect`** (`BackupCrypto`, `HmacSha256`): `javax.crypto` and `SecureRandom` on
+  Android. On Apple, HMAC (okio) and `SecRandomCopyBytes` work, so the header checks and PBKDF2
+  run in the common tests there; AES-GCM is not in Apple's public C crypto, so sealing and opening
+  throw until the Apple app passes CryptoKit in from Swift (backlog).
+
+Not adopted: Argon2 or scrypt (stronger against GPUs, but neither is in Android's or Apple's
+platform crypto, so either would mean a native library or a hand-written memory-hard function on
+the 1 GB dongle); the PIN as the key (see Context); a zip inside the encryption (the files are
+small JSON; Base64 in a JSON manifest needs no new library and reads the same on every platform).
+
+Consequences: the format is versioned and every later Telly keeps reading format 1. A change to the
+layout, the key derivation or the manifest takes a new format number, an entry here and a reader
+that keeps the old one; `BackupTest` holds a known file as hex so the format cannot drift silently.
+Applying an import (replace everything, after a summary, #4 Q4) is slice 4's job, not the format's.
