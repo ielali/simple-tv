@@ -13,3 +13,6 @@ local.properties
 *.apk
 *.aab
 captures/
+
+# Agent worktrees (never commit them, not even as a submodule pointer)
+.claude/worktrees/
