@@ -93,7 +93,7 @@ class HomeGuardPolicyTest {
 
     @Test
     fun `settings and other apps are never bounced`() {
-        listOf("com.android.tv.settings", HomeGuardPolicy.OWN_PACKAGE, "com.android.systemui", null).forEach {
+        listOf("com.android.tv.settings", "com.ielali.simpletv", "com.ielali.simpletv.debug", "com.android.systemui", null).forEach {
             assertEquals("pkg $it", WindowAction.NONE, HomeGuardPolicy.onWindow(it, on, now))
         }
     }

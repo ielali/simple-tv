@@ -117,7 +117,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             bannerVisible = values[3] as Boolean,
             settingsVisible = values[4] as Boolean,
             playback = values[5] as PlaybackState,
-            configUrl = NetworkAddress.configUrl(app, SimpleTvApp.CONFIG_PORT),
+            configUrl = NetworkAddress.configUrl(simpleTv.page),
             youtubeInApp = controller.usesExternalPlayer(current),
             nowTitle = now?.takeIf { it.first == current?.id && current.playlist != null }?.second
                 ?: (values[14] as Pair<*, *>?)?.takeIf { it.first == current?.id }?.second as String?,

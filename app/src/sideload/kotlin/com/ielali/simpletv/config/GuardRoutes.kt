@@ -3,6 +3,7 @@ package com.ielali.simpletv.config
 import com.ielali.simpletv.config.ConfigServer.ErrorBody
 import com.ielali.simpletv.data.AppSettings
 import com.ielali.simpletv.guard.HomeGuard
+import com.ielali.simpletv.guard.unwrapped
 import com.ielali.simpletv.guard.PickerStatus
 import com.ielali.simpletv.guard.RememberResult
 import io.ktor.http.HttpStatusCode
@@ -66,7 +67,7 @@ object GuardRoutes {
 
     fun Route.install(ctx: GuardRouteContext) {
         // GuardFactory builds a HomeGuard in this build; nothing else reaches here.
-        val guard = ctx.guard as HomeGuard
+        val guard = ctx.guard.unwrapped() as HomeGuard
         val settingsRepo = object {
             fun current() = ctx.settings()
             suspend fun replace(s: AppSettings) = ctx.saveSettings(s)

@@ -11,17 +11,20 @@ import java.net.SocketTimeoutException
 import kotlin.concurrent.thread
 
 /**
- * Makes the config page reachable as http://telly.local:8080 (ADR-032). Only answers questions about
- * that one name, on the home network. The IP address keeps working whatever happens here.
+ * Makes the config page reachable by name, http://telly.local:8080 on a release build (ADR-032;
+ * [PageAddress] has the debug build's). Only answers questions about that one name, on the home network. The IP address keeps working whatever happens here.
  * Android-free; [SimpleTvApp][com.ielali.simpletv.SimpleTvApp] holds the Wi-Fi multicast lock.
  */
-class MdnsResponder(private val lanIp: () -> String?, private val log: (String) -> Unit) {
+class MdnsResponder(
+    private val claim: MdnsClaim,
+    private val lanIp: () -> String?,
+    private val log: (String) -> Unit,
+) {
 
     /** The name in use ("telly.local"), or null while there is none. */
     @Volatile var name: String? = null
         private set
 
-    private val claim = MdnsClaim()
     private val group = InetSocketAddress(InetAddress.getByName(MdnsMessage.GROUP), MdnsMessage.PORT)
 
     /** The name and address last announced, until a goodbye takes them back. */

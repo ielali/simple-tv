@@ -1,6 +1,5 @@
 package com.ielali.simpletv.config
 
-import android.content.Context
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
@@ -16,6 +15,6 @@ object NetworkAddress {
             ?.hostAddress
     }.getOrNull()
 
-    fun configUrl(@Suppress("UNUSED_PARAMETER") context: Context, port: Int): String =
-        "http://${lanIp() ?: "<tv-ip-address>"}:$port"
+    /** The config page by IP address, on this build's port. */
+    fun configUrl(page: PageAddress): String = page.url(lanIp() ?: "<tv-ip-address>")
 }

@@ -148,7 +148,8 @@ app/src/main/kotlin/com/ielali/simpletv/
   data/JsonStore.kt       Generic one-file JSON persistence with a StateFlow
   data/SettingsRepository.kt settings.json persistence
   data/M3uParser.kt       IPTV playlist import
-  config/ConfigServer.kt  Ktor CIO server on :8080: web UI, PIN sign-in, status, settings, guard
+  config/ConfigServer.kt  Ktor CIO server on :8080 (:8081 debug): web UI, PIN sign-in, status, settings, guard
+  config/PageAddress.kt   The build's page port and .local name, from BuildConfig (debug: 8081, telly-debug)
   config/ContentRoutes.kt Lineup, subscriptions, catalog, film channels, YouTube, Play on TV routes
   config/ApiViews.kt      What the page may see: no stream addresses, no passwords (pure, tested)
   config/PreviewRoutes.kt The page's preview player (ADR-029): token, relay route, the bundled hls.js
@@ -175,6 +176,7 @@ app/src/main/kotlin/com/ielali/simpletv/
   config/QrCode.kt        ZXing wrapper: URL -> module matrix (pure JVM)
   tv/QrCodeView.kt        Compose canvas renderer for the QR matrix
   boot/BootReceiver.kt    Start on boot (re-enables the guard first; its exemption allows the start)
+  boot/BootTakeover.kt    Pure: the debug app stays down at boot while the release app is installed
   guard/Guard.kt          What main code needs from the home guard; each flavour's GuardFactory
                           builds one (sideload: the guard below; play: NoGuard). GuardPause: the
                           TV says "paused" only where a guard exists
@@ -207,6 +209,9 @@ tools/tv-playback.py                    adb measurements: past freezes on the TV
                                         prints no stream address, host or credential
 tools/debloat/*.txt                     Reversible debloat lists (disable, never uninstall)
 tools/test/tv-admin.test.sh             Runs tv-admin.sh against a fake adb (CI runs it)
+tools/test/release-signature.sh         Checks a release APK carries the release certificate, not the
+                                        debug one (CI runs it and its test)
+tools/test/move-apk.sh                  Checks the move APK: com.ielali.simpletv, "Telly", debug key only
 tools/test/flavour-manifests.sh         Checks the built APKs' manifests and code: guard in sideload, none
                                         in play (CI runs it)
 app/src/test/kotlin/...                 JVM unit tests for everything without Android deps;
@@ -252,7 +257,10 @@ docs/                                   Feasibility, architecture, decisions, ba
   check for both flavours (`testSideloadDebugUnitTest testPlayDebugUnitTest`, and so on).
   From M1 release builds are signed with a key held only in CI; debug builds keep the committed
   shared key and install as a separate app (`.debug` package suffix), so a laptop build never has
-  to replace the TV's release install.
+  to replace the TV's release install. Beside the release app the debug one never takes over (no
+  start at boot, BootTakeover; tv-admin.sh refuses its guard). A third build type, `move`
+  (sideload only), is the old `com.ielali.simpletv` with the shared key: a one-off to export from
+  TVs installed before M1 (docs/DEPLOYMENT.md).
 - **Keep dependencies in `gradle/libs.versions.toml`.** Bump versions in one commit on their own.
 - **No secrets, no analytics, no network calls except stream playback, YouTube embeds and the LAN
   config server.**
@@ -266,17 +274,24 @@ docs/                                   Feasibility, architecture, decisions, ba
 ```bash
 ./gradlew testSideloadDebugUnitTest testPlayDebugUnitTest # JVM unit tests, both flavours (run before every commit)
 ./gradlew :shared:iosSimulatorArm64Test # the shared core's tests on the iOS simulator (macOS)
-./gradlew assembleSideloadDebug assemblePlayDebug # debug APKs -> app/build/outputs/apk/<flavour>/debug/
+./gradlew assembleSideloadDebug assemblePlayDebug # debug APKs (com.ielali.simpletv.debug) -> app/build/outputs/apk/<flavour>/debug/
+./gradlew assembleSideloadRelease assemblePlayRelease # release APKs, unsigned unless RELEASE_* are set (CI);
+                                                      # signing locally needs --no-configuration-cache
 ./gradlew lintSideloadDebug lintPlayDebug         # Android lint
 bash tools/test/tv-admin.test.sh # admin script against a fake adb
-bash tools/test/flavour-manifests.sh # after assembling: the guard is in sideload only
+bash tools/test/flavour-manifests.sh # after assembling debug and release: guard in sideload only
+bash tools/test/release-signature.test.sh # the release signature and move APK checks, with throwaway keys
 adb connect <tv-ip>:5555 && adb install -r app/build/outputs/apk/sideload/debug/app-sideload-debug.apk
-adb shell am start -n com.ielali.simpletv/.MainActivity
+adb shell am start -n com.ielali.simpletv.debug/com.ielali.simpletv.MainActivity # page on :8081
 adb shell input keyevent KEYCODE_1   # simulate remote keys; see docs/DEPLOYMENT.md
 ```
 
-CI (`.github/workflows/android.yml`) runs tests, assembles the debug APK, runs lint and uploads the
-APK as an artifact. A push that turns CI red is a bug to fix immediately.
+CI (`.github/workflows/android.yml`) runs tests, assembles the debug and release APKs, signs the
+release ones with the key in its secrets and checks their certificate, runs lint and uploads the APKs
+as artifacts; `main` publishes the signed release APKs. The debug build is
+`com.ielali.simpletv.debug` ("Telly debug", page on 8081 and `telly-debug.local`) and installs beside
+the release `com.ielali.simpletv` (8080, `telly.local`); `tools/tv-admin.sh --debug` targets it.
+A push that turns CI red is a bug to fix immediately.
 
 Sandbox note: some AI sandboxes block `dl.google.com` / `maven.google.com`. If the Android Gradle
 Plugin cannot be resolved, verify the pure-logic packages with a throwaway Kotlin/JVM Gradle project
