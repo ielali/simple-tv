@@ -56,8 +56,8 @@ class HomeGuardService : AccessibilityService() {
         }.also { overlay = it }
         scope.launch {
             combine(tv.bannerVisible, tv.current, tv.tuner.pendingDigits, tv.appVisible) { visible, ch, digits, _ ->
-                val overYouTube = visible && tv.isExternalFront() &&
-                    HomeGuardPolicy.isActive(config(), System.currentTimeMillis())
+                // Also while paused: CH+/CH− still change channel over YouTube then (HomeGuardPolicy).
+                val overYouTube = visible && tv.isExternalFront() && config().enabled
                 if (!overYouTube) null else Pair(digits.ifEmpty { ch?.number?.toString() ?: "--" }, if (digits.isEmpty()) ch?.name.orEmpty() else "")
             }.collect { text -> if (text == null) banner.hide() else banner.show(text.first, text.second) }
         }
@@ -205,7 +205,8 @@ class HomeGuardService : AccessibilityService() {
     private fun handleYouTubeScreen(pkg: String) {
         val now = System.currentTimeMillis()
         val cfg = config()
-        if (!HomeGuardPolicy.isActive(cfg, now) || pkg !in cfg.allowedExternalPackages) return
+        // Also while paused: a channel Telly opened then still gets past the account screen.
+        if (!cfg.enabled || pkg !in cfg.allowedExternalPackages) return
         if (now - GuardState.externalLaunchedAt > PICKER_WINDOW_MS) return
         ensurePickerSampler()
         if (now - lastPickerCheck < 500) return
@@ -251,7 +252,7 @@ class HomeGuardService : AccessibilityService() {
         samplerJob = scope.launch {
             while (isActive && System.currentTimeMillis() - launchAt <= PICKER_WINDOW_MS) {
                 val now = System.currentTimeMillis()
-                if (HomeGuardPolicy.isActive(config(), now) && tv.isExternalFront()) {
+                if (config().enabled && tv.isExternalFront()) {
                     val shot = captureFingerprint()
                     if (shot != null) {
                         val match = ScreenFingerprint.compare(reference, shot)
