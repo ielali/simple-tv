@@ -16,7 +16,7 @@ APKSIGNER_BIN="$(newest "$sdk"/build-tools/*/apksigner)"
 ANDROID_JAR="$(newest "$sdk"/platforms/android-*/android.jar)"
 KEYTOOL_BIN="${JAVA_HOME:+$JAVA_HOME/bin/}keytool"
 [[ -n "$AAPT2_BIN" && -n "$APKSIGNER_BIN" && -n "$ANDROID_JAR" ]] || { echo "FAIL: SDK build-tools or platform not found"; exit 1; }
-export APKSIGNER="$APKSIGNER_BIN"
+export APKSIGNER="$APKSIGNER_BIN" AAPT2="$AAPT2_BIN"
 
 fail() { echo "FAIL: $*"; exit 1; }
 
@@ -27,7 +27,7 @@ sha256_of() {
 }
 
 cat > "$WORK/AndroidManifest.xml" <<'XML'
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.signaturetest">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.ielali.simpletv">
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35" />
     <application />
 </manifest>
@@ -97,5 +97,15 @@ out="$("$MOVE_CHECK" "$WORK/move.apk" 2>&1)" || fail "move APK rejected: $out"
 for bad in move-release-key.apk debug-app.apk labelled.apk undebuggable.apk move-unsigned.apk; do
   if "$MOVE_CHECK" "$WORK/$bad" >/dev/null 2>&1; then fail "move check accepted $bad"; fi
 done
+
+# A release must also be the release package and not debuggable, whatever key it carries.
+app release-debuggable-unsigned.apk com.ielali.simpletv Telly true
+app release-other-unsigned.apk com.ielali.simpletv.debug Telly false
+sign "$WORK/release-debuggable.apk" "$WORK/release.p12" throwaway release "$WORK/release-debuggable-unsigned.apk"
+sign "$WORK/release-other.apk" "$WORK/release.p12" throwaway release "$WORK/release-other-unsigned.apk"
+if out="$("$CHECK" "$WORK/release-debuggable.apk" "$RELEASE_SHA" 2>&1)"; then fail "debuggable release accepted"; fi
+[[ "$out" == *"debuggable"* ]] || fail "debuggable release not named as such: $out"
+if out="$("$CHECK" "$WORK/release-other.apk" "$RELEASE_SHA" 2>&1)"; then fail "release of another package accepted"; fi
+[[ "$out" == *"com.ielali.simpletv.debug"* ]] || fail "wrong package not named: $out"
 
 echo "release-signature.sh and move-apk.sh: all checks passed"

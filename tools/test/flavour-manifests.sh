@@ -10,10 +10,12 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 # A release APK is app-<flavour>-release.apk when signed, app-<flavour>-release-unsigned.apk when not.
+# The signed one wins: an unsigned one beside it is left over from an earlier build without the key.
 release_apk() {
-  local found="" apk
-  for apk in "$ROOT/app/build/outputs/apk/$1/release/app-$1-release"*.apk; do [[ -f "$apk" ]] && found="$apk"; done
-  echo "${found:-$ROOT/app/build/outputs/apk/$1/release/app-$1-release.apk}"
+  local dir="$ROOT/app/build/outputs/apk/$1/release"
+  if [[ -f "$dir/app-$1-release.apk" ]]; then echo "$dir/app-$1-release.apk"
+  elif [[ -f "$dir/app-$1-release-unsigned.apk" ]]; then echo "$dir/app-$1-release-unsigned.apk"
+  else echo "$dir/app-$1-release.apk"; fi
 }
 SIDELOAD="${1:-$ROOT/app/build/outputs/apk/sideload/debug/app-sideload-debug.apk}"
 PLAY="${2:-$ROOT/app/build/outputs/apk/play/debug/app-play-debug.apk}"
@@ -97,8 +99,26 @@ CODE_MARKERS=(
   "/api/guard/youtube-picker"
   "/api/debug/youtube-screen"
 )
+# Which app an APK is, and whether it is debuggable: releases are com.ielali.simpletv and never
+# debuggable; debug builds are com.ielali.simpletv.debug.
+check_identity() { # <label> <apk> <package> <debuggable: yes|no>
+  local badging pkg
+  badging="$("$AAPT2_BIN" dump badging "$2")"
+  pkg="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<< "$badging")"
+  [[ "$pkg" == "$3" ]] || fail "$1 APK is $pkg, not $3"
+  if [[ $'\n'"$badging"$'\n' == *$'\n'"application-debuggable"$'\n'* ]]; then
+    [[ "$4" == yes ]] || fail "$1 APK is debuggable"
+  else
+    [[ "$4" == no ]] || fail "$1 APK is not debuggable"
+  fi
+}
+
 check_pair debug "$SIDELOAD" "$PLAY"
 check_pair release "$SIDELOAD_RELEASE" "$PLAY_RELEASE"
+check_identity "sideload debug" "$SIDELOAD" com.ielali.simpletv.debug yes
+check_identity "play debug" "$PLAY" com.ielali.simpletv.debug yes
+check_identity "sideload release" "$SIDELOAD_RELEASE" com.ielali.simpletv no
+check_identity "play release" "$PLAY_RELEASE" com.ielali.simpletv no
 
 if (( failures > 0 )); then exit 1; fi
-echo "OK: the guard is in the sideload APKs and not in the play APKs; only debug APKs query the release app"
+echo "OK: the guard is in the sideload APKs and not in the play APKs; only debug APKs query the release app; releases are com.ielali.simpletv and not debuggable"
