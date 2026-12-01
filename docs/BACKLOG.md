@@ -65,6 +65,22 @@ Ordered. Take items from the top. Each item should be one PR. Mark done with the
      TV's log should show no error.
    - TV on a live channel, preview a YouTube channel and a channel of another subscription: watch
      the TV's log for freezes while the preview plays (the stream crosses the TV's Wi-Fi twice).
+0c. **Kogan checks left over from M1 (#20, closed 2026-12-02).** The move to the release key passed
+   on 2026-12-02, along with start-up, number keys (sent over adb, since neither remote has digits),
+   CH±, the list, MENU, HOME, a reboot, PIN sign-in, the subscription Test button, catalog download
+   (all three subscriptions, 22 MB, about 1.5 min) and search (0.5 s over 71,215 films). Still to
+   check on the Kogan:
+   - The saved list and previous-channel buttons. Volume and mute are fine on the TV's remote; the
+     dongle's own remote sends no volume or mute keys to the dongle at all, which is that remote's
+     setup, not Telly.
+   - The page: editing the lineup, refreshing the guide, and logos showing.
+   - Film channels: Right, Left and OK. A series resumes at the right episode.
+   - Item 0's Arabic subtitles, TMDB ratings and YouTube playlist channels.
+   - The YouTube suggestions sign-in. Since the move the page offers Connect again, and the device
+     code fails at Google. Get the exact message; likely the consent screen still in Testing (its
+     sign-ins expire after 7 days) or a client of the wrong type, not the backup.
+   - CH+/CH− and digits over YouTube while the guard is paused (#30).
+
 1. **First device run.** Build `assembleDebug`, sideload on an Android TV box, confirm: app opens
    fullscreen, empty state shows the config URL, config page loads from a phone, adding an HLS
    channel plays. Record device, Android version and remote model in DEPLOYMENT.md.
