@@ -101,7 +101,8 @@ shared/                   Kotlin Multiplatform core for Android, iOS and tvOS (A
                           youtube/YouTubeEmbed, YouTubeAccount, YouTubeLookup;
                           data/HttpFetcher (HttpURLConnection on Android, KtorTransport on Apple),
                           FetchErrors, ProviderLoader, TmdbClient, Guide, ChannelLogos,
-                          WikiLogos. Shared-only:
+                          WikiLogos, Backup (the encrypted backup file, ADR-037; its AES-GCM
+                          is BackupCrypto, javax.crypto on Android, not yet on Apple). Shared-only:
                           tv/RemoteKey (Telly's key names), tv/ScreenKeys (which keys the TV
                           screen keeps), data/Portable (stand-ins for JVM calls), data/UriParts (java.net.URI
                           on Android, PortableUriParser on Apple) and data/XmlPull (the guide's
@@ -254,7 +255,7 @@ docs/                                   Feasibility, architecture, decisions, ba
   Guard code that touches Android lives in `app/src/sideload/`; main code reaches it only through
   `guard/Guard`, `GuardFactory` and `config/GuardRoutes`, which `src/play/` answers with `NoGuard`
   and a lone `GET /api/guard`. Run every Gradle
-  check for both flavours (`testSideloadDebugUnitTest testPlayDebugUnitTest`, and so on).
+  check for both flavours (`testSideloadDebugUnitTest testPlayDebugUnitTest`, and so on; `:shared:testDebugUnitTest` for the shared core).
   From M1 release builds are signed with a key held only in CI; debug builds keep the committed
   shared key and install as a separate app (`.debug` package suffix), so a laptop build never has
   to replace the TV's release install. Beside the release app the debug one never takes over (no
@@ -272,7 +273,7 @@ docs/                                   Feasibility, architecture, decisions, ba
 ## Build and verify
 
 ```bash
-./gradlew testSideloadDebugUnitTest testPlayDebugUnitTest # JVM unit tests, both flavours (run before every commit)
+./gradlew :shared:testDebugUnitTest testSideloadDebugUnitTest testPlayDebugUnitTest # JVM unit tests: shared core, both flavours (run before every commit)
 ./gradlew :shared:iosSimulatorArm64Test # the shared core's tests on the iOS simulator (macOS)
 ./gradlew assembleSideloadDebug assemblePlayDebug # debug APKs (com.ielali.simpletv.debug) -> app/build/outputs/apk/<flavour>/debug/
 ./gradlew assembleSideloadRelease assemblePlayRelease # release APKs, unsigned unless RELEASE_* are set (CI);
