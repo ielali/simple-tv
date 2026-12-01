@@ -36,6 +36,7 @@ want="$(normalise "$EXPECTED")"
 # Capture, then search (never pipe into grep -q under pipefail).
 if ! out="$("$(find_apksigner)" verify --print-certs "$APK" 2>&1)"; then
   echo "FAIL: $APK is not validly signed"
+  sed -n 's/^\(ERROR\|DOES NOT VERIFY\).*/  &/p' <<< "$out"
   exit 1
 fi
 signers=()

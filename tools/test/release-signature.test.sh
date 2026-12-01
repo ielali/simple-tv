@@ -48,9 +48,9 @@ sign "$WORK/release.apk" "$WORK/release.p12" throwaway release
 sign "$WORK/debug.apk" "$ROOT/app/keystore/debug.keystore" android androiddebugkey
 
 # Signed with the expected key: passes, whether the fingerprint has colons and capitals or not.
-"$CHECK" "$WORK/release.apk" "$RELEASE_SHA" >/dev/null || fail "release-signed APK rejected"
+out="$("$CHECK" "$WORK/release.apk" "$RELEASE_SHA" 2>&1)" || fail "release-signed APK rejected: $out"
 lower="$(tr -d ':' <<< "$RELEASE_SHA" | tr 'A-F' 'a-f')"
-"$CHECK" "$WORK/release.apk" "$lower" >/dev/null || fail "fingerprint without colons rejected"
+out="$("$CHECK" "$WORK/release.apk" "$lower" 2>&1)" || fail "fingerprint without colons rejected: $out"
 
 # Signed with another key than expected: fails.
 if "$CHECK" "$WORK/release.apk" "$DEBUG_SHA" >/dev/null 2>&1; then fail "wrong fingerprint accepted"; fi
