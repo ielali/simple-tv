@@ -255,7 +255,7 @@ docs/                                   Feasibility, architecture, decisions, ba
   Guard code that touches Android lives in `app/src/sideload/`; main code reaches it only through
   `guard/Guard`, `GuardFactory` and `config/GuardRoutes`, which `src/play/` answers with `NoGuard`
   and a lone `GET /api/guard`. Run every Gradle
-  check for both flavours (`testSideloadDebugUnitTest testPlayDebugUnitTest`, and so on).
+  check for both flavours (`testSideloadDebugUnitTest testPlayDebugUnitTest`, and so on; `:shared:testDebugUnitTest` for the shared core).
   From M1 release builds are signed with a key held only in CI; debug builds keep the committed
   shared key and install as a separate app (`.debug` package suffix), so a laptop build never has
   to replace the TV's release install. Beside the release app the debug one never takes over (no
@@ -273,7 +273,7 @@ docs/                                   Feasibility, architecture, decisions, ba
 ## Build and verify
 
 ```bash
-./gradlew testSideloadDebugUnitTest testPlayDebugUnitTest # JVM unit tests, both flavours (run before every commit)
+./gradlew :shared:testDebugUnitTest testSideloadDebugUnitTest testPlayDebugUnitTest # JVM unit tests: shared core, both flavours (run before every commit)
 ./gradlew :shared:iosSimulatorArm64Test # the shared core's tests on the iOS simulator (macOS)
 ./gradlew assembleSideloadDebug assemblePlayDebug # debug APKs (com.ielali.simpletv.debug) -> app/build/outputs/apk/<flavour>/debug/
 ./gradlew assembleSideloadRelease assemblePlayRelease # release APKs, unsigned unless RELEASE_* are set (CI);

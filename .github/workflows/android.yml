@@ -33,7 +33,7 @@ jobs:
 
       # Two flavours (ADR-033): sideload carries the home guard, play leaves it out.
       - name: Unit tests
-        run: ./gradlew --no-daemon testSideloadDebugUnitTest testPlayDebugUnitTest testSideloadMoveUnitTest
+        run: ./gradlew --no-daemon :shared:testDebugUnitTest testSideloadDebugUnitTest testPlayDebugUnitTest testSideloadMoveUnitTest
 
       - name: Build debug APKs
         run: ./gradlew --no-daemon assembleSideloadDebug assemblePlayDebug
