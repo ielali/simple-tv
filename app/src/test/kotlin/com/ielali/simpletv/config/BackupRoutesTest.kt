@@ -31,6 +31,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -99,24 +100,42 @@ class BackupRoutesTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     @Volatile private var now = 1_764_547_200_000L // 2025-12-01T00:00:00Z
     @Volatile private var restarts = 0
+    /** Whether Telly's screen is in front, so "Replace" restarts it now. */
+    @Volatile private var inFront = true
+    private val authLock = Mutex()
     private val engines = ArrayList<ApplicationEngine>()
     private var port = 0
 
     private fun routes(
         pendingMs: Long = BackupRoutes.PENDING_MS,
         open: (ByteArray, String) -> OpenedBackup = Backup::open,
+        seal: (Map<String, ByteArray>, String, String, Long) -> ByteArray = Backup::seal,
+        beforeAuthLock: suspend () -> Unit = {},
     ) = BackupRoutes(
         files = slots,
         pin = { secrets.current().pin },
         auth = auth,
         appVersion = { "0.1.130" },
         journal = journal,
-        restart = { restarts++ },
+        restart = { if (inFront) restarts++; inFront },
         scope = scope,
+        authLock = authLock,
         clock = { now },
         zone = TimeZone.getTimeZone("Australia/Sydney"),
         pendingMs = pendingMs,
         open = open,
+        seal = seal,
+        beforeAuthLock = beforeAuthLock,
+    )
+
+    /** The PIN's own route, as ConfigServer has it, sharing the lock. [whileLocked] lets a test hold it mid-save. */
+    @Volatile private var pinWhileLocked: suspend () -> Unit = {}
+    private val pinRoutes = PinRoutes(
+        auth = auth,
+        pin = { secrets.current().pin },
+        setPin = { p -> secrets.update { it.copy(pin = p) } },
+        authLock = authLock,
+        whileLocked = { pinWhileLocked() },
     )
 
     private val passphrase = "correct horse battery"
@@ -129,15 +148,23 @@ class BackupRoutesTest {
     private val series = Channel(id = "c4", number = 4, name = "Series", type = SourceType.SERIES, url = "", playlist = PlaylistSpec(PlaylistMode.SERIES, "p1"))
     private val provider = Provider(id = "p1", name = "Sub", kind = ProviderKind.XTREAM, url = "http://$streamHost", username = "alice", password = providerPassword)
 
+    /** The routes the last [serve] serves. */
+    private lateinit var current: BackupRoutes
+
     @Before
     fun start() = serve(routes())
 
     /** Serves [r] behind the gate, as ConfigServer does (or, for one test, without it), and points [ask] at it. */
     private fun serve(r: BackupRoutes, gate: Boolean = true) {
+        current = r
         val engine = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }) }
             routing {
-                if (gate) pinGate(auth) { !secrets.current().pin.isNullOrEmpty() }
+                if (gate) {
+                    pinGate(auth) { !secrets.current().pin.isNullOrEmpty() }
+                    restoreGate(journal::pending)
+                }
+                with(pinRoutes) { install() }
                 with(r) { install() }
             }
         }.start(wait = false)
@@ -475,7 +502,11 @@ class BackupRoutesTest {
             // Some systems reset the connection before the answer is read; readCapped's own test holds the cap.
             if (head != null) assertTrue(head, head.startsWith("HTTP/1.1 413"))
         }
-        // Still answering afterwards, and free for the next check.
+        // Still answering afterwards, and free for the next check once that one has let go. The
+        // server may answer 413 before its handler has finished: wait for it rather than guess.
+        val deadline = System.currentTimeMillis() + 10_000
+        while (current.busy() && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertFalse("the check never let go", current.busy())
         assertEquals(400, inspect("x".toByteArray()).status)
     }
 
@@ -519,7 +550,10 @@ class BackupRoutesTest {
         assertTrue(done.ok)
         assertTrue(done.signIn)
         assertEquals(files.keys, done.restored.toSet())
+        assertTrue(done.restartsNow)
+        assertTrue(done.restoreId, Regex("[0-9a-f]{32}").matches(done.restoreId))
         assertEquals(1, restarts)
+        assertEquals("pending", result(done.restoreId))
         // Nothing live has changed yet: the running app could only write the old state back.
         assertEquals(before, liveFiles())
         assertTrue(journal.pending())
@@ -545,6 +579,151 @@ class BackupRoutesTest {
         assertFalse(File(dir, RestoreJournal.STAGING).exists())
         val reopened = JsonStore(File(dir, "channels.json"), ChannelList.serializer()) { ChannelList() }
         assertEquals(4, reopened.current().channels.size)
+        // The page learns how it ended, by the id it was given, and nothing else.
+        assertEquals("ok", result(done.restoreId))
+        assertEquals("pending", result("0123456789abcdef0123456789abcdef"))
+    }
+
+    private fun result(id: String) =
+        json.parseToJsonElement(ask("GET", "/api/backup/result?id=$id").text).let { (it as kotlinx.serialization.json.JsonObject)["state"].toString().trim('"') }
+
+    @Test
+    fun `the page hears when a restore failed and the TV kept what it had`() {
+        setUpTv(pin = null)
+        val before = liveFiles()
+        val done = applied(apply(summary(inspect(backupOf(sampleBackup))).token))
+        File(dir, "${RestoreJournal.STAGING}/channels.json").delete()
+        journal.complete()
+        assertEquals("failed", result(done.restoreId))
+        assertEquals(before, liveFiles())
+    }
+
+    @Test
+    fun `the result needs no sign-in and says only how it ended`() {
+        setUpTv(pin = "1234")
+        val done = applied(apply(summary(inspect(backupOf(sampleBackup), token = auth.issue())).token, auth.issue()))
+        journal.complete()
+        val a = ask("GET", "/api/backup/result?id=${done.restoreId}")
+        assertEquals(200, a.status)
+        assertEquals("""{"state":"ok"}""", a.text)
+    }
+
+    @Test
+    fun `with Telly not in front, the restore waits for it to be opened`() {
+        // The YouTube app is in front, or the TV is asleep: Telly is not restarted behind its back.
+        inFront = false
+        setUpTv(pin = "1234")
+        val session = auth.issue()
+        val done = applied(apply(summary(inspect(backupOf(sampleBackup), token = session)).token, session))
+        assertFalse(done.restartsNow)
+        assertEquals(0, restarts)
+        assertTrue(journal.pending())
+        // The page stays signed in to read; changes wait for the restart.
+        assertTrue(auth.isValid(session))
+    }
+
+    @Test
+    fun `while a restore is staged, nothing else is written or staged`() {
+        setUpTv(pin = null)
+        inFront = false
+        val token = summary(inspect(backupOf(sampleBackup))).token
+        assertEquals(200, apply(token).status)
+        val staged = File(dir, RestoreJournal.MARKER).readText()
+        // The TV now has the backup's PIN only once the restore is in place; sessions are new ones.
+        val session = auth.issue()
+        for (a in listOf(
+            inspect(backupOf(sampleBackup), token = session),
+            apply(token, session),
+            export(passphrase, token = session),
+            ask("PUT", "/api/auth/pin", """{"pin":"9999"}""".toByteArray(), token = session),
+        )) {
+            assertEquals(a.text, 409, a.status)
+            assertTrue(a.text, a.text.contains("A restore is waiting for Telly to restart on the TV"))
+        }
+        // Reads still work, and the staged restore is the same one.
+        assertEquals("pending", result("x"))
+        assertEquals(staged, File(dir, RestoreJournal.MARKER).readText())
+        assertEquals(null, secrets.current().pin)
+    }
+
+    @Test
+    fun `a first PIN saved while an unsigned export waits keeps the export out`() {
+        setUpTv(pin = null)
+        val pinHeld = CountDownLatch(1); val releasePin = CountDownLatch(1); val exportWaits = CountDownLatch(1)
+        pinWhileLocked = { pinHeld.countDown(); releasePin.await(10, TimeUnit.SECONDS) }
+        serve(routes(beforeAuthLock = { exportWaits.countDown() }))
+        // Someone saves the first PIN; it holds the lock while saving.
+        var saved: Answer? = null
+        val pinThread = thread { saved = ask("PUT", "/api/auth/pin", """{"pin":"2468"}""".toByteArray()) }
+        assertTrue(pinHeld.await(10, TimeUnit.SECONDS))
+        // Meanwhile an unsigned export passes the gate (no PIN yet) and waits for the lock.
+        var exported: Answer? = null
+        val exportThread = thread { exported = export(passphrase) }
+        assertTrue(exportWaits.await(10, TimeUnit.SECONDS))
+        Thread.sleep(100)
+        releasePin.countDown()
+        pinThread.join(10_000); exportThread.join(30_000)
+        assertEquals(200, saved!!.status)
+        assertEquals("2468", secrets.current().pin)
+        // The export, checked again under the lock, finds a PIN and no session.
+        assertEquals(exported!!.text, 401, exported!!.status)
+    }
+
+    @Test
+    fun `a first PIN saved while an unsigned apply waits keeps the apply out`() {
+        setUpTv(pin = null)
+        val pinHeld = CountDownLatch(1); val releasePin = CountDownLatch(1); val applyWaits = CountDownLatch(1)
+        serve(routes(beforeAuthLock = { applyWaits.countDown() }))
+        val token = summary(inspect(backupOf(sampleBackup))).token
+        pinWhileLocked = { pinHeld.countDown(); releasePin.await(10, TimeUnit.SECONDS) }
+        var saved: Answer? = null
+        val pinThread = thread { saved = ask("PUT", "/api/auth/pin", """{"pin":"2468"}""".toByteArray()) }
+        assertTrue(pinHeld.await(10, TimeUnit.SECONDS))
+        var applying: Answer? = null
+        val applyThread = thread { applying = apply(token) }
+        assertTrue(applyWaits.await(10, TimeUnit.SECONDS))
+        Thread.sleep(100)
+        releasePin.countDown()
+        pinThread.join(10_000); applyThread.join(30_000)
+        assertEquals(200, saved!!.status)
+        assertEquals(applying!!.text, 401, applying!!.status)
+        assertFalse(journal.pending())
+        assertEquals(0, restarts)
+    }
+
+    @Test
+    fun `a PIN saved by one phone cannot be overwritten unsigned by another`() {
+        setUpTv(pin = null)
+        val firstHeld = CountDownLatch(1); val releaseFirst = CountDownLatch(1)
+        var calls = 0
+        pinWhileLocked = { if (calls++ == 0) { firstHeld.countDown(); releaseFirst.await(10, TimeUnit.SECONDS) } }
+        var first: Answer? = null
+        val t1 = thread { first = ask("PUT", "/api/auth/pin", """{"pin":"1111"}""".toByteArray()) }
+        assertTrue(firstHeld.await(10, TimeUnit.SECONDS))
+        var second: Answer? = null
+        val t2 = thread { second = ask("PUT", "/api/auth/pin", """{"pin":"2222"}""".toByteArray()) }
+        Thread.sleep(200)
+        releaseFirst.countDown()
+        t1.join(10_000); t2.join(10_000)
+        assertEquals(200, first!!.status)
+        assertEquals(401, second!!.status)
+        assertEquals("1111", secrets.current().pin)
+    }
+
+    @Test
+    fun `one export at a time`() {
+        setUpTv(pin = "1234")
+        val sealing = CountDownLatch(1); val release = CountDownLatch(1)
+        serve(routes(seal = { f, p, v, t -> sealing.countDown(); release.await(10, TimeUnit.SECONDS); Backup.seal(f, p, v, t) }))
+        val session = auth.issue()
+        var first: Answer? = null
+        val t = thread { first = export(passphrase, token = session) }
+        assertTrue(sealing.await(10, TimeUnit.SECONDS))
+        val second = export(passphrase, token = session)
+        assertEquals(409, second.status)
+        release.countDown()
+        t.join(30_000)
+        assertEquals(200, first!!.status)
     }
 
     @Test
@@ -564,6 +743,7 @@ class BackupRoutesTest {
         val files = mapOf("settings.json" to """{"previewMinutes":9}""")
         val first = summary(inspect(backupOf(files))).token
         assertEquals(200, apply(first).status)
+        journal.complete() // the restart
         val reused = apply(first)
         assertEquals(400, reused.status)
         assertTrue(error(reused), error(reused).contains("Check the file again"))

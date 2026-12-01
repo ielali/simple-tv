@@ -30,6 +30,7 @@ class PinGateTest {
 
     private val auth = PinAuth()
     @Volatile private var pin: String? = "1234"
+    @Volatile private var restoring = false
     private lateinit var engine: ApplicationEngine
     private var port = 0
 
@@ -39,6 +40,7 @@ class PinGateTest {
             install(ContentNegotiation) { json() }
             routing {
                 pinGate(auth) { !pin.isNullOrEmpty() }
+                restoreGate { restoring }
                 get("/") { call.respondText("page") }
                 get("/api/auth") { call.respondText("auth") }
                 post("/api/auth/login") { call.respondText("login") }
@@ -48,6 +50,8 @@ class PinGateTest {
                 post("/api/erase") { call.respondText("erased") }
                 get("/api/channels/{id}") { call.respondText("channel") }
                 get("/preview/{token}/{name}") { call.respondText("preview") }
+                post("/api/auth/logout") { call.respondText("out") }
+                post("/preview/{token}") { call.respondText("not api") }
             }
         }.start(wait = false)
         port = runBlocking { engine.resolvedConnectors().first().port }
@@ -122,5 +126,23 @@ class PinGateTest {
         assertEquals(200, status("POST", "/api/backup/export"))
         assertEquals(200, status("POST", "/%61pi/backup/export"))
         assertEquals(200, status("GET", "/api/status"))
+    }
+
+    @Test
+    fun `while a restore waits, every api write is refused and reads still work`() {
+        restoring = true
+        val session = auth.issue()
+        for ((method, path) in listOf("POST" to "/api/backup/export", "PUT" to "/api/auth/pin", "POST" to "/api/erase", "POST" to "//api/erase", "POST" to "/%61pi/erase")) {
+            assertEquals("$method $path", 409, status(method, path, session))
+        }
+        assertEquals(200, status("GET", "/api/status", session))
+        assertEquals(200, status("GET", "/api/auth"))
+        assertEquals(200, status("POST", "/api/auth/login"))
+        assertEquals(200, status("POST", "/api/auth/logout", session))
+        assertEquals(200, status("POST", "/preview/abc"))
+        // Signed out is still signed out.
+        assertEquals(401, status("POST", "/api/backup/export"))
+        restoring = false
+        assertEquals(200, status("POST", "/api/backup/export", session))
     }
 }

@@ -1,16 +1,11 @@
 package com.ielali.simpletv
 
-import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlarmManager
 import android.app.Application
-import android.app.PendingIntent
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import android.os.Process
-import android.os.SystemClock
-import com.ielali.simpletv.boot.RestartReceiver
+import java.util.concurrent.atomic.AtomicBoolean
 import com.ielali.simpletv.data.RestoreJournal
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -118,56 +113,54 @@ class SimpleTvApp : Application() {
 
     private var configServer: ConfigServer? = null
 
+    /** Imported backups: staged by the page, put in place at the start of the process (ADR-037). */
+    val restoreJournal by lazy { RestoreJournal(filesDir) }
+
     /** The activity in front, if Telly's is: a restore restarts its task from there. */
     @Volatile private var resumed: java.lang.ref.WeakReference<Activity>? = null
 
+    /** Set once a restart is on its way, and when this start could not finish a restore (no loop). */
+    private val restarting = AtomicBoolean(false)
+
     /**
-     * After "Replace" staged an import (ADR-037): ends this process so the next start puts the backup in
-     * place before anything reads the files. With Telly's screen in front, its task is restarted from
-     * the activity (a foreground start, allowed in both flavours), so the screen comes straight back.
-     * Otherwise (the YouTube app in front, or the TV asleep) an alarm a second later wakes Telly's own
-     * receiver, which starts the process, and with it the page and, in sideload, the guard; whatever
-     * was in front stays there. The short delay lets the page's answer leave first.
+     * After "Replace" staged an import (ADR-037). With Telly's screen in front, restarts its task now
+     * (a foreground start, allowed in both flavours), so the screen comes straight back with the
+     * backup in place, and answers true. Otherwise answers false and changes nothing: the YouTube app
+     * or whatever is in front stays, the page stays up, and the restore waits until Telly's screen is
+     * next resumed (its own button, the guard or home in sideload, a restart of the TV).
      */
-    fun restartForRestore() {
-        appScope.launch {
-            delay(RESTART_DELAY_MS)
-            val activity = resumed?.get()?.takeIf { !it.isFinishing }
-            if (activity != null) {
-                runCatching { activity.startActivity(Intent.makeRestartActivityTask(activity.componentName)) }
-                    .onFailure { scheduleRestart() }
-            } else {
-                scheduleRestart()
-            }
-            Process.killProcess(Process.myPid())
-        }
+    fun restartForRestore(): Boolean {
+        val activity = resumed?.get()?.takeIf { !it.isFinishing } ?: return false
+        restartTask(activity)
+        return true
     }
 
-    // Exact only where it needs no permission (below Android 12) or the TV granted it; otherwise an
-    // inexact alarm, which Android delivers a few seconds late on a TV that is awake.
-    @SuppressLint("MissingPermission")
-    private fun scheduleRestart() {
-        val am = getSystemService(AlarmManager::class.java) ?: return
-        val pi = PendingIntent.getBroadcast(
-            this, 0, Intent(this, RestartReceiver::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val at = SystemClock.elapsedRealtime() + 1_000L
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms()) {
-            am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
-        } else {
-            am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
+    /** Restarts [activity]'s task in a new process, after a moment for the page's answer to leave. */
+    private fun restartTask(activity: Activity) {
+        if (!restarting.compareAndSet(false, true)) return
+        appScope.launch {
+            delay(RESTART_DELAY_MS)
+            activity.startActivity(Intent.makeRestartActivityTask(activity.componentName))
+            Process.killProcess(Process.myPid())
         }
     }
 
     override fun onCreate() {
         super.onCreate()
-        // An import staged before the restart goes in place first, before any store reads its file.
-        runCatching { RestoreJournal(filesDir).complete() }
-            .onSuccess { if (it.isNotEmpty()) Log.i("SimpleTvBackup", "Restored ${it.size} files from a backup") }
-            .onFailure { Log.e("SimpleTvBackup", "Could not finish a restore", it) }
+        // An import staged before this start goes in place first, before any store reads its file.
+        runCatching { restoreJournal.complete() }
+            .onSuccess { o -> if (o != null) Log.i("SimpleTvBackup", if (o.ok) "Restored a backup" else "A restore failed and was rolled back: ${o.reason}") }
+            .onFailure { e ->
+                // Left staged for the next start to try again; this process must not restart itself into a loop.
+                restarting.set(true)
+                Log.e("SimpleTvBackup", "Could not finish a restore", e)
+            }
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
-            override fun onActivityResumed(activity: Activity) { resumed = java.lang.ref.WeakReference(activity) }
+            override fun onActivityResumed(activity: Activity) {
+                resumed = java.lang.ref.WeakReference(activity)
+                // A restore staged while Telly was not in front takes effect now that it is.
+                if (restoreJournal.pending()) restartTask(activity)
+            }
             override fun onActivityPaused(activity: Activity) { if (resumed?.get() === activity) resumed = null }
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
             override fun onActivityStarted(activity: Activity) = Unit

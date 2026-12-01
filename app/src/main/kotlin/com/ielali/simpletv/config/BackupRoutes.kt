@@ -17,6 +17,7 @@ import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
 import io.ktor.server.routing.Route
+import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.utils.io.ByteReadChannel
 import kotlinx.coroutines.CoroutineScope
@@ -47,14 +48,18 @@ import java.util.TimeZone
  *   checked and cleaned as each store would ([BackupContents]); answers a [Summary] of counts only
  *   and keeps the cleaned files in memory under a one-time token for [pendingMs]. One check at a time
  *   (409 while another runs), one pending import at a time, dropped when its time is up.
- * - `POST /api/backup/apply` `{"token"}`: stages the files in the [journal] and [restart]s the app;
- *   the next start puts them in place before any store reads its file. A file the backup lacks is
- *   left as it is. Nothing running can write the old state back over the import, and an interrupted
- *   one either never happened or finishes at the next start.
+ * - `POST /api/backup/apply` `{"token"}`: stages the files in the [journal] under a new restore id and
+ *   asks the app to [restart]: at once when Telly's screen is in front, or else the next time it is
+ *   opened. The start puts the files in place before any store reads its file. A file the backup
+ *   lacks is left as it is. Nothing running can write the old state back over the import.
+ * - `GET /api/backup/result?id=`: `pending`, `ok` or `failed` for that restore id, and nothing more.
+ *   Open: the page reads it after the restart that ended its session.
  *
- * Sign-in is the PIN gate's ([pinGate]): with a PIN set, every route needs the session; with none (a
- * fresh install, as when moving to the release key), inspect and apply are as open as the rest of the
- * page. Apply checks again as it commits, in case a PIN was set since the gate let it in.
+ * While a restore is staged, export, inspect and apply answer 409 (as every write route does,
+ * [restoreGate]). Sign-in is the PIN gate's ([pinGate]): with a PIN set, every route needs the
+ * session; with none (a fresh install, as when moving to the release key), inspect and apply are as
+ * open as the rest of the page. Export and apply check again under [authLock], the lock every change
+ * of the PIN takes, so a PIN saved while they wait cannot be slipped past.
  */
 class BackupRoutes(
     private val files: List<BackedUpFile>,
@@ -62,14 +67,22 @@ class BackupRoutes(
     private val auth: PinAuth,
     private val appVersion: () -> String,
     private val journal: RestoreJournal,
-    /** Restarts Telly once the answer is on its way, so the staged import is put in place. */
-    private val restart: () -> Unit,
+    /**
+     * Restarts Telly (once the answer is on its way) if its screen is in front, and says whether it
+     * does; otherwise the restore waits until Telly is next opened.
+     */
+    private val restart: () -> Boolean,
     private val scope: CoroutineScope,
+    /** Shared with the PIN's route ([PinRoutes]). */
+    private val authLock: Mutex,
     private val clock: () -> Long = System::currentTimeMillis,
     private val zone: TimeZone = TimeZone.getDefault(),
     private val pendingMs: Long = PENDING_MS,
     private val open: (ByteArray, String) -> OpenedBackup = Backup::open,
+    private val seal: (Map<String, ByteArray>, String, String, Long) -> ByteArray = Backup::seal,
     private val random: SecureRandom = SecureRandom(),
+    /** For tests: runs just before export or apply waits for [authLock], to order a race on purpose. */
+    private val beforeAuthLock: suspend () -> Unit = {},
 ) {
     @Serializable data class ExportRequest(val passphrase: String = "", val confirm: String = "")
 
@@ -98,8 +111,21 @@ class BackupRoutes(
         val expiresInSeconds: Int,
     )
 
-    /** [signIn]: the TV will have a PIN when it is back, so the page signs in again. */
-    @Serializable data class Applied(val ok: Boolean = true, val restored: List<String>, val signIn: Boolean)
+    /**
+     * [restoreId]: what to ask `/api/backup/result` about. [restartsNow]: Telly is restarting on the TV;
+     * otherwise the restore takes effect when Telly is next opened. [signIn]: the TV will have a PIN
+     * when it is back, so the page signs in again.
+     */
+    @Serializable data class Applied(
+        val ok: Boolean = true,
+        val restoreId: String,
+        val restartsNow: Boolean,
+        val restored: List<String>,
+        val signIn: Boolean,
+    )
+
+    /** `pending` (not finished, or not this TV's latest), `ok` or `failed`. */
+    @Serializable data class Result(val state: String)
 
     private class Pending(val token: String, val files: Map<String, ByteArray>, val hasPin: Boolean, val until: Long)
 
@@ -111,15 +137,17 @@ class BackupRoutes(
     private val exporting = Mutex()
     private val inspecting = Mutex()
 
-    /** Taken while committing, so the sign-in check and the staging are one step. */
-    private val committing = Mutex()
-
     /** True while a checked backup waits for "Replace". */
     fun hasPending(): Boolean = synchronized(lock) { pending != null }
 
+    /** True while a file is being checked. */
+    fun busy(): Boolean = inspecting.isLocked
+
     fun Route.install() {
         post("/api/backup/export") {
-            if (pin().isNullOrEmpty()) return@post call.problem(HttpStatusCode.Forbidden, "Set a PIN first", "nopin")
+            if (journal.pending()) return@post call.problem(HttpStatusCode.Conflict, RESTORE_WAITING, "restoring")
+            // Whether a PIN is set is decided under the lock below, where a PIN being saved cannot change it.
+            val session = PinGate.tokenOf(call.request.headers[HttpHeaders.Authorization])
             val req = call.receive<ExportRequest>()
             if (req.passphrase != req.confirm) {
                 return@post call.problem(HttpStatusCode.BadRequest, "The two passphrases are not the same.", "mismatch")
@@ -130,14 +158,22 @@ class BackupRoutes(
             if (!exporting.tryLock()) return@post call.problem(HttpStatusCode.Conflict, "A backup is already being made. Try again in a moment.", "busy")
             val sealed = try {
                 val now = clock()
-                val contents = LinkedHashMap<String, ByteArray>()
-                for (slot in files) if (slot.name in Backup.FILES) slot.snapshot()?.let { contents[slot.name] = it }
+                beforeAuthLock()
+                // Checked again under the lock every PIN change takes: a PIN set since the gate, a
+                // session ended since, and the files are read as of that one moment.
+                val contents: Map<String, ByteArray> = authLock.withLock {
+                    if (pin().isNullOrEmpty()) return@post call.problem(HttpStatusCode.Forbidden, "Set a PIN first", "nopin")
+                    if (!auth.isValid(session)) return@post call.signIn()
+                    val read = LinkedHashMap<String, ByteArray>()
+                    for (slot in files) if (slot.name in Backup.FILES) slot.snapshot()?.let { read[slot.name] = it }
+                    read
+                }
                 BackupContents.unreadable(contents)?.let { what ->
                     return@post call.problem(HttpStatusCode.InternalServerError, "Telly could not read its own $what, so no backup was made.", "damaged")
                 }
                 try {
                     // PBKDF2 takes a moment on the TV: never on the thread that serves requests.
-                    withContext(Dispatchers.Default) { Backup.seal(contents, req.passphrase, appVersion(), now) }
+                    withContext(Dispatchers.Default) { seal(contents, req.passphrase, appVersion(), now) }
                         .also { call.response.header(HttpHeaders.ContentDisposition, "attachment; filename=\"${fileName(now)}\"") }
                 } catch (e: BackupError) {
                     return@post call.problem(statusOf(e), messageOf(e), codeOf(e))
@@ -149,6 +185,7 @@ class BackupRoutes(
         }
 
         post("/api/backup/inspect") {
+            if (journal.pending()) return@post call.problem(HttpStatusCode.Conflict, RESTORE_WAITING, "restoring")
             val stated = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
             if (stated != null && stated > Backup.MAX_FILE_BYTES) return@post call.tooLarge()
             if (!inspecting.tryLock()) {
@@ -187,31 +224,42 @@ class BackupRoutes(
         }
 
         post("/api/backup/apply") {
+            if (journal.pending()) return@post call.problem(HttpStatusCode.Conflict, RESTORE_WAITING, "restoring")
             val token = call.receive<ApplyRequest>().token
             val session = PinGate.tokenOf(call.request.headers[HttpHeaders.Authorization])
-            val outcome: Any = committing.withLock {
+            beforeAuthLock()
+            val applied: Applied = authLock.withLock {
                 // The gate let this request in; a PIN may have been set since. Check again, now.
-                if (!pin().isNullOrEmpty() && !auth.isValid(session)) return@withLock HttpStatusCode.Unauthorized
-                val p = take(token) ?: return@withLock HttpStatusCode.BadRequest
+                if (!pin().isNullOrEmpty() && !auth.isValid(session)) return@post call.signIn()
+                val p = take(token)
+                    ?: return@post call.problem(HttpStatusCode.BadRequest, "This check has run out. Check the file again.", "expired")
+                val id = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
                 try {
-                    withContext(Dispatchers.IO) { journal.stage(p.files) }
+                    withContext(Dispatchers.IO) { journal.stage(id, p.files) }
+                } catch (e: IllegalStateException) {
+                    return@post call.problem(HttpStatusCode.Conflict, RESTORE_WAITING, "restoring")
                 } catch (e: Exception) {
-                    runCatching { journal.discard() }
-                    return@withLock HttpStatusCode.InternalServerError
+                    return@post call.problem(HttpStatusCode.InternalServerError, "The TV could not save the backup. Nothing was changed.", "write")
                 }
-                // The TV is about to restart, which ends every session anyway; none outlives the import.
-                auth.reset()
-                Applied(restored = p.files.keys.toList(), signIn = if ("secrets.json" in p.files) p.hasPin else !pin().isNullOrEmpty())
+                Applied(
+                    restoreId = id,
+                    restartsNow = false,
+                    restored = p.files.keys.toList(),
+                    signIn = if ("secrets.json" in p.files) p.hasPin else !pin().isNullOrEmpty(),
+                )
             }
-            when (outcome) {
-                HttpStatusCode.Unauthorized -> call.respond(HttpStatusCode.Unauthorized, ConfigServer.ErrorBody("Enter the PIN shown on the TV.", "signin"))
-                HttpStatusCode.BadRequest -> call.problem(HttpStatusCode.BadRequest, "This check has run out. Check the file again.", "expired")
-                HttpStatusCode.InternalServerError -> call.problem(HttpStatusCode.InternalServerError, "The TV could not save the backup. Nothing was changed.", "write")
-                is Applied -> {
-                    call.respond(outcome)
-                    restart()
-                }
-            }
+            // Asked before answering; the restart itself waits until the answer has gone. Every session
+            // ends with it. A restore that waits for Telly to be opened keeps them: nothing can be
+            // changed meanwhile anyway (restoreGate), and the page can still be read.
+            val now = restart()
+            if (now) auth.reset()
+            call.respond(applied.copy(restartsNow = now))
+        }
+
+        get("/api/backup/result") {
+            val id = call.request.queryParameters["id"].orEmpty()
+            val outcome = journal.result()?.takeIf { id.isNotEmpty() && it.id == id }
+            call.respond(Result(if (outcome == null) "pending" else if (outcome.ok) "ok" else "failed"))
         }
     }
 
@@ -241,6 +289,9 @@ class BackupRoutes(
 
     private suspend fun ApplicationCall.problem(status: HttpStatusCode, message: String, code: String? = null) =
         respond(status, Problem(message, code))
+
+    private suspend fun ApplicationCall.signIn() =
+        respond(HttpStatusCode.Unauthorized, ConfigServer.ErrorBody("Enter the PIN shown on the TV.", "signin"))
 
     private suspend fun ApplicationCall.tooLarge() =
         problem(HttpStatusCode.PayloadTooLarge, messageOf(BackupError.TooLarge(Backup.MAX_FILE_BYTES)), "large")
