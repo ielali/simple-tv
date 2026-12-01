@@ -1299,3 +1299,31 @@ Consequences: the format is versioned and every later Telly keeps reading format
 layout, the key derivation or the manifest takes a new format number, an entry here and a reader
 that keeps the old one; `BackupTest` holds a known file as hex so the format cannot drift silently.
 Applying an import (replace everything, after a summary, #4 Q4) is slice 4's job, not the format's.
+
+**Export and import on the page** (slice 4, `config/BackupRoutes.kt`):
+- **Routes.** `POST /api/backup/export` takes `{"passphrase","confirm"}` and answers the file as
+  `telly-YYYY-MM-DD.tellybackup` (the TV's date). `POST /api/backup/inspect` takes the file as the raw
+  body and the passphrase percent-encoded in `X-Telly-Passphrase` (a header carries only ASCII; the
+  page uses `encodeURIComponent`), reads at most `Backup.MAX_FILE_BYTES` (413 from a larger
+  `Content-Length` before reading, or as soon as the body passes the cap), opens it and answers
+  counts only: lineup and film channels, subscriptions, resume points, guide matches, whether it
+  has a PIN. The opened files wait in memory for 5 minutes under a random one-time token, one import
+  at a time. `POST /api/backup/apply {"token"}` replaces every file the backup has and leaves the
+  others. Not adopted: multipart (Ktor's reader buffers parts before a cap can apply).
+- **Export needs a PIN**, even though the page is otherwise open without one (403 "Set a PIN first"):
+  the file carries every subscription's password and key, and with no PIN anyone on the Wi-Fi could
+  take them away sealed with a passphrase of their choosing. **Import does not**, while no PIN is
+  set: a fresh install (the move to the release key) has none, and the rest of the page is open
+  then too. With a PIN set both need the session, as every route does.
+- **Applied in place, not by restarting.** Each store writes its file (temporary file, fsync, rename)
+  and reads it back under the same lock its own changes take (`BackedUpFile.restore`), so a
+  progress save racing the import cannot write the old state back. Every reader holds the stores'
+  StateFlows or reads them on demand, so the TV follows at once: `TvController` reconciles the new
+  lineup and never goes blank (S4), and `SimpleTvApp.afterRestore` turns the guard on or off as the
+  backup says, drops YouTube's in-memory token, and refreshes the subscriptions' lists, the guide
+  and the film checks as saving a subscription does. A changed PIN signs every page out (the page
+  then asks for the backup's PIN). Caches are left alone; the refreshes replace them. This is what
+  #4 planned to do by restarting the process; restarting was not adopted because bringing Telly back
+  in front needs a background activity start, which the `play` build has no exemption for, and a
+  TV left on the Google TV home, or on a black screen, after "Replace" is what A2 and S4 forbid. Restoring in place is also what
+  the route tests can check.
