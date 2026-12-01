@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks the one-off move APK (the `move` build type): it must install over a TV's existing
 # debug-signed com.ielali.simpletv and keep its data, so it is that package, labelled "Telly", and
-# signed with the committed debug key and nothing else.
+# signed with the committed debug key and nothing else. It is debuggable like the builds it replaces,
+# so tools/tv-playback.py can still read it.
 #   tools/test/move-apk.sh [apk]   (default: the sideload move APK under app/build)
 # Finds aapt2 in $AAPT2, else the newest build-tools under $ANDROID_HOME, $ANDROID_SDK_ROOT or
 # local.properties' sdk.dir.
@@ -29,5 +30,6 @@ pkg="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<< "$badging")"
 label="$(sed -n "s/^application: label='\([^']*\)'.*/\1/p" <<< "$badging")"
 [[ "$pkg" == "com.ielali.simpletv" ]] || { echo "FAIL: $APK is $pkg, not com.ielali.simpletv"; exit 1; }
 [[ "$label" == "Telly" ]] || { echo "FAIL: $APK is labelled '$label', not 'Telly'"; exit 1; }
+[[ $'\n'"$badging"$'\n' == *$'\n'"application-debuggable"$'\n'* ]] || { echo "FAIL: $APK is not debuggable"; exit 1; }
 bash "$ROOT/tools/test/release-signature.sh" --debug-key "$APK"
-echo "OK: $APK is the move build: com.ielali.simpletv, Telly, the committed debug key"
+echo "OK: $APK is the move build: com.ielali.simpletv, Telly, debuggable, the committed debug key"

@@ -74,12 +74,12 @@ if "$CHECK" --debug-key "$WORK/release.apk" >/dev/null 2>&1; then fail "--debug-
 if "$CHECK" --debug-key "$WORK/unsigned.apk" >/dev/null 2>&1; then fail "--debug-key accepted an unsigned APK"; fi
 
 # move-apk.sh: the move APK is the release package, labelled Telly, signed with the debug key.
-app() { # <out> <package> <label>
+app() { # <out> <package> <label> [debuggable]
   mkdir -p "$WORK/$1.d"
   cat > "$WORK/$1.d/AndroidManifest.xml" <<XML
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="$2">
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35" />
-    <application android:label="$3" />
+    <application android:label="$3" android:debuggable="${4:-true}" />
 </manifest>
 XML
   "$AAPT2_BIN" link -o "$WORK/$1" -I "$ANDROID_JAR" --manifest "$WORK/$1.d/AndroidManifest.xml"
@@ -87,12 +87,14 @@ XML
 app move-unsigned.apk com.ielali.simpletv Telly
 app debug-app-unsigned.apk com.ielali.simpletv.debug "Telly debug"
 app labelled-unsigned.apk com.ielali.simpletv "Telly debug"
+app undebuggable-unsigned.apk com.ielali.simpletv Telly false
 sign_debug "$WORK/move.apk" "$WORK/move-unsigned.apk"
 sign "$WORK/move-release-key.apk" "$WORK/release.p12" throwaway release "$WORK/move-unsigned.apk"
 sign_debug "$WORK/debug-app.apk" "$WORK/debug-app-unsigned.apk"
 sign_debug "$WORK/labelled.apk" "$WORK/labelled-unsigned.apk"
+sign_debug "$WORK/undebuggable.apk" "$WORK/undebuggable-unsigned.apk"
 out="$("$MOVE_CHECK" "$WORK/move.apk" 2>&1)" || fail "move APK rejected: $out"
-for bad in move-release-key.apk debug-app.apk labelled.apk move-unsigned.apk; do
+for bad in move-release-key.apk debug-app.apk labelled.apk undebuggable.apk move-unsigned.apk; do
   if "$MOVE_CHECK" "$WORK/$bad" >/dev/null 2>&1; then fail "move check accepted $bad"; fi
 done
 

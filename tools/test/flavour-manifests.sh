@@ -1,13 +1,24 @@
 #!/usr/bin/env bash
-# Checks the built APKs for the home guard (ADR-033, S7): the sideload APK must carry it, the play APK
-# must not, neither in its manifest and resources nor in its code (the guard's classes and routes). Run after assembleSideloadDebug and assemblePlayDebug, or pass the two APKs:
-#   tools/test/flavour-manifests.sh [sideload.apk play.apk]
+# Checks the built APKs for the home guard (ADR-033, S7): the sideload APKs must carry it, the play
+# APKs must not, neither in their manifest and resources nor in their code (the guard's classes and
+# routes). Debug and release builds are both checked. Also: only the debug APKs (.debug, beside the
+# release app) declare the release package in <queries>, to stay down beside it (BootTakeover, S8).
+# Run after assembling the debug and release APKs of both flavours, or pass the four APKs:
+#   tools/test/flavour-manifests.sh [sideload-debug.apk play-debug.apk sideload-release.apk play-release.apk]
 # Finds aapt2 in $AAPT2, else the newest build-tools under $ANDROID_HOME, $ANDROID_SDK_ROOT or
 # local.properties' sdk.dir.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+# A release APK is app-<flavour>-release.apk when signed, app-<flavour>-release-unsigned.apk when not.
+release_apk() {
+  local found="" apk
+  for apk in "$ROOT/app/build/outputs/apk/$1/release/app-$1-release"*.apk; do [[ -f "$apk" ]] && found="$apk"; done
+  echo "${found:-$ROOT/app/build/outputs/apk/$1/release/app-$1-release.apk}"
+}
 SIDELOAD="${1:-$ROOT/app/build/outputs/apk/sideload/debug/app-sideload-debug.apk}"
 PLAY="${2:-$ROOT/app/build/outputs/apk/play/debug/app-play-debug.apk}"
+SIDELOAD_RELEASE="${3:-$(release_apk sideload)}"
+PLAY_RELEASE="${4:-$(release_apk play)}"
 
 find_aapt2() {
   if [[ -n "${AAPT2:-}" ]]; then echo "$AAPT2"; return; fi
@@ -44,13 +55,37 @@ dump() {
   "$AAPT2_BIN" dump resources "$apk"
 }
 
-SIDELOAD_DUMP="$(dump "$SIDELOAD")"
-PLAY_DUMP="$(dump "$PLAY")"
+# The release package named in <queries> (android:name exactly the id, not a class under it).
+QUERY_MARKER=':name(0x01010003)="com.ielali.simpletv"'
+queries_release() { [[ "$1" == *"E: queries"* && "$1" == *"$QUERY_MARKER"* ]]; }
 
-for marker in "${MARKERS[@]}"; do
-  [[ "$SIDELOAD_DUMP" == *"$marker"* ]] || fail "sideload APK lacks $marker"
-  [[ "$PLAY_DUMP" != *"$marker"* ]] || fail "play APK contains $marker"
-done
+WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
+
+check_pair() { # <label> <sideload apk> <play apk>
+  local label="$1" sideload_dump play_dump marker
+  sideload_dump="$(dump "$2")"
+  play_dump="$(dump "$3")"
+  for marker in "${MARKERS[@]}"; do
+    [[ "$sideload_dump" == *"$marker"* ]] || fail "sideload $label APK lacks $marker"
+    [[ "$play_dump" != *"$marker"* ]] || fail "play $label APK contains $marker"
+  done
+  if [[ "$label" == debug ]]; then
+    queries_release "$sideload_dump" || fail "sideload debug APK does not query com.ielali.simpletv"
+    queries_release "$play_dump" || fail "play debug APK does not query com.ielali.simpletv"
+  else
+    queries_release "$sideload_dump" && fail "sideload $label APK queries com.ielali.simpletv"
+    queries_release "$play_dump" && fail "play $label APK queries com.ielali.simpletv"
+  fi
+  rm -rf "$WORK/sideload" "$WORK/play"
+  unzip -q -o "$2" 'classes*.dex' -d "$WORK/sideload"
+  unzip -q -o "$3" 'classes*.dex' -d "$WORK/play"
+  # grep reads the dex files itself (no pipe), so -q is safe here.
+  for marker in "${CODE_MARKERS[@]}"; do
+    grep -a -q -F -- "$marker" "$WORK"/sideload/*.dex || fail "sideload $label code lacks $marker"
+    if grep -a -q -F -- "$marker" "$WORK"/play/*.dex; then fail "play $label code contains $marker"; fi
+  done
+  return 0
+}
 
 # The guard's code: its service and its routes. Only GET /api/guard ("not available") stays in play.
 CODE_MARKERS=(
@@ -62,14 +97,8 @@ CODE_MARKERS=(
   "/api/guard/youtube-picker"
   "/api/debug/youtube-screen"
 )
-WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
-unzip -q -o "$SIDELOAD" 'classes*.dex' -d "$WORK/sideload"
-unzip -q -o "$PLAY" 'classes*.dex' -d "$WORK/play"
-# grep reads the dex files itself (no pipe), so -q is safe here.
-for marker in "${CODE_MARKERS[@]}"; do
-  grep -a -q -F -- "$marker" "$WORK"/sideload/*.dex || fail "sideload code lacks $marker"
-  if grep -a -q -F -- "$marker" "$WORK"/play/*.dex; then fail "play code contains $marker"; fi
-done
+check_pair debug "$SIDELOAD" "$PLAY"
+check_pair release "$SIDELOAD_RELEASE" "$PLAY_RELEASE"
 
 if (( failures > 0 )); then exit 1; fi
-echo "OK: the guard is in the sideload APK and not in the play APK"
+echo "OK: the guard is in the sideload APKs and not in the play APKs; only debug APKs query the release app"
