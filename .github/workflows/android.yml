@@ -28,20 +28,31 @@ jobs:
       - name: Admin script test
         run: bash tools/test/tv-admin.test.sh
 
+      # Two flavours (ADR-033): sideload carries the home guard, play leaves it out.
       - name: Unit tests
-        run: ./gradlew --no-daemon testDebugUnitTest
+        run: ./gradlew --no-daemon testSideloadDebugUnitTest testPlayDebugUnitTest
 
-      - name: Build debug APK
-        run: ./gradlew --no-daemon assembleDebug
+      - name: Build debug APKs
+        run: ./gradlew --no-daemon assembleSideloadDebug assemblePlayDebug
+
+      - name: The guard is in the sideload APK only
+        run: bash tools/test/flavour-manifests.sh
 
       - name: Lint (advisory until first device build)
         continue-on-error: true
-        run: ./gradlew --no-daemon lintDebug
+        run: ./gradlew --no-daemon --continue lintSideloadDebug lintPlayDebug
 
+      # The sideload APK keeps the artifact name the TV's install steps download.
       - uses: actions/upload-artifact@v4
         with:
           name: simple-tv-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/sideload/debug/*.apk
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: telly-play-debug-apk
+          path: app/build/outputs/apk/play/debug/*.apk
           retention-days: 14
 
       # Artifacts expire after 14 days; a release does not. Each main build replaces the "latest"
@@ -51,7 +62,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk simple-tv.apk
+          cp app/build/outputs/apk/sideload/debug/app-sideload-debug.apk simple-tv.apk
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest simple-tv.apk \
             --target "$GITHUB_SHA" \
