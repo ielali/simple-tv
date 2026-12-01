@@ -4,6 +4,8 @@ plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.room)
 }
 
 kotlin {
@@ -28,6 +30,9 @@ kotlin {
             api(libs.kotlinx.datetime)
             implementation(libs.okio)
             implementation(libs.ktor.client.core)
+            // The catalog and guide cache (ADR-038): Room with its own SQLite, the same on every target.
+            implementation(libs.room.runtime)
+            implementation(libs.sqlite.bundled)
         }
         androidMain.dependencies {
             implementation(libs.ktor.client.android)
@@ -42,8 +47,20 @@ kotlin {
         getByName("androidUnitTest").dependencies {
             // A real XmlPullParser for the TV guide reader's tests (Android provides its own at run time).
             implementation(libs.kxml2)
+            // The bundled SQLite built for the computer running the tests (the Android one is for TVs).
+            implementation(libs.sqlite.bundled.jvm)
         }
     }
+}
+
+// Room's schema, one JSON file per version, committed so every change to it shows in review.
+room {
+    schemaDirectory("$projectDir/schemas")
+}
+
+dependencies {
+    listOf("kspAndroid", "kspIosArm64", "kspIosSimulatorArm64", "kspTvosArm64", "kspTvosSimulatorArm64")
+        .forEach { add(it, libs.room.compiler) }
 }
 
 android {
