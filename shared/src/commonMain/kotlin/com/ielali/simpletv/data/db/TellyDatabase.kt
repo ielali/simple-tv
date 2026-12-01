@@ -13,7 +13,7 @@ import kotlinx.coroutines.IO
  * a new schema version rebuilds it rather than migrating, and it is never in the backup.
  */
 @Database(
-    entities = [CatalogItemRow::class, ItemSourceRow::class, EpisodeRow::class, GuideChannelRow::class, ProgrammeRow::class],
+    entities = [CatalogInfoRow::class, CatalogItemRow::class, ItemSourceRow::class, EpisodeRow::class, GuideChannelRow::class, ProgrammeRow::class],
     version = 1,
     exportSchema = true,
 )

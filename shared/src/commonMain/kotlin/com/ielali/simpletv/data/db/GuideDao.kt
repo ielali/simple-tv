@@ -15,11 +15,25 @@ abstract class GuideDao {
     /** Puts [channels] and their [programmes] (by channel key) in place of everything [source] held. */
     @Transaction
     open suspend fun replaceSource(source: String, channels: List<GuideChannel>, programmes: Map<String, List<Programme>>) {
+        clearSource(source)
+        addChannels(channels)
+        for ((key, list) in programmes) addProgrammes(key, list)
+    }
+
+    /**
+     * For a guide read in batches: clear the source, then add channels and programmes as they come,
+     * inside the caller's transaction (TellyDatabase.useWriterConnection) when it must be all or nothing.
+     */
+    open suspend fun clearSource(source: String) {
         deleteProgrammes(source)
         deleteChannels(source)
-        insertChannels(channels.map(CatalogRows::channel))
-        insertProgrammes(programmes.flatMap { (key, list) -> list.map { CatalogRows.programme(key, it) } })
     }
+
+    open suspend fun addChannels(channels: List<GuideChannel>) = insertChannels(channels.map(CatalogRows::channel))
+
+    /** Adds [programmes] of one channel, keeping their order for programmes that start together. */
+    open suspend fun addProgrammes(channel: String, programmes: List<Programme>) =
+        insertProgrammes(programmes.map { CatalogRows.programme(channel, it) })
 
     open suspend fun channels(): List<GuideChannel> = channelRows().map { it.toChannel() }
 
@@ -36,13 +50,13 @@ abstract class GuideDao {
     @Query("SELECT COUNT(*) FROM programme")
     abstract suspend fun programmeCount(): Int
 
-    @Query("SELECT * FROM programme WHERE channel = :channel AND start <= :at AND stop > :at ORDER BY start DESC LIMIT 1")
+    @Query("SELECT * FROM programme WHERE channel = :channel AND start <= :at AND stop > :at ORDER BY start DESC, seq DESC LIMIT 1")
     protected abstract suspend fun nowRow(channel: String, at: Long): ProgrammeRow?
 
     @Query(
         """SELECT * FROM programme WHERE channel = :channel AND start >= COALESCE(
-             (SELECT stop FROM programme WHERE channel = :channel AND start <= :at AND stop > :at ORDER BY start DESC LIMIT 1), :at)
-           ORDER BY start LIMIT 1""",
+             (SELECT stop FROM programme WHERE channel = :channel AND start <= :at AND stop > :at ORDER BY start DESC, seq DESC LIMIT 1), :at)
+           ORDER BY start, seq LIMIT 1""",
     )
     protected abstract suspend fun nextRow(channel: String, at: Long): ProgrammeRow?
 
@@ -52,7 +66,7 @@ abstract class GuideDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     protected abstract suspend fun insertChannels(rows: List<GuideChannelRow>)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert
     protected abstract suspend fun insertProgrammes(rows: List<ProgrammeRow>)
 
     @Query("DELETE FROM programme WHERE channel IN (SELECT `key` FROM guide_channel WHERE source = :source)")

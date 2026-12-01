@@ -3,25 +3,40 @@ package com.ielali.simpletv.data.db
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
+import androidx.room.PrimaryKey
 import com.ielali.simpletv.data.CatalogType
 
 // The cache tables (ADR-038). Everything here can be downloaded again, so a new schema version
 // rebuilds the database instead of migrating it.
 
+/** A subscription's catalog as a whole: when and from where it loaded, and an M3U's own guide link. */
+@Entity(tableName = "catalog_info", primaryKeys = ["provider"])
+data class CatalogInfoRow(
+    val provider: String,
+    @ColumnInfo(name = "loaded_at") val loadedAt: Long,
+    val source: String,
+    @ColumnInfo(name = "guide_url") val guideUrl: String?,
+)
+
 /**
  * One item of a subscription's catalog, without its stream address (see [ItemSourceRow]), so the
- * page's queries cannot leak one. [position] is the provider's order, which unsorted lists keep.
+ * page's queries cannot leak one. [position] is the provider's order, which unsorted lists keep, and
+ * the key: an M3U can list one id twice (one address under two names), and both stay, as in the JSON.
+ * A lookup by id takes the first, as `firstOrNull` did.
+ *
+ * Search compares [search] anywhere in the text (`instr`), which no index can serve; it reads one
+ * provider's items of one type. Plan Q4: measured on the Kogan, full-text search only if it is slow.
  */
 @Entity(
     tableName = "catalog_item",
-    primaryKeys = ["provider", "type", "id"],
-    indices = [Index("provider", "type", "position"), Index("provider", "type", "grp")],
+    primaryKeys = ["provider", "type", "position"],
+    indices = [Index("provider", "type", "id"), Index("provider", "type", "grp")],
 )
 data class CatalogItemRow(
     val provider: String,
     val type: CatalogType,
-    val id: String,
     val position: Int,
+    val id: String,
     val name: String,
     /** [CatalogRows.searchKey]: what a search matches, worked out in Kotlin (SQL's case rules are ASCII-only). */
     val search: String,
@@ -35,12 +50,12 @@ data class CatalogItemRow(
     val added: Long?,
 )
 
-/** Where an item plays from. Only playback reads this table. */
-@Entity(tableName = "item_source", primaryKeys = ["provider", "type", "id"])
+/** Where an item plays from, by the item's [CatalogItemRow.position]. Only playback reads this table. */
+@Entity(tableName = "item_source", primaryKeys = ["provider", "type", "position"])
 data class ItemSourceRow(
     val provider: String,
     val type: CatalogType,
-    val id: String,
+    val position: Int,
     val url: String?,
     /** The request headers as a JSON object, or null when there are none. */
     val headers: String?,
@@ -70,9 +85,13 @@ data class GuideChannelRow(
     val icon: String?,
 )
 
-/** One programme of a guide channel. The key (channel, start) is also the now/next index. */
-@Entity(tableName = "programme", primaryKeys = ["channel", "start"], indices = [Index("stop")])
+/**
+ * One programme of a guide channel. Guides can list two programmes with the same start; both stay,
+ * and [seq] (the order they were written) breaks the tie as the list order does in NowNext.of.
+ */
+@Entity(tableName = "programme", indices = [Index("channel", "start"), Index("stop")])
 data class ProgrammeRow(
+    @PrimaryKey(autoGenerate = true) val seq: Long = 0,
     val channel: String,
     val start: Long,
     val stop: Long,
@@ -82,5 +101,5 @@ data class ProgrammeRow(
     val episode: String?,
 )
 
-/** A category of a catalog and how many items it holds; [grp] null is "No category". */
-data class CategoryCount(val grp: String?, val count: Int)
+/** A category of a catalog and how many items it holds; [grp] "" is "No category" (no group or an empty one). */
+data class CategoryCount(val grp: String, val count: Int)

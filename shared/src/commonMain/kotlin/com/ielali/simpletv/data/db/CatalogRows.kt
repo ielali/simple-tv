@@ -26,13 +26,13 @@ object CatalogRows {
     fun searchWord(word: String): String = word.lowercase()
 
     fun row(provider: String, position: Int, item: CatalogItem) = CatalogItemRow(
-        provider = provider, type = item.type, id = item.id, position = position, name = item.name,
+        provider = provider, type = item.type, position = position, id = item.id, name = item.name,
         search = searchKey(item.name, item.group), grp = item.group, logo = item.logo, year = item.year,
         minutes = item.minutes, ext = item.ext, epgId = item.epgId, score = item.score, added = item.added,
     )
 
-    fun source(provider: String, item: CatalogItem) = ItemSourceRow(
-        provider = provider, type = item.type, id = item.id, url = item.url,
+    fun source(provider: String, position: Int, item: CatalogItem) = ItemSourceRow(
+        provider = provider, type = item.type, position = position, url = item.url,
         headers = item.headers.takeIf { it.isNotEmpty() }?.let { json.encodeToString(headersSerializer, it) },
     )
 
@@ -44,7 +44,7 @@ object CatalogRows {
 
     fun channel(c: GuideChannel) = GuideChannelRow(c.key, c.id, c.source, json.encodeToString(namesSerializer, c.names), c.icon)
 
-    fun programme(channel: String, p: Programme) = ProgrammeRow(channel, p.start, p.stop, p.title, p.desc, p.category, p.episode)
+    fun programme(channel: String, p: Programme) = ProgrammeRow(channel = channel, start = p.start, stop = p.stop, title = p.title, desc = p.desc, category = p.category, episode = p.episode)
 
     internal fun names(raw: String): List<String> = runCatching { json.decodeFromString(namesSerializer, raw) }.getOrDefault(emptyList())
 }
