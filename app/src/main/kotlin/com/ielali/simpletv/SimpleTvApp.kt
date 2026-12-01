@@ -24,6 +24,8 @@ import com.ielali.simpletv.data.SettingsRepository
 import com.ielali.simpletv.guard.Guard
 import com.ielali.simpletv.guard.GuardFactory
 import com.ielali.simpletv.guard.GuardState
+import com.ielali.simpletv.guard.YieldingGuard
+import com.ielali.simpletv.boot.BootTakeover
 import com.ielali.simpletv.tv.ExternalPlayer
 import com.ielali.simpletv.tv.PrefsLastChannelStore
 import com.ielali.simpletv.tv.TvController
@@ -108,7 +110,10 @@ class SimpleTvApp : Application() {
         channels = ChannelRepository(this)
         settings = SettingsRepository(this)
         providers = ProviderRepository(this)
-        guard = GuardFactory.create(this)
+        // A debug build beside the release app never turns its own guard on (S8, BootTakeover).
+        guard = YieldingGuard(GuardFactory.create(this)) {
+            BootTakeover.yieldsToRelease(packageName) { pkg -> runCatching { packageManager.getPackageInfo(pkg, 0) }.isSuccess }
+        }
         guard.ensureEnabledIfWanted(settings.current().guardEnabled)
         tv = TvController(appScope, channels.channels, settings.settings, ExternalPlayer(this), PrefsLastChannelStore(this), GuardState,
             clock = System::currentTimeMillis)

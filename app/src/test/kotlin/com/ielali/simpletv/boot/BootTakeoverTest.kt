@@ -32,4 +32,11 @@ class BootTakeoverTest {
         assertEquals(release, BootTakeover.releasePackageOf(debug))
         assertEquals(release, BootTakeover.releasePackageOf(release))
     }
+
+    @Test
+    fun `only a debug app beside the release app yields`() {
+        assertTrue(BootTakeover.yieldsToRelease(debug) { it == release })
+        assertFalse(BootTakeover.yieldsToRelease(debug) { false })
+        assertFalse(BootTakeover.yieldsToRelease(release) { true })
+    }
 }
