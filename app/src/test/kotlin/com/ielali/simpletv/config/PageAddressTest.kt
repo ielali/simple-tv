@@ -23,7 +23,8 @@ class PageAddressTest {
 
     @Test
     fun `debug and release builds serve the page on different ports and names (plan Q2)`() {
-        val expected = if (BuildConfig.DEBUG) PageAddress(8081, "telly-debug") else PageAddress(8080, "telly")
+        // The move build is debuggable but stands in for the release app, so it keeps 8080 and telly.
+        val expected = if (BuildConfig.BUILD_TYPE == "debug") PageAddress(8081, "telly-debug") else PageAddress(8080, "telly")
         assertEquals(expected, PageAddress.BUILD)
     }
 }

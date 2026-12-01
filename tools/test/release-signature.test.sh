@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Tests tools/test/release-signature.sh with throwaway keys: a tiny APK is linked with aapt2, then
-# signed with a made-up "release" key, with the committed debug key, and not at all.
+# Tests tools/test/release-signature.sh and tools/test/move-apk.sh with throwaway keys: tiny APKs are
+# linked with aapt2, then signed with a made-up "release" key, with the committed debug key, or not at all.
 # Needs the SDK's build-tools (aapt2, apksigner), a platform's android.jar, and a JDK's keytool.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 CHECK="$ROOT/tools/test/release-signature.sh"
+MOVE_CHECK="$ROOT/tools/test/move-apk.sh"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -39,13 +40,14 @@ RELEASE_SHA="$(sha256_of "$WORK/release.p12" throwaway release)"
 DEBUG_SHA="$(sha256_of "$ROOT/app/keystore/debug.keystore" android androiddebugkey)"
 [[ -n "$RELEASE_SHA" && -n "$DEBUG_SHA" ]] || fail "could not read the keys' fingerprints"
 
-sign() { # <out> <keystore> <pass> <alias>
-  cp "$WORK/unsigned.apk" "$1"
+sign() { # <out> <keystore> <pass> <alias> [unsigned apk]
+  cp "${5:-$WORK/unsigned.apk}" "$1"
   "$APKSIGNER" sign --ks "$2" --ks-pass "pass:$3" --ks-key-alias "$4" --key-pass "pass:$3" "$1" 2>"$WORK/sign.err" \
     || { cat "$WORK/sign.err"; fail "could not sign $1"; }
 }
+sign_debug() { sign "$1" "$ROOT/app/keystore/debug.keystore" android androiddebugkey "${2:-}"; }
 sign "$WORK/release.apk" "$WORK/release.p12" throwaway release
-sign "$WORK/debug.apk" "$ROOT/app/keystore/debug.keystore" android androiddebugkey
+sign_debug "$WORK/debug.apk"
 
 # Signed with the expected key: passes, whether the fingerprint has colons and capitals or not.
 out="$("$CHECK" "$WORK/release.apk" "$RELEASE_SHA" 2>&1)" || fail "release-signed APK rejected: $out"
@@ -66,4 +68,32 @@ if "$CHECK" "$WORK/nothing.apk" "$RELEASE_SHA" >/dev/null 2>&1; then fail "missi
 # No expected fingerprint: usage error.
 if "$CHECK" "$WORK/release.apk" >/dev/null 2>&1; then fail "missing argument accepted"; fi
 
-echo "release-signature.sh: all checks passed"
+# --debug-key: the one-off move build must carry the committed debug key and nothing else.
+out="$("$CHECK" --debug-key "$WORK/debug.apk" 2>&1)" || fail "debug-signed APK rejected by --debug-key: $out"
+if "$CHECK" --debug-key "$WORK/release.apk" >/dev/null 2>&1; then fail "--debug-key accepted another key"; fi
+if "$CHECK" --debug-key "$WORK/unsigned.apk" >/dev/null 2>&1; then fail "--debug-key accepted an unsigned APK"; fi
+
+# move-apk.sh: the move APK is the release package, labelled Telly, signed with the debug key.
+app() { # <out> <package> <label>
+  mkdir -p "$WORK/$1.d"
+  cat > "$WORK/$1.d/AndroidManifest.xml" <<XML
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="$2">
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35" />
+    <application android:label="$3" />
+</manifest>
+XML
+  "$AAPT2_BIN" link -o "$WORK/$1" -I "$ANDROID_JAR" --manifest "$WORK/$1.d/AndroidManifest.xml"
+}
+app move-unsigned.apk com.ielali.simpletv Telly
+app debug-app-unsigned.apk com.ielali.simpletv.debug "Telly debug"
+app labelled-unsigned.apk com.ielali.simpletv "Telly debug"
+sign_debug "$WORK/move.apk" "$WORK/move-unsigned.apk"
+sign "$WORK/move-release-key.apk" "$WORK/release.p12" throwaway release "$WORK/move-unsigned.apk"
+sign_debug "$WORK/debug-app.apk" "$WORK/debug-app-unsigned.apk"
+sign_debug "$WORK/labelled.apk" "$WORK/labelled-unsigned.apk"
+out="$("$MOVE_CHECK" "$WORK/move.apk" 2>&1)" || fail "move APK rejected: $out"
+for bad in move-release-key.apk debug-app.apk labelled.apk move-unsigned.apk; do
+  if "$MOVE_CHECK" "$WORK/$bad" >/dev/null 2>&1; then fail "move check accepted $bad"; fi
+done
+
+echo "release-signature.sh and move-apk.sh: all checks passed"

@@ -1,17 +1,25 @@
 #!/usr/bin/env bash
 # Checks that a release APK is signed with the release key and nothing else:
 #   tools/test/release-signature.sh <apk> <expected SHA-256 of the signing certificate>
+#   tools/test/release-signature.sh --debug-key <apk>   (the one-off move build: the debug key only)
 # The fingerprint may be written AA:BB:... (as keytool and apksigner show it) or as plain hex. Fails
 # when the APK is unsigned, has another or a second signer, or carries the committed debug key.
 # Finds apksigner in $APKSIGNER, else the newest build-tools under $ANDROID_HOME, $ANDROID_SDK_ROOT or
 # local.properties' sdk.dir.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-APK="${1:?usage: $0 <apk> <expected-sha256>}"
-EXPECTED="${2:?usage: $0 <apk> <expected-sha256>}"
-
 # SHA-256 of the committed shared debug key (app/keystore/debug.keystore). A release must never carry it.
 DEBUG_SHA=a2893095dc221db24615f7439892f364cae38be8dbfddd82f4b57556d003d6f8
+
+WANT_DEBUG=0
+if [[ "${1:-}" == "--debug-key" ]]; then
+  WANT_DEBUG=1
+  APK="${2:?usage: $0 --debug-key <apk>}"
+  EXPECTED="$DEBUG_SHA"
+else
+  APK="${1:?usage: $0 <apk> <expected-sha256>}"
+  EXPECTED="${2:?usage: $0 <apk> <expected-sha256>}"
+fi
 
 find_apksigner() {
   if [[ -n "${APKSIGNER:-}" ]]; then echo "$APKSIGNER"; return; fi
@@ -51,12 +59,18 @@ if (( ${#signers[@]} == 0 )); then
   grep -v '^WARNING' <<< "$out" | sed 's/^/  /'
   exit 1
 fi
-for s in "${signers[@]}"; do
-  if [[ "$s" == "$DEBUG_SHA" ]]; then echo "FAIL: $APK is signed with the committed debug key"; exit 1; fi
-done
+if (( WANT_DEBUG == 0 )); then
+  for s in "${signers[@]}"; do
+    if [[ "$s" == "$DEBUG_SHA" ]]; then echo "FAIL: $APK is signed with the committed debug key"; exit 1; fi
+  done
+fi
 if (( ${#signers[@]} != 1 )); then echo "FAIL: $APK has ${#signers[@]} signers, expected one"; exit 1; fi
 if [[ "${signers[0]}" != "$want" ]]; then
   echo "FAIL: $APK is signed with ${signers[0]}, expected $want"
   exit 1
 fi
-echo "OK: $APK is signed with the expected release key"
+if (( WANT_DEBUG == 1 )); then
+  echo "OK: $APK is signed with the committed debug key"
+else
+  echo "OK: $APK is signed with the expected release key"
+fi

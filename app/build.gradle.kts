@@ -70,6 +70,18 @@ android {
             buildConfigField("int", "CONFIG_PORT", "8081")
             buildConfigField("String", "PAGE_NAME", "\"telly-debug\"")
         }
+        // One-off, to move a TV off a pre-M1 install (docs/DEPLOYMENT.md): debug-signed builds were
+        // installed as com.ielali.simpletv, which neither the .debug app nor the release key can
+        // update. This build is that package with that key, so it installs over such a TV, keeps its
+        // data, and lets the page export it before the TV switches to the release build.
+        create("move") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = null
+            signingConfig = signingConfigs.getByName("shared")
+            matchingFallbacks += "debug"
+            buildConfigField("int", "CONFIG_PORT", "8080")
+            buildConfigField("String", "PAGE_NAME", "\"telly\"")
+        }
         release {
             signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = false
@@ -110,6 +122,11 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
+}
+
+// The move build exists for the sideload TVs installed before M1; play never had such installs.
+androidComponents {
+    beforeVariants(selector().withBuildType("move").withFlavor("distribution" to "play")) { it.enable = false }
 }
 
 dependencies {
