@@ -1,7 +1,6 @@
 package com.ielali.simpletv.tv
 
 import android.app.Application
-import android.view.KeyEvent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.util.UnstableApi
@@ -118,7 +117,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             bannerVisible = values[3] as Boolean,
             settingsVisible = values[4] as Boolean,
             playback = values[5] as PlaybackState,
-            configUrl = NetworkAddress.configUrl(app, SimpleTvApp.CONFIG_PORT),
+            configUrl = NetworkAddress.configUrl(simpleTv.page),
             youtubeInApp = controller.usesExternalPlayer(current),
             nowTitle = now?.takeIf { it.first == current?.id && current.playlist != null }?.second
                 ?: (values[14] as Pair<*, *>?)?.takeIf { it.first == current?.id }?.second as String?,
@@ -131,7 +130,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             hint = values[15] as TvHint?,
             ytProblem = values[16] != null && values[16] == current?.id,
             queueEmpty = values[17] as QueueEmpty?,
-            guardPausedUntil = (values[6] as com.ielali.simpletv.data.AppSettings).let { if (it.guardEnabled) it.guardPausedUntil else 0L },
+            guardPausedUntil = com.ielali.simpletv.guard.GuardPause.shownUntil(values[6] as com.ielali.simpletv.data.AppSettings, simpleTv.guard.available),
             showClock = (values[6] as com.ielali.simpletv.data.AppSettings).showClock,
             clockSize = (values[6] as com.ielali.simpletv.data.AppSettings).clockSize,
         )
@@ -429,56 +428,51 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     /** Back on screen (standby, another app): a live channel tunes again; a film carries on unless paused. */
     fun onScreenResumed() = engine.onScreenBack(viewerPaused = paused.value)
 
-    /** Keys the TV owns. Everything else (volume, power, mute) must reach the system untouched. */
-    fun handles(keyCode: Int): Boolean = controller.roleOf(keyCode) != null ||
-        (controller.isListOpen() && ChannelListNav.onKey(keyCode, 0, 1, 1) != ChannelListNav.Step.Pass) ||
-        (keyCode in QueueKeys.KEYS && (queueChannel() != null || ytPlaylistChannel() != null)) || when (keyCode) {
-        in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9,
-        in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9,
-        KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN,
-        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
-        KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN,
-        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
-        KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_GUIDE,
-        KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS,
-        KeyEvent.KEYCODE_BACK -> true
-        else -> false
-    }
+    /**
+     * Keys the TV owns. Everything else (volume, power, mute) must reach the system untouched. [key] is
+     * the button's name in Telly (RemoteKeys), null when it has none; [keyCode] finds a caregiver's button.
+     */
+    fun handles(key: RemoteKey?, keyCode: Int): Boolean = ScreenKeys.handles(
+        key,
+        hasRole = controller.roleOf(keyCode) != null,
+        listOpen = controller.isListOpen(),
+        movesWithin = queueChannel() != null || ytPlaylistChannel() != null,
+    )
 
     /** Central remote handler for the first DOWN of a handled key. Returns true when consumed. */
-    fun onKeyDown(keyCode: Int): Boolean {
-        // A button the caregiver gave a job (the Live TV button opens the channel list).
-        when (controller.roleOf(keyCode)) {
-            com.ielali.simpletv.guard.ButtonRoles.Role.CHANNEL_LIST -> { settingsVisible.value = false; controller.toggleList(); return true }
-            com.ielali.simpletv.guard.ButtonRoles.Role.PREVIOUS_CHANNEL -> { settingsVisible.value = false; controller.previousChannel(); return true }
-            null -> Unit
-        }
-        if (controller.isListOpen()) {
-            if (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_SETTINGS) {
-                controller.closeList(); settingsVisible.value = true; return true
-            }
-            return controller.onListKey(keyCode)
-        }
-        if (settingsVisible.value) {
-            if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_MENU) settingsVisible.value = false
-            return true
-        }
+    fun onKeyDown(key: RemoteKey?, keyCode: Int): Boolean {
+        // The caregiver's buttons first, as before: a settings save on the server's thread can change
+        // them mid-press. Everything else read here only changes on this (the main) thread.
+        val role = controller.roleOf(keyCode)
         val q = queueChannel()
-        if (q != null && controller.tuner.pendingDigits.value.isEmpty()) {
-            QueueKeys.action(keyCode, engine.positionMs())?.let { queueAction(q, it); return true }
-        }
-        if (ytPlaylistChannel() != null && controller.tuner.pendingDigits.value.isEmpty()) {
-            QueueKeys.action(keyCode, ytPositionMs)?.let { ytAction(it); return true }
-        }
-        return when (keyCode) {
-            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS -> { settingsVisible.value = true; true }
-            else -> controller.onRemoteKey(keyCode)
+        val decision = ScreenKeys.onKeyDown(
+            key,
+            role = role,
+            listOpen = controller.isListOpen(),
+            settingsVisible = settingsVisible.value,
+            digitsPending = controller.tuner.pendingDigits.value.isNotEmpty(),
+            filmChannel = q != null,
+            playlistChannel = ytPlaylistChannel() != null,
+            filmPositionMs = { engine.positionMs() },
+            playlistPositionMs = { ytPositionMs },
+        )
+        return when (decision) {
+            ScreenKeys.KeyDown.ToggleList -> { settingsVisible.value = false; controller.toggleList(); true }
+            ScreenKeys.KeyDown.PreviousChannel -> { settingsVisible.value = false; controller.previousChannel(); true }
+            ScreenKeys.KeyDown.ListToSettings -> { controller.closeList(); settingsVisible.value = true; true }
+            ScreenKeys.KeyDown.ListKey -> controller.onListKey(key)
+            ScreenKeys.KeyDown.CloseSettings -> { settingsVisible.value = false; true }
+            ScreenKeys.KeyDown.Swallow -> true
+            is ScreenKeys.KeyDown.Film -> { queueAction(q!!, decision.action); true }
+            is ScreenKeys.KeyDown.Playlist -> { ytAction(decision.action); true }
+            ScreenKeys.KeyDown.OpenSettings -> { settingsVisible.value = true; true }
+            ScreenKeys.KeyDown.Remote -> controller.onRemoteKey(key)
         }
     }
 
     /** A held arrow or channel key keeps moving through the list. */
-    fun onKeyRepeat(keyCode: Int) {
-        if (controller.isListOpen() && keyCode in LIST_REPEAT_KEYS) controller.onListKey(keyCode)
+    fun onKeyRepeat(key: RemoteKey?) {
+        if (ScreenKeys.repeatsInList(key, controller.isListOpen())) controller.onListKey(key)
     }
 
     private companion object {
@@ -491,10 +485,6 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         const val UNDO_MS = 5_000L
         /** How long the highlight rests on a channel before the preview window tunes it. */
         const val PREVIEW_DELAY_MS = 1_500L
-        val LIST_REPEAT_KEYS = setOf(
-            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
-            KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN,
-        )
     }
 
     override fun onCleared() {

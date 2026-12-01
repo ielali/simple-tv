@@ -93,7 +93,7 @@ class HomeGuardPolicyTest {
 
     @Test
     fun `settings and other apps are never bounced`() {
-        listOf("com.android.tv.settings", HomeGuardPolicy.OWN_PACKAGE, "com.android.systemui", null).forEach {
+        listOf("com.android.tv.settings", "com.ielali.simpletv", "com.ielali.simpletv.debug", "com.android.systemui", null).forEach {
             assertEquals("pkg $it", WindowAction.NONE, HomeGuardPolicy.onWindow(it, on, now))
         }
     }
@@ -143,8 +143,24 @@ class HomeGuardPolicyTest {
     }
 
     @Test
-    fun `paused guard leaves youtube alone`() {
+    fun `paused guard still changes channel over youtube with ch and digits, and leaves the rest to youtube`() {
         val paused = on.copy(pausedUntil = now + 1)
-        assertEquals(KeyAction.PASS, HomeGuardPolicy.onKeyDuringExternal(GuardKeys.CHANNEL_UP, paused, now, false))
+        listOf(GuardKeys.CHANNEL_UP, GuardKeys.CHANNEL_DOWN, GuardKeys.DIGIT_0, GuardKeys.DIGIT_9, GuardKeys.NUMPAD_9).forEach {
+            assertEquals("key $it", KeyAction.ROUTE, HomeGuardPolicy.onKeyDuringExternal(it, paused, now, digitsPending = false))
+        }
+        listOf(
+            GuardKeys.DPAD_UP, GuardKeys.DPAD_DOWN, GuardKeys.DPAD_LEFT, GuardKeys.DPAD_CENTER, GuardKeys.BACK,
+            GuardKeys.HOME, GuardKeys.MENU, GuardKeys.GUIDE, GuardKeys.TV, GuardKeys.PAGE_UP, GuardKeys.VOLUME_UP,
+        ).forEach {
+            assertEquals("key $it", KeyAction.PASS, HomeGuardPolicy.onKeyDuringExternal(it, paused, now, digitsPending = true))
+        }
+    }
+
+    @Test
+    fun `a guard turned off leaves youtube alone, channel keys too`() {
+        val off = on.copy(enabled = false)
+        listOf(GuardKeys.CHANNEL_UP, GuardKeys.DIGIT_9, GuardKeys.DPAD_UP).forEach {
+            assertEquals("key $it", KeyAction.PASS, HomeGuardPolicy.onKeyDuringExternal(it, off, now, digitsPending = false))
+        }
     }
 }

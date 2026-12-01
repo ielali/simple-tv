@@ -1,12 +1,20 @@
 package com.ielali.simpletv
 
+import android.app.Activity
 import android.app.Application
+import android.content.Intent
+import android.os.Bundle
+import android.os.Process
+import com.ielali.simpletv.boot.AndroidDirSync
+import com.ielali.simpletv.boot.RestoreRestarter
+import com.ielali.simpletv.data.RestoreJournal
 import android.content.Context
 import android.net.wifi.WifiManager
 import android.util.Log
 import com.ielali.simpletv.config.ConfigServer
 import com.ielali.simpletv.config.MdnsResponder
 import com.ielali.simpletv.config.NetworkAddress
+import com.ielali.simpletv.config.PageAddress
 import com.ielali.simpletv.data.CatalogRepository
 import com.ielali.simpletv.data.CatalogService
 import com.ielali.simpletv.data.ChannelRepository
@@ -20,8 +28,11 @@ import com.ielali.simpletv.data.QueuePlayback
 import com.ielali.simpletv.data.SecretsStore
 import com.ielali.simpletv.data.ProviderRepository
 import com.ielali.simpletv.data.SettingsRepository
-import com.ielali.simpletv.guard.GuardSetup
-import com.ielali.simpletv.guard.PickerReferenceStore
+import com.ielali.simpletv.guard.Guard
+import com.ielali.simpletv.guard.GuardFactory
+import com.ielali.simpletv.guard.GuardState
+import com.ielali.simpletv.guard.YieldingGuard
+import com.ielali.simpletv.boot.BootTakeover
 import com.ielali.simpletv.tv.ExternalPlayer
 import com.ielali.simpletv.tv.PrefsLastChannelStore
 import com.ielali.simpletv.tv.TvController
@@ -40,7 +51,8 @@ class SimpleTvApp : Application() {
     lateinit var providers: ProviderRepository
         private set
 
-    lateinit var pickerReference: PickerReferenceStore
+    /** The home guard in the sideload build; NoGuard in the play build (ADR-033, S7). */
+    lateinit var guard: Guard
         private set
 
     /** The TV's channel state; app-scoped so it keeps working while the YouTube app is in front. */
@@ -87,24 +99,81 @@ class SimpleTvApp : Application() {
 
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    /** Answers for telly.local on the home network (ADR-032). */
-    val localName = MdnsResponder(NetworkAddress::lanIp) { Log.i("SimpleTvName", it) }
+    /** This build's page port and name: 8080 and telly.local, or 8081 and telly-debug.local on debug. */
+    val page = PageAddress.BUILD
+
+    /** Answers for telly.local (telly-debug.local on debug) on the home network (ADR-032). */
+    val localName = MdnsResponder(page.claim(), NetworkAddress::lanIp) { Log.i("SimpleTvName", it) }
 
     /** The config page by name, or null while the TV has none. */
-    fun configNameUrl(): String? = localName.name?.let { "http://$it:$CONFIG_PORT" }
+    fun configNameUrl(): String? = localName.name?.let(page::url)
 
     private var multicastLock: WifiManager.MulticastLock? = null
 
     private var configServer: ConfigServer? = null
 
+    /** Imported backups: staged by the page, put in place at the start of the process (ADR-037). */
+    val restoreJournal by lazy { RestoreJournal(filesDir, dirSync = AndroidDirSync) }
+
+    /** The activity in front, if Telly's is: a restore restarts its task from there. */
+    @Volatile private var resumed: java.lang.ref.WeakReference<Activity>? = null
+
+    /**
+     * Restarts Telly's task for a staged restore, only while its screen is in front (RestoreRestarter
+     * checks again right before each step), so a viewer elsewhere is never pulled back and the page
+     * stays up until Telly is next opened.
+     */
+    private val restarter by lazy {
+        RestoreRestarter<Activity>(
+            scope = appScope,
+            pending = { restoreJournal.pending() },
+            isResumed = { a -> resumed?.get() === a && !a.isFinishing },
+            start = { a -> a.startActivity(Intent.makeRestartActivityTask(a.componentName)) },
+            exit = { Process.killProcess(Process.myPid()) },
+        )
+    }
+
+    /** After "Replace" staged an import: true when Telly restarts now (its screen is in front). */
+    fun restartForRestore(): Boolean = resumed?.get()?.let(restarter::request) ?: false
+
     override fun onCreate() {
         super.onCreate()
+        // An import staged before this start goes in place first, before any store reads its file.
+        // If it cannot be finished (a full disk), it stays staged for the next start; this process runs
+        // on (the TV is never left blank), says so on the page, refuses changes, and does not restart
+        // itself into a loop.
+        runCatching { restoreJournal.complete() }
+            .onSuccess { o ->
+                if (o != null && !o.done) restarter.blocked = true
+                if (o != null) Log.i("SimpleTvBackup", if (o.ok) "Restored a backup" else "A restore did not complete: ${o.reason}")
+            }
+            .onFailure { e ->
+                restarter.blocked = true
+                Log.e("SimpleTvBackup", "Could not finish a restore", e)
+            }
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityResumed(activity: Activity) {
+                resumed = java.lang.ref.WeakReference(activity)
+                // A restore staged while Telly was not in front takes effect now that it is.
+                if (restoreJournal.pending()) restarter.request(activity)
+            }
+            override fun onActivityPaused(activity: Activity) { if (resumed?.get() === activity) resumed = null }
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
         channels = ChannelRepository(this)
         settings = SettingsRepository(this)
         providers = ProviderRepository(this)
-        pickerReference = PickerReferenceStore(this)
-        GuardSetup.ensureEnabledIfWanted(this, settings.current().guardEnabled)
-        tv = TvController(appScope, channels.channels, settings.settings, ExternalPlayer(this), PrefsLastChannelStore(this))
+        // A debug build beside the release app never turns its own guard on (S8, BootTakeover).
+        guard = YieldingGuard(GuardFactory.create(this)) {
+            BootTakeover.yieldsToRelease(packageName) { pkg -> runCatching { packageManager.getPackageInfo(pkg, 0) }.isSuccess }
+        }
+        guard.ensureEnabledIfWanted(settings.current().guardEnabled)
+        tv = TvController(appScope, channels.channels, settings.settings, ExternalPlayer(this), PrefsLastChannelStore(this), GuardState,
+            clock = System::currentTimeMillis)
         secrets = SecretsStore(this)
         loader = ProviderLoader(HttpFetcher())
         catalogs = CatalogRepository(this)
@@ -121,15 +190,11 @@ class SimpleTvApp : Application() {
         logos = com.ielali.simpletv.data.LogoService(this, appScope, channels, guide, secrets, ytSuggestions, HttpFetcher(readTimeoutMs = 15_000))
         logos.start()
         catalog.startScheduler()
-        configServer = ConfigServer(this, CONFIG_PORT).also { it.start() }
+        configServer = ConfigServer(this, page).also { it.start() }
         // Without the lock some Wi-Fi drivers drop multicast, and questions never arrive.
         multicastLock = runCatching {
             (getSystemService(Context.WIFI_SERVICE) as WifiManager).createMulticastLock("telly-name").apply { setReferenceCounted(false); acquire() }
         }.getOrNull()
         localName.start()
-    }
-
-    companion object {
-        const val CONFIG_PORT = 8080
     }
 }

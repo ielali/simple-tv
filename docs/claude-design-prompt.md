@@ -107,3 +107,44 @@ Short, warm and concrete. Write "Your subscription ends on 12 March 2027", not "
 ## Out of scope
 
 The TV screens themselves (already built), Google account setup, payment, and anything requiring a cloud backend: the TV is the only server.
+
+
+---
+
+## Update, November 2026: Full mode (paste this too)
+
+Most of the brief above is now built: the page exists, with the PIN sign-in, the catalog, film and
+series channels, Play on TV and the guide. Telly is also growing a **Full mode**: a household IPTV
+player on the TV, with Live TV, a guide, films, series and search driven by the remote. Each TV is
+in either Simple mode (the elderly viewer's TV above) or Full mode. Where this section and the brief
+above disagree, this section wins.
+
+**Changed**
+- **The PIN is required, not optional.** It is set when the TV is first set up, can be changed but
+  not removed. A TV updated without one keeps working; the page asks for a PIN on its first visit.
+- **The TV never shows the PIN.** "Forgot PIN?" on the sign-in screen asks the TV to show a one-time
+  6-digit code for 2 minutes; the person in the room types it on the page, then sets a new PIN.
+- **Two audiences.** In Simple mode the page is the caregiver's tool, as above. In Full mode the
+  page is optional: the household can do day-to-day things with the remote, and the page is the
+  faster way for bulk editing and expert settings. The same page serves both; words should not
+  assume a caregiver and an elderly viewer when the TV is in Full mode.
+- **The lineup is called "My channels"** on the TV. It is what Simple mode plays and Full mode's
+  favourites. Use the same name on the page.
+
+**New things to design**
+1. **Mode**: which mode this TV is in, and switching. Switching to Simple explains what the viewer
+   will get and that leaving Simple mode later needs the PIN (from the page, or by holding MENU on
+   the remote). Switching to Full mode says what the household will see.
+2. **Export and import** ("Back up this TV" / "Restore from a backup"): one file holding My channels,
+   subscriptions with their passwords, film channels, settings, playback progress, keys and guide
+   matches. The page asks for a passphrase to protect it (not the PIN), warns that the file contains
+   passwords, and on import shows what will be replaced before doing it.
+3. **Categories shown on the TV**: per subscription, hide or show any category in Full mode. Adult
+   categories are recognised by name and hidden by default; the TV's PIN shows them for a session.
+4. **The TV's setup page on or off**: Full mode can switch the page off from the TV. Say what that
+   means (this page will stop working until it is turned back on from the TV's Settings) before it
+   happens. Simple mode cannot switch it off.
+5. **First visit after the update**: the "set a PIN now" step for TVs that have none.
+
+**Later, not now**: an iPhone/iPad app will list the Telly TVs at home and open this same page
+inside the app. Keep the page working well in an embedded web view at phone width.

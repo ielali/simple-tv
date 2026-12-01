@@ -65,6 +65,22 @@ Ordered. Take items from the top. Each item should be one PR. Mark done with the
      TV's log should show no error.
    - TV on a live channel, preview a YouTube channel and a channel of another subscription: watch
      the TV's log for freezes while the preview plays (the stream crosses the TV's Wi-Fi twice).
+0c. **Kogan checks left over from M1 (#20, closed 2026-12-02).** The move to the release key passed
+   on 2026-12-02, along with start-up, number keys (sent over adb, since neither remote has digits),
+   CH±, the list, MENU, HOME, a reboot, PIN sign-in, the subscription Test button, catalog download
+   (all three subscriptions, 22 MB, about 1.5 min) and search (0.5 s over 71,215 films). Still to
+   check on the Kogan:
+   - The saved list and previous-channel buttons. Volume and mute are fine on the TV's remote; the
+     dongle's own remote sends no volume or mute keys to the dongle at all, which is that remote's
+     setup, not Telly.
+   - The page: editing the lineup, refreshing the guide, and logos showing.
+   - Film channels: Right, Left and OK. A series resumes at the right episode.
+   - Item 0's Arabic subtitles, TMDB ratings and YouTube playlist channels.
+   - The YouTube suggestions sign-in. Since the move the page offers Connect again, and the device
+     code fails at Google. Get the exact message; likely the consent screen still in Testing (its
+     sign-ins expire after 7 days) or a client of the wrong type, not the backup.
+   - CH+/CH− and digits over YouTube while the guard is paused (#30).
+
 1. **First device run.** Build `assembleDebug`, sideload on an Android TV box, confirm: app opens
    fullscreen, empty state shows the config URL, config page loads from a phone, adding an HLS
    channel plays. Record device, Android version and remote model in DEPLOYMENT.md.
@@ -137,40 +153,43 @@ Telly becomes a household IPTV player with Simple mode per TV. These come after 
 and playback fixes above, in this order; each milestone may be several PRs and is checked on the
 Kogan before the next starts.
 
-18. **M1 Release key, build flavours, export and import.** A release keystore held in GitHub Actions
-    secrets, never in the repo; CI signs release builds with it. Debug builds keep the shared key
-    and get a `.debug` package suffix so they install beside the release app; update DEPLOYMENT.md. `sideload` and `play` flavours: `play` leaves out
-    `HomeGuardService`, `WRITE_SECURE_SETTINGS` and the guard's page card, and Simple mode there
-    relies on Telly being the home app. Export and import on the web page, with everything ADR-033
-    lists: lineup, subscriptions with their passwords, film channels, settings, playback progress,
-    `secrets.json` and `guide/overrides.json` (caches stay out). It holds passwords, so
-    it is encrypted with a passphrase typed at export (a 4–6 digit PIN is too weak for a file that
-    can be copied); record the format in an ADR.
-    Then move the Kogan to the new key: export, uninstall, install, import. CI builds both flavours.
-19. **M2 Catalog and guide in SQLite.** Starts after item 0 has measured the JSON catalog's size
-    and read time on the Kogan. Room for the catalog (live channels, films, series, categories) and
+Work happens on the `full-mode` integration branch: branch from it and open PRs against it, not
+`main`. `main` keeps publishing the Simple-mode APK the Kogan installs, untouched by half-built
+Full mode. Merge `main` into `full-mode` after every fix that lands on `main`, and `full-mode` into
+`main` when a milestone is finished, checked on the Kogan and leaves Simple mode unchanged (S8).
+Each milestone has a GitHub issue in the "Full mode" milestone; a PR that finishes one says
+"Closes #n" and still moves the item to Done here.
+
+Screens follow the design handover in `docs/design/full-mode-handover` (ADR-036): `HANDOVER.md`
+lists each screen's board, landing focus and component. The milestone that builds a screen settles
+the handover's open questions for it (section 8) and records them in ADR-036.
+
+19. **M2 Catalog and guide in SQLite (#5).** Starts after item 0 has measured the JSON catalog's size
+    and read time on the Kogan. Room (its multiplatform version, with the bundled SQLite driver, in
+    `:shared`; ADR-035) for the catalog (live channels, films, series, categories) and
     the guide, so Full mode can search and page 10,000+ entries. Keep the guide for every channel
     for 24 hours (replacing ADR-020's lineup-only 36 hours); measure size and read time on the Kogan
-    with the household's provider, and fall back to My channels plus the browsed category if it is too much. Lineup,
-    subscriptions and settings stay JSON. Existing caches are rebuilt from the provider, not migrated.
-20. **M3 The two modes and Full mode's shell.** A mode setting (existing installs: Simple). Simple
+    with the household's provider, and fall back to My channels plus the browsed category if it is
+    too much. Lineup, subscriptions and settings stay JSON. Existing caches are rebuilt from the provider, not migrated.
+20. **M3 The two modes and Full mode's shell (#6).** A mode setting (existing installs: Simple). Simple
     to Full from the web page, or hold MENU for 5 s and type the PIN with the number keys (off with
     no PIN). Over YouTube the guard notices the 5 s hold and passes it to Telly; a short MENU press
     there still does nothing. Full to Simple from Settings or the page, no PIN; it turns the web
     server back on. The TV stops showing the PIN in the MENU overlay; the page gets "Forgot PIN?",
     which shows a one-time sign-in code on the TV for 2 minutes (ADR-033). Add
-    `androidx.tv:tv-material` in its own commit (ADR-034). The side rail, Live TV (subscriptions when there are several, categories, channels, a preview
-    window, now and next) and full-screen playback with up/down, digits and the info banner. Decide
+    `androidx.tv:tv-material` in its own commit (ADR-034). The theme from the design's tokens, the tab
+    row (ADR-036), Live TV (subscriptions when there are several, categories, channels, video in its
+    own window, now and next) and full-screen playback with up/down, digits and the info banner. Decide
     what BACK does at the top level of Full mode and record it.
-21. **M4 My channels on the TV, Search, parental hiding.** Add, remove and reorder My channels with
+21. **M4 My channels on the TV, Search, parental hiding (#7).** Add, remove and reorder My channels with
     the remote. Search across live channels, films and series of every subscription. Adult categories
     recognised by name and hidden; the PIN shows them for the session; the page can mark any
     category hidden or shown.
-22. **M5 Films and Series.** Poster rows by category, a details screen (TMDB when a key is set), play
+22. **M5 Films and Series (#8).** Poster rows by category, a details screen (TMDB when a key is set), play
     and resume, episodes by season. Reuse the film channels' subtitle and soundtrack choices.
-23. **M6 Guide grid.** Times across, channels down, opening on My channels with a category switcher;
+23. **M6 Guide grid (#9).** Times across, channels down, opening on My channels with a category switcher;
     OK on a programme on now tunes the channel.
-24. **M7 First run, typing on the TV, Settings.** First run: language, a subscription, My channels
+24. **M7 First run, typing on the TV, Settings (#10).** First run: language, a subscription, My channels
     (can be skipped), "Who is this TV for?" which sets the mode, then a PIN in either mode. The PIN is
     required from then on: "Remove the PIN" becomes "Change the PIN", and a TV updated without one
     keeps working while the page asks for one on its next visit. Typing fields use the system keyboard and show a QR code that opens the
@@ -178,7 +197,7 @@ Kogan before the next starts.
     mode keeps only the read-only MENU overlay, S1): language, mode, PIN, the web server on or off,
     the page's address and QR code, subscriptions, about. Turning the server off is refused while
     the TV is in Simple mode, and switching to Simple turns it back on.
-25. **M8 Ready for Google Play.** Trademark check on the name, store listing and screenshots, privacy
+25. **M8 Ready for Google Play (#11).** Trademark check on the name, store listing and screenshots, privacy
     policy (nothing leaves the house), content rating, the banner bitmap, target SDK as Play requires,
     a review of the `play` build for anything Play's policies reject, and a check on a second device
     (Chromecast with Google TV or Google TV Streamer) and the Android TV emulator.
@@ -212,6 +231,43 @@ Kogan before the next starts.
   and played full screen with the remote; ExoPlayer already plays files.
 - App allow-list on the config page, for households that do use Netflix or Prime through the guard.
 
+- Apple TV spike (ADR-035): a SwiftUI shell over `:shared` that tunes My channels on a real Apple
+  TV. Settle the open questions first: the player for MPEG-TS and MKV (AVPlayer cannot; VLCKit's
+  LGPL terms on the App Store, or mpv), whether the setup page's server runs on tvOS (and only
+  while Telly is open), YouTube by hand-off to the YouTube app (no WebView on tvOS), Simple mode
+  through Single App Mode on a supervised Apple TV, and the App Store's stance on IPTV players.
+- iPhone/iPad app (ADR-035): Full mode in SwiftUI over `:shared` with touch, plus "TVs at home"
+  (find Telly TVs by Bonjour, open each one's setup page in the app, Play on TV). No Simple mode.
+- Shared core on Apple: audit the regexes in `:shared` for `\s`, `\w` and `\d`, which match
+  Unicode on the TV (ICU) but only ASCII on Apple (M1b moved them unchanged; `TextClean` already
+  spells its classes out). Before the Apple TV spike shows provider names.
+- Shared core on Apple, HTTP (`KtorTransport`, M1b slice 3): run its wire behaviour on the Darwin
+  engine in CI's simulator job (today `HttpFetcherParityTest` runs it on Android's engine only),
+  and handle a redirect it will not follow whose body stalls: Darwin hands over the response only
+  with the first body bytes, so the call waits for the read timeout instead of returning the 3xx.
+- Apple backup crypto: AES-GCM via CryptoKit from Swift when the Apple app exists (ADR-037).
+  Until then `BackupCrypto` on Apple throws for sealing and opening; PBKDF2 and the header checks
+  already run there.
+- Shared core on Apple, guide (`XmlPull`, M1b slice 4): an Apple implementation of `XmlPull`
+  (xmlutil's streaming reader or `NSXMLParser`) when an Apple app first reads guides. It must
+  stream a large XMLTV file (tens of MB, gzipped) without loading it whole, and pass the same
+  tests `XmltvReaderTest` runs on Android's parser today (moved to common, with the adapter as
+  the only platform part).
+- `java.time` below Android 8: `minSdk` is 24, but `java.time` needs API 26 or core library
+  desugaring, which is off. The guide's times used it directly (lint's six `NewApi` errors);
+  since M1b they go through `kotlinx-datetime`, which on Android is `java.time` underneath, as
+  `RefreshSchedule` and `CatalogService` already were, so lint no longer sees it. Turn on
+  desugaring or raise `minSdk` to 26 before an Android 7 box is supported.
+  Until then, shared code must not call kotlinx-datetime's `Clock.System` on a path the TV runs (it
+  is `java.time` underneath): use `Portable.nowMillis()` (`System.currentTimeMillis()` on
+  Android), or let Android pass `System::currentTimeMillis`, as it does for `TvController`.
+- Shared core on Apple, remote keys (M1b slice 5): map the Siri Remote's presses to `RemoteKey`
+  in the tvOS app, and decide what the caregiver's list and previous-channel buttons mean there
+  (settings.json holds Android key codes; `ButtonRoles` and `SavedKeyCodes` assume them).
+- Android phones and tablets: the iPhone app's screens in Compose over the same `:shared` core.
+- Shared translations: move on-screen strings out of Android `strings.xml` into a format both
+  Android and Apple apps read, when the first Apple screen needs them.
+
 - Tizen (Samsung) / webOS (LG) web-app port sharing the channel model and config page; needs the
   hosted-config item below first. See DEPLOYMENT.md.
 
@@ -229,6 +285,23 @@ Kogan before the next starts.
 - Accessibility: optional spoken channel name on tune (TextToSpeech).
 
 ## Done
+
+- M1 Release key, build flavours, export and import (#4, ADR-033, ADR-037): `sideload` and `play`
+  flavours, the home guard in `sideload` only (#21); release builds signed in CI with a key held in
+  Actions secrets, debug builds as `com.ielali.simpletv.debug` on port 8081 that never take over a TV
+  with the release app, and a one-off `move` build for TVs installed before M1 (#22); the encrypted
+  backup format in the shared core (#23); export and import on the page, applied by a crash-safe
+  journal at Telly's next start, and a fix for a PIN-gate bypass that predates M1 (#24). Checked on a
+  Google TV emulator (Android 14); moving the Kogan to the release key is in #20.
+
+- M1b Shared core (#13, ADR-035): the pure logic is in a Kotlin Multiplatform `:shared` module that
+  builds for Android, iOS and tvOS, with Simple mode unchanged on the TV (#14, #15, #16, #17, #18
+  and the remote-keys PR). Where Android's own classes decide an answer (`java.net.URI`,
+  `HttpURLConnection`, `XmlPullParser`, two ICU regexes) Android keeps them behind an `expect`;
+  Apple has its own versions, tested against Android's answers, with the Apple-only gaps in Later.
+  Remote keys reach shared code as `RemoteKey` names. CI's macOS job runs the shared tests on the
+  iOS and tvOS simulators. Checked on a Google TV emulator (Android 14); the Kogan check follows
+  before `full-mode` reaches `main`.
 
 - The page's PIN can no longer be passed by spelling an API path differently: with a PIN set,
   `//api/...` or `/%61pi/...` reached their routes without a session (the PIN could be removed, or

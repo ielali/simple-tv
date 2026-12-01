@@ -9,5 +9,8 @@ class SettingsRepository(context: Context) {
     private val store = JsonStore(File(context.filesDir, "settings.json"), AppSettings.serializer()) { AppSettings() }
     val settings: StateFlow<AppSettings> = store.value
     fun current(): AppSettings = store.current()
+
+    /** settings.json in a backup (ADR-037). */
+    val backup: BackedUpFile = store.backup("settings.json")
     suspend fun replace(settings: AppSettings): AppSettings = store.replace(settings)
 }

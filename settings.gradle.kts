@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "simple-tv"
-include(":app")
+include(":app", ":shared")

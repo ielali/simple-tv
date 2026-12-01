@@ -33,7 +33,6 @@ data class GuardConfig(
  * RescueParty recovery loop.
  */
 object HomeGuardPolicy {
-    const val OWN_PACKAGE = "com.ielali.simpletv"
     const val STOCK_LAUNCHER = "com.google.android.apps.tv.launcherx"
     const val YOUTUBE_TV = "com.google.android.youtube.tv"
     const val YOUTUBE_MOBILE = "com.google.android.youtube"
@@ -67,9 +66,14 @@ object HomeGuardPolicy {
      * Keys while the current channel plays in the YouTube app. Channel keys change channel without
      * passing through Simple TV's screen; BACK and MENU do nothing, so the viewer cannot wander into
      * YouTube's browse screens; OK, left/right and media keys still control the video.
+     *
+     * While the guard is paused the household is using the TV, often YouTube itself: the arrows, OK,
+     * BACK, HOME and MENU are theirs, but CH+/CH− and the digits still change channel, since they mean
+     * nothing to YouTube and the rocker is how the household gets back to their channels.
      */
     fun onKeyDuringExternal(keyCode: Int, config: GuardConfig, now: Long, digitsPending: Boolean): KeyAction {
-        if (!isActive(config, now)) return KeyAction.PASS
+        if (!config.enabled) return KeyAction.PASS
+        if (!isActive(config, now)) return if (keyCode in PAUSED_CHANNEL_KEYS) KeyAction.ROUTE else KeyAction.PASS
         if (keyCode in config.listKeys) return KeyAction.CHANNEL_LIST
         if (keyCode in config.previousKeys) return KeyAction.PREVIOUS_CHANNEL
         return when (keyCode) {
@@ -83,6 +87,11 @@ object HomeGuardPolicy {
             else -> onKey(keyCode, config, now)
         }
     }
+
+    /** Over the YouTube hand-off these still change channel while the guard is paused. */
+    private val PAUSED_CHANNEL_KEYS: Set<Int> =
+        setOf(GuardKeys.CHANNEL_UP, GuardKeys.CHANNEL_DOWN) + (GuardKeys.DIGIT_0..GuardKeys.DIGIT_9) +
+            (GuardKeys.NUMPAD_0..GuardKeys.NUMPAD_9)
 
     fun onWindow(packageName: String?, config: GuardConfig, now: Long): WindowAction = when {
         packageName == null || !isActive(config, now) -> WindowAction.NONE
@@ -111,12 +120,12 @@ class Debouncer(private val windowMs: Long) {
     }
 }
 
-/** Process-wide state shared between MainActivity (which opens YouTube) and the guard service. */
-object GuardState {
+/** Process-wide state shared between TvController (which opens YouTube) and the guard service. */
+object GuardState : com.ielali.simpletv.tv.HandOffState {
     @Volatile
-    var allowedExternalPackages: Set<String> = emptySet()
+    override var allowedExternalPackages: Set<String> = emptySet()
 
     /** When Simple TV last opened the YouTube app; the account-picker helper only acts shortly after. */
     @Volatile
-    var externalLaunchedAt: Long = 0L
+    override var externalLaunchedAt: Long = 0L
 }

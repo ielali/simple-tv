@@ -1,0 +1,200 @@
+package com.ielali.simpletv.data
+
+import kotlin.test.assertEquals
+import kotlinx.coroutines.test.runTest
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlin.test.Test
+
+/**
+ * Runs ProviderLoader against an in-memory fake Xtream panel. (Android unit tests compile against
+ * android.jar, which has no com.sun.net.httpserver; HttpFetcherTest covers the real HTTP class.)
+ */
+class ProviderLoaderTest {
+
+    private val requests = mutableListOf<Pair<String, String?>>() // path?query to User-Agent
+
+    // Panel behaviour, changed per test
+    private var accountBody = """{"user_info":{"auth":1,"status":"Active","exp_date":"4102444800","max_connections":"1","active_cons":"0","allowed_output_formats":["m3u8","ts"]}}"""
+    private var apiEnabled = true
+    private var playlistEnabled = true
+    private var refuseUserAgent: String? = null
+
+    private val streams = """[
+        {"num":2,"name":"Sport 1","stream_id":202,"stream_icon":"http://logo/s1.png","category_id":"7"},
+        {"num":1,"name":"News 24","stream_id":"101","stream_icon":"","category_id":5},
+        {"num":3,"name":"Mystery","stream_id":303,"category_id":null}
+    ]"""
+    private val categories = """[{"category_id":"5","category_name":"UK | News"},{"category_id":7,"category_name":"UK | Sport"}]"""
+    private val vod = """[
+        {"num":2,"name":"Harvey (1950)","stream_id":51,"category_id":"3","container_extension":"mkv"},
+        {"num":1,"name":"The Apartment","stream_id":"50","category_id":"3","container_extension":"mp4","year":"1960"}
+    ]"""
+    private val seriesList = """[{"num":1,"name":"Fawlty Towers","series_id":77,"category_id":"9","cover":"http://c/ft.jpg","releaseDate":"1975-09-19"}]"""
+    private val seriesInfo = """{"episodes":{
+        "2":[{"id":"902","episode_num":1,"title":"Communication Problems","container_extension":"mp4","season":2}],
+        "1":[{"id":"802","episode_num":2,"title":"The Builders","container_extension":"mp4","info":{"duration_secs":1800}},
+             {"id":"801","episode_num":1,"title":"A Touch of Class","container_extension":"mp4","info":{"duration_secs":1790}}]
+    }}"""
+    private val playlist = "#EXTM3U\n#EXTINF:-1 group-title=\"Films\",Film 1\nhttp://panel/live/u/p/1.ts\n"
+
+    private val base = "http://panel.test:8080"
+
+    /** Routes like the real panel; "unreachable" host throws like a refused connection. */
+    private val panel = TextFetcher { url, headers ->
+        val uri = requireNotNull(UriParts.parse(url))
+        if (uri.host == "unreachable.test") throw okio.IOException("Connection refused")
+        val target = (uri.path ?: "") + (uri.rawQuery?.let { "?$it" } ?: "")
+        val ua = headers["User-Agent"]
+        requests += target to ua
+        val (code, body) = when {
+            refuseUserAgent != null && ua == refuseUserAgent -> 403 to "blocked"
+            target.startsWith("/player_api.php") && !apiEnabled -> 404 to "no api"
+            target.contains("action=get_live_streams") -> 200 to streams
+            target.contains("action=get_live_categories") -> 200 to categories
+            target.contains("action=get_vod_streams") -> 200 to vod
+            target.contains("action=get_vod_categories") -> 200 to """[{"category_id":"3","category_name":"Comedy"}]"""
+            target.contains("action=get_series_categories") -> 200 to """[{"category_id":"9","category_name":"British"}]"""
+            target.contains("action=get_series_info") -> 200 to seriesInfo
+            target.contains("action=get_series") -> 200 to seriesList
+            target.startsWith("/player_api.php") -> 200 to accountBody
+            target.startsWith("/get.php") && playlistEnabled -> 200 to playlist
+            target.startsWith("/list.m3u") -> 200 to playlist
+            else -> 404 to "not found"
+        }
+        HttpResult(code, body)
+    }
+
+    private fun xtream(password: String = "s3cret!") =
+        Provider(id = "p", name = "P", kind = ProviderKind.XTREAM, url = base, username = "user", password = password)
+
+    private suspend fun load(p: Provider) = ProviderLoader(panel).load(p)
+
+    @Test
+    fun `xtream api import names groups and orders channels`() = runTest {
+        val r = load(xtream()) as ProviderLoader.Result.Loaded
+        assertEquals("Xtream API", r.source)
+        assertEquals(listOf("News 24", "Sport 1", "Mystery"), r.channels.map { it.name })
+        assertEquals(listOf("UK | News", "UK | Sport", null), r.channels.map { it.group })
+        assertTrue(r.channels[0].url.endsWith("/live/user/s3cret%21/101.m3u8"))
+        assertEquals("http://logo/s1.png", r.channels[1].logoUrl)
+        assertEquals(null, r.channels[0].logoUrl)
+        assertEquals(4102444800L, r.account?.expiresAt)
+        assertTrue(r.channels.all { it.headers.isEmpty() }) // default User-Agent was accepted
+    }
+
+    @Test
+    fun `ts is used when the account does not allow hls`() = runTest {
+        accountBody = """{"user_info":{"auth":"1","status":"Active","allowed_output_formats":["ts"]}}"""
+        val r = load(xtream()) as ProviderLoader.Result.Loaded
+        assertTrue(r.channels[0].url.endsWith(".ts"))
+    }
+
+    @Test
+    fun `wrong login is explained without trying further`() = runTest {
+        accountBody = """{"user_info":{"auth":0}}"""
+        val r = load(xtream()) as ProviderLoader.Result.Failed
+        assertTrue(r.message.contains("did not accept this username and password"), r.message)
+        assertFalse(requests.any { it.first.startsWith("/get.php") })
+    }
+
+    @Test
+    fun `expired or disabled accounts are explained`() = runTest {
+        accountBody = """{"user_info":{"auth":1,"status":"Active","exp_date":"1000"}}"""
+        assertTrue((load(xtream()) as ProviderLoader.Result.Failed).message.contains("expired"))
+        accountBody = """{"user_info":{"auth":1,"status":"Banned"}}"""
+        assertTrue((load(xtream()) as ProviderLoader.Result.Failed).message.contains("Banned"))
+    }
+
+    @Test
+    fun `falls back to the playlist when the api is disabled`() = runTest {
+        apiEnabled = false
+        val r = load(xtream()) as ProviderLoader.Result.Loaded
+        assertEquals("M3U playlist", r.source)
+        assertEquals(listOf("Film 1"), r.channels.map { it.name })
+    }
+
+    @Test
+    fun `retries with a player user agent and keeps it for playback`() = runTest {
+        refuseUserAgent = ProviderLoader.DEFAULT_USER_AGENT
+        val r = load(xtream()) as ProviderLoader.Result.Loaded
+        assertEquals("Xtream API", r.source)
+        assertTrue(r.channels.all { it.headers["User-Agent"] == ProviderLoader.PLAYER_USER_AGENT })
+    }
+
+    @Test
+    fun `nothing available gives a clear message with no credentials in it`() = runTest {
+        apiEnabled = false; playlistEnabled = false
+        val r = load(xtream()) as ProviderLoader.Result.Failed
+        assertTrue(r.message.contains("HTTP 404"), r.message)
+        assertFalse(r.message.contains("s3cret"))
+        assertFalse(r.message.contains("user"))
+    }
+
+    @Test
+    fun `unreachable server is reported as such`() = runTest {
+        val closed = Provider(id = "p", name = "P", url = "http://unreachable.test:8080", username = "user", password = "pw")
+        val r = load(closed) as ProviderLoader.Result.Failed
+        assertTrue(r.message.contains("could not be reached"), r.message)
+    }
+
+    @Test
+    fun `m3u provider link works`() = runTest {
+        val m3u = Provider(id = "m", name = "M", kind = ProviderKind.M3U, url = "$base/list.m3u")
+        val r = load(m3u) as ProviderLoader.Result.Loaded
+        assertEquals(1, r.channels.size)
+    }
+
+    @Test
+    fun `groups are counted largest first with uncategorised last among equals`() = runTest {
+        val chs = listOf("A", "B", "B", null).mapIndexed { i, g -> Channel(id = "$i", number = 0, name = "$i", url = "u", group = g) }
+        assertEquals(listOf("B" to 2, "" to 1, "A" to 1), ProviderLoader.groups(chs))
+    }
+
+    @Test
+    fun `catalog holds live channels films and series with ids and categories`() = runTest {
+        val r = ProviderLoader(panel).loadCatalog(xtream(), now = 1000) as ProviderLoader.CatalogResult.Loaded
+        val c = r.catalog
+        assertEquals(listOf("101", "202", "303"), c.of(CatalogType.LIVE).map { it.id })
+        assertTrue(c.of(CatalogType.LIVE).all { it.url != null })
+        assertEquals(listOf("The Apartment", "Harvey (1950)"), c.of(CatalogType.FILM).map { it.name })
+        assertEquals(listOf("1960", "1950"), c.of(CatalogType.FILM).map { it.year })
+        assertEquals(listOf("mp4", "mkv"), c.of(CatalogType.FILM).map { it.ext })
+        assertEquals("Comedy", c.of(CatalogType.FILM).first().group)
+        val series = c.of(CatalogType.SERIES).single()
+        assertEquals("77" to "1975", series.id to series.year)
+        assertEquals("British", series.group)
+        assertEquals(1000L, c.loadedAt)
+    }
+
+    @Test
+    fun `episodes come back in season and episode order`() = runTest {
+        val eps = ProviderLoader(panel).loadEpisodes(xtream(), "77")!!
+        assertEquals(listOf("801", "802", "902"), eps.map { it.id })
+        assertEquals(30, eps.first().minutes)
+    }
+
+    @Test
+    fun `playlist-only providers get live channels and no films`() = runTest {
+        apiEnabled = false
+        val r = ProviderLoader(panel).loadCatalog(xtream()) as ProviderLoader.CatalogResult.Loaded
+        assertEquals(1, r.catalog.of(CatalogType.LIVE).size)
+        assertTrue(r.catalog.of(CatalogType.FILM).isEmpty())
+        assertTrue(r.catalog.of(CatalogType.LIVE).single().id.startsWith("u"))
+    }
+
+    @Test
+    fun `identify-as override is tried first`() = runTest {
+        val p = xtream().copy(userAgent = "MyPlayer/1.0")
+        ProviderLoader(panel).load(p)
+        assertEquals("MyPlayer/1.0", requests.first().second)
+    }
+
+    @Test
+    fun `test connection reports the account or the problem`() = runTest {
+        val ok = ProviderLoader(panel).test(xtream()) as ProviderLoader.Result.Loaded
+        assertEquals(4102444800L, ok.account?.expiresAt)
+        accountBody = """{"user_info":{"auth":0}}"""
+        assertTrue((ProviderLoader(panel).test(xtream()) as ProviderLoader.Result.Failed).message.contains("did not accept"))
+    }
+}

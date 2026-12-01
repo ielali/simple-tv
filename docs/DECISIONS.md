@@ -101,7 +101,8 @@ Decision: adopt that approach, rewritten in Kotlin with these changes:
   reach Google TV settings, for example to fix Wi-Fi, without a computer.
 - A key log and per-key block list on the config page replace adb logcat for the remote audit.
 - `tools/tv-admin.sh` refuses to disable protected packages and re-enables the stock home if it finds
-  it disabled.
+  it disabled. It also refuses any list entry that is not a plain package name (dotted letters,
+  digits, underscores): entries reach `adb shell`, whose remote sh would read quotes or `;`.
 Not adopted: their launcher UI, HDMI input switching (Realtek TV sets only), targetSdk 29, and
 direct-boot awareness (it would start Simple TV before credential storage unlocks).
 
@@ -235,9 +236,9 @@ Decision:
 - Optional PIN (`config/PinAuth.kt`): 4 to 6 digits, 5 wrong tries lock sign-in for 5 minutes, random
   session tokens kept in memory (signed out when the TV restarts) and sent as `Authorization: Bearer`.
   With a PIN set every `/api/*` route except `GET /api/auth` and `POST /api/auth/login` needs a token.
-  The gate (`config/PinGate.kt`) sits on the routing tree and judges the route Ktor matched as well
-  as the raw path: the router decodes segments and skips empty ones, so `//api/erase` or
-  `/%61pi/erase` reach the erase route and must meet the gate too.
+  The gate (`config/PinGate.kt`) sits on the routing tree and judges the route Ktor matched, not the
+  raw path: Ktor decodes each segment and skips empty ones before matching, so `/%61pi/erase` and
+  `//api/erase` reach `/api/erase` and must meet the gate too (found in M1's review).
   The PIN shows on the TV's own settings overlay (MENU), so whoever is in the room can sign in.
 - Error messages are plain words and never contain an address.
 
@@ -1002,9 +1003,9 @@ what the current viewer relies on.
 
 Decision:
 - One app, two modes, chosen per TV. **Simple mode** is today's product and keeps its rules unchanged
-  (CLAUDE.md, S1–S8). **Full mode** is a household player: a side rail with Live TV (start screen),
-  Guide, Films, Series, Search and Settings, and full-screen playback with channel up/down, digits and
-  an info banner. No per-person profiles at start; a profile picker would put a menu in front of the
+  (CLAUDE.md, S1–S8). **Full mode** is a household player: a side rail (a tab row since ADR-036)
+  with Live TV (start screen), Guide, Films, Series, Search and Settings, and full-screen playback
+  with channel up/down, digits and an info banner. No per-person profiles at start; a profile picker would put a menu in front of the
   Simple-mode viewer.
 - **My channels** is the lineup under a new name: the numbered list Simple mode plays, Full mode's
   first Live TV category, and what number keys tune in both modes. One list, edited from the TV or
@@ -1056,12 +1057,25 @@ Decision:
 - **Parental**: adult categories are recognised by name and hidden by default in Full mode; the PIN
   shows them for the session, and the web page can hide or show any category. Film rating rules stay
   as they are. Simple mode plays only My channels, so it needs nothing new.
-- **Scope**: Android TV and Google TV. Fire TV is a likely follow-up (same APK, guard unchecked
+- **Scope**: Android TV and Google TV (widened to Apple TV and iPhone/iPad by ADR-035). Fire TV is a likely follow-up (same APK, guard unchecked
   there). YouTube stays a channel source through the official player in both modes; no YouTube
   browsing or search in Full mode. Catch-up is left out of the first release.
 - **Order**: the open Kogan checks and playback fixes first (both modes share the engine), then
   M1–M8 in `docs/BACKLOG.md`. Every milestone is checked on the Kogan; a second device (a Chromecast
   with Google TV or a Google TV Streamer) and the Android TV emulator join before Play.
+
+M1 (#4) settled the open points, approved with the plan:
+- The release key was generated for the project (RSA 4096, 30 years) and lives only in the
+  repository's Actions secrets; the owner keeps an offline copy. Losing it means every TV moves
+  again by export and import.
+- A debug build beside the release one serves its page on port 8081 as `telly-debug.local`, never
+  starts at boot and never turns its guard on while the release app is installed.
+- TVs installed before M1 run `com.ielali.simpletv` signed with the public debug key; a one-off
+  `move` build of that package carries export, so they can move (docs/DEPLOYMENT.md).
+- The export passphrase is 10 to 256 characters, typed twice, never stored; export needs a PIN.
+- Import replaces every file the backup holds, after a summary and a confirmation; it does not
+  merge. It is applied at Telly's next start, not in place (ADR-037).
+- The `play` build's Simple mode gets nothing extra in M1: it relies on Telly being the home app.
 
 Consequences: CLAUDE.md's product rules are split into All modes, Simple mode and Full mode. Old
 rule 8 ("configuration happens off the TV") becomes A6, "configuration is possible off the TV".
@@ -1087,3 +1101,308 @@ list, focus indication). Simple mode's screens stay on plain Compose and Materia
 change cannot touch them. The dependency is added in its own commit with M3.
 
 Consequences: one more library to keep current. Leanback fragments and XML layouts stay out.
+
+## ADR-035 Ready for Apple platforms: a shared Kotlin core
+
+Context: Apple TV and iPhone/iPad apps will follow the Android TV app. About 5,300 lines of the
+pure logic (`data/`, `youtube/`, the tuner, navigator and `TvController`) are already Android-free
+and unit tested, but they lean on the JVM: `java.io.File` in 13 files, `HttpURLConnection`,
+`java.time` in the guide, and `XmlPullParser` in `Guide.kt`. M2 is about to add a database and M3–M7
+a lot of screen logic; building that straight into shared code costs less than moving it later.
+
+Decision:
+- **Platforms**: Apple TV first, iPhone and iPad second. Simple mode is for TVs only (Android TV and
+  Apple TV); phones and tablets get Full mode. A1 now reads "On a TV, the remote is the input".
+- **A Kotlin Multiplatform `:shared` module** holds the pure logic, built for Android, iOS and tvOS.
+  It uses multiplatform libraries: the Ktor client (behind `TextFetcher`), `kotlinx-datetime`,
+  `okio`, `kotlinx.serialization`, coroutines, and a multiplatform XML reader for the guide. M1b
+  moves today's pure code there with no change in behaviour, before M2.
+- **M2 uses Room's multiplatform version** with the bundled SQLite driver, in `:shared`. Room and
+  `androidx.sqlite` publish tvOS and iOS builds (checked on Google's Maven, November 2026).
+- **Screens only draw.** Each screen's state and input handling is a controller in `:shared` with
+  two entry points: remote keys, as Telly's own key names (Android TV, Apple TV), and touch actions
+  (iPhone, iPad). Compose on Android, SwiftUI on Apple.
+- **SwiftUI for both Apple platforms.** Compose Multiplatform does not run on tvOS, and there is no
+  Android phone app whose screens it would let us share. Swift reaches the shared core through SKIE
+  (coroutines and flows as Swift async), added with the first Apple app.
+- **The iPhone/iPad app** is a Full-mode player and a companion: "TVs at home" finds Telly TVs by
+  Bonjour (as `telly.local` already answers mDNS), opens each one's existing setup page in the app,
+  and sends Play on TV. No second setup interface.
+- **CI**: a macOS job compiles `:shared` for the Apple targets and runs the common tests, so the
+  core cannot drift back to JVM-only code.
+
+Open questions, for the Apple TV spike (backlog "Later") and not blocking Android work:
+- The player: AVPlayer plays HLS well but not raw MPEG-TS or MKV, which many providers and films
+  use. VLCKit (LGPL, check the App Store terms) or mpv.
+- Whether the setup page's server (Ktor) runs on tvOS, and the fact that it would only run while
+  Telly is open.
+- YouTube: tvOS has no WebView, so YouTube channels hand off to the YouTube app; iPhone can embed.
+- Simple mode on Apple TV: Single App Mode on a supervised device in place of the home guard.
+- Translations: a format Android and Apple both read, when the first Apple screen needs it.
+- The App Store's stance on IPTV players.
+
+Consequences: ADR-033's scope ("Android TV and Google TV") widens to these platforms; Android stays
+first and nothing on it waits for Apple. New pure logic goes in `:shared` with no `java.*` or Android
+imports (CLAUDE.md). Android phones and tablets become cheap later (the iPhone screens in Compose).
+
+Not adopted: Compose Multiplatform for the iPhone (two Apple UI toolkits, since tvOS needs
+SwiftUI); writing the Apple apps natively in Swift from scratch (the catalog, guide, subscription
+and queue logic would be written and tested twice); a Simple mode for touch screens (a different
+product, kept for later if ever).
+
+Moving the code (M1b) settled how a JVM call is replaced without changing the TV:
+- Where Android's own implementation decides the answer and a copy could drift, the shared code
+  declares an `expect` and Android's `actual` keeps the old call (`java.net.URI` in `UriParts`, the
+  `\p{L}\p{N}` regex in `lettersAndNumbers`). Apple gets a hand-written version tested against
+  Android's answers. Android's own classes are the reference, not the desktop JDK's: Android's
+  `URI` accepts host names the JDK's refuses.
+- Where the answer is plain arithmetic or a standard encoding, one common stand-in in `Portable`
+  replaces the call, with a parity test against the JVM.
+- HTTP: on the TV, `HttpFetcher` is `HttpURLConnection` as before (`UrlConnectionTransport`), so
+  its requests cannot change; Ktor on Android's engine re-implements that stack and differed in
+  ways that mattered (credentials kept across a redirect to another server, repeated query keys
+  regrouped, POST redirects, retries). Apple uses `KtorTransport` on the Darwin engine, which
+  follows Android's rules: the caller's headers only, the query as written, same-protocol
+  redirects up to 20 with Authorization dropped on leaving the server, POST 300 to 303 as a GET,
+  bodies as UTF-8, every failure an IOException. `HttpFetcherParityTest` runs KtorTransport on
+  Android's engine against the TV's fetcher on every build. Switching the TV to Ktor later is
+  possible, behind a setting tried on the Kogan first. `TextFetcher` and `FormPoster` suspend:
+  KtorTransport wrapped in `runBlocking` starved Ktor's Android engine at 64 callers on
+  `Dispatchers.IO`, as it reads bodies on that pool too. On the TV, `UrlConnectionTransport` still
+  runs its blocking calls on the caller's thread, which is an IO thread at every call site.
+- XML: the guide reader takes `XmlPull`, an interface of exactly the six calls it makes on a pull
+  parser. On the TV, `AndroidXmlPull` forwards them to Android's own `XmlPullParser`, so a guide
+  is read with the same calls in the same order (`XmltvReaderTest` records both). A
+  multiplatform XML library would have replaced Android's parser on the TV; Apple gets its own
+  implementation when an Apple app reads guides. XMLTV times keep java.time's smart resolving
+  (a day past the month's end moves back to the last day, 24:00 is the next midnight), checked
+  against the old code.
+- Numbers the code writes for itself (times, ids, log lines) use ASCII digits whatever the system
+  locale. The refresh time used `"%02d"`, which wrote Arabic-Indic digits under an Arabic system
+  locale and then failed to parse; it no longer does.
+- Remote keys: shared code takes `RemoteKey`, Telly's name for a button (digits, arrows, OK, BACK,
+  MENU, channel and page keys, media keys...). The app turns Android key codes into names in one
+  place, `RemoteKeys`, called by `MainActivity` and the home guard; codes that act alike everywhere
+  share a name (numpad digits are digits, ENTER is OK), and codes no shared logic reacts to have no
+  name, so volume, mute and power still reach the system (A1). `RemoteKeysEquivalenceTest` runs every
+  code from 0 to 320 through the old code-based logic, kept in the test, and the new path.
+- Buttons with a job (the channel list, previous channel) stay Android key codes in settings.json,
+  as the page chose them from keys pressed on the TV, so saved settings load unchanged (S8). The role
+  check therefore takes the raw code beside the `RemoteKey` (`TvController.roleOf(code)`), rather
+  than `RemoteKey` carrying its code: only the role check and the settings sanitiser read codes, and a
+  key the caregiver picked that has no name (FEATURED_APP_1, BOOKMARK) still works. The sanitiser's
+  table of protected codes moved to the shared core as `SavedKeyCodes`, a copy of the guard's
+  `GuardKeys` that a test keeps equal; the guard keeps its own. An Apple TV will store its own codes
+  the same way when it gets configurable buttons.
+- The YouTube hand-off: `TvController` reports the apps it opened through `HandOffState`, which the
+  app's `GuardState` implements, instead of writing the guard's object itself. Its `@Volatile`
+  fields use `kotlin.concurrent.Volatile`. Its clock is a required parameter, and Android passes
+  `System::currentTimeMillis` as before: kotlinx-datetime's `Clock.System` is `java.time` on Android,
+  which API 24 and 25 lack while desugaring is off.
+- The screen's order of decisions for a key (caregiver button, list, settings card, film or playlist
+  keys, channel control) is `ScreenKeys.onKeyDown`, pure; `TvViewModel` performs its answer. A key
+  with no name reaches `onRemoteKey`/`onListKey` as null and is treated as the old "any other code"
+  was: an empty, open list closes on it.
+
+## ADR-036 Full mode's design: a tab row, one focus look, video in its own window
+
+Context: Claude Design answered the Full mode brief with three directions (a drawer with rails, pill
+tabs with a hero, a numbered list with a preview) and then the full set of TV screens, the four
+Simple-mode screens that change and the setup page's update. The handover is in
+`docs/design/full-mode-handover`; it was reviewed against Apple's accessibility, colour, focus and
+right-to-left guidance before it came in.
+
+Decision:
+- **Direction B, pill tabs and a hero.** Full mode's sections are a tab row along the top (Live TV,
+  Guide, Films, Series, Search, then Settings as the last item), not ADR-033's side rail. It maps to
+  a tvOS tab bar and an iPhone bottom tab bar (ADR-035).
+- **Video plays in its own window** (384×216 dp on Home). No text, gradient or scrim over video
+  anywhere; dialogs and the now-playing banner are solid. This also suits the slow dongle.
+- **One focus look**: the focused item turns white with dark text and lifts 6%, blue buttons
+  included; no rings. On tvOS the system focus effect replaces it.
+- **Colour roles**: gold is "your place" (channel numbers, Resume, the next free number, the
+  Guide's now line); blue is the main action only; slate (`#3C557A`) is "selected"; sky a live
+  source, violet YouTube, mint "on now", red a wrong PIN or an offline source. Cards `#1F2C4A` on
+  `#0B1220`. Tokens in `kotlin/theme/Tokens.kt`.
+- **Text**: nothing under 16 sp, 18 sp in Arabic. Rows have minimum heights so font scale 1.3 works.
+- **Long lists** page by 50; holding the D-pad accelerates, channel up/down pages, a Filter button
+  narrows the open category by name. Provider prefixes ("AR |", "FHD") become chips.
+- **A failing channel** shows the "No signal" banner and keeps retrying, never a dialog (A2);
+  loading turns into it after 15 s.
+- **PIN**: the pad shows six slots whatever the length, so the length is not given away. First run
+  asks for it twice, with no skip. Hidden categories stay shown until Telly closes or the TV sleeps.
+- **Simple mode** (M3): the MENU overlay keeps only the address and QR code; the leave-PIN band takes
+  number keys only, does not say what it unlocks, and returns to the channel after 20 s without a
+  key; the one-time code drains for 2 minutes; the first play after switching shows only the
+  ordinary channel banner, held 8 s.
+- Not adopted: direction A (drawer and rails: heavier on the dongle, a drawer is foreign to tvOS) and
+  C (numbered list: fine for My channels, weak for films and series).
+
+Consequences: the handover's open questions (its section 8: what BACK does on Home, whether number
+keys tune from every screen, the one-time code and now-playing API, the guide's paging) are decided
+in the milestone that builds each screen and recorded here. Sizes are drawn, not yet seen on a TV:
+each screen is checked at 1080p on the Kogan. The Arabic strings are a draft.
+
+## ADR-037 Backup file format
+
+Context: M1 changes Telly's signing key, so the Kogan cannot update in place; ADR-033's export file
+moves it once and then serves as a backup. The file holds provider passwords and `secrets.json`, so
+it must be encrypted (A8: secrets only leave the TV sealed), and it must stay readable by later
+versions of Telly. The page's PIN (4 to 6 digits) is far too weak to protect a file that can be
+copied and attacked offline, so the file is sealed with a passphrase typed at export.
+
+Decision:
+- **Contents**, by name relative to the app's files directory (`Backup.FILES`): `channels.json`,
+  `providers.json`, `settings.json`, `queue_progress.json`, `youtube_playlists.json`,
+  `secrets.json`, `guide/overrides.json`. Caches stay out: catalogs, guide listings, logos,
+  `youtube_account.json`, `preview_checks.json`, the guard's screen reference
+  (`youtube_picker.json`, re-learned on the TV). A file the TV does not have is left out of the manifest; on import it
+  is absent, not emptied. Names a reader does not know (from a newer Telly) are ignored, and only
+  names in its own list are ever returned, so a manifest cannot name a path outside them.
+- **Layout**, byte for byte:
+
+  | Offset | Bytes | Value |
+  |---|---|---|
+  | 0 | 8 | `TELLYBAK` (ASCII) |
+  | 8 | 1 | format version, 1 |
+  | 9 | 1 | key derivation, 1 = PBKDF2-HMAC-SHA256 |
+  | 10 | 4 | iteration count, big-endian, 600,000 |
+  | 14 | 1 | salt length: exactly 16 in format 1 |
+  | 15 | 16 | salt, random |
+  | 31 | 12 | AES-GCM nonce, random |
+  | 43 | rest | AES-256-GCM ciphertext with the 16-byte tag appended |
+
+  Format 1's header is always 43 bytes. Bytes 0 to 42 are GCM's additional authenticated data, so a changed version or
+  iteration count fails like any other changed byte. The key is 32 bytes of PBKDF2 over the
+  passphrase's UTF-8 bytes (no trimming, no Unicode normalisation) and the salt; a passphrase
+  over 64 UTF-8 bytes is first replaced by its SHA-256, exactly as HMAC itself would (RFC 2104), so
+  the result is standard PBKDF2 but Android 7's `Mac` does not rehash the key every round. The plaintext is a
+  UTF-8 JSON manifest: `{"format":1,"appVersion":"…","createdAt":<epoch millis>,"files":{"channels.json":"<base64>",…}}`,
+  standard Base64 with padding, files in `Backup.FILES` order.
+- **Size**: a backup is at most 16 MiB (`Backup.MAX_FILE_BYTES`). Real ones are far smaller: a
+  lineup entry is a few hundred bytes of JSON, so even 5,000 channels and every other file come to
+  a few MB after Base64's third. `open` refuses a larger input before reading anything else, and
+  `seal` refuses to write one; slice 4 caps the upload with the same constant before buffering it,
+  so the 1 GB dongle never holds a huge body.
+- **Reading**: no `TELLYBAK` is "not a Telly backup"; a version above the reader's is "made by a
+  newer Telly"; an iteration count outside 100,000 to 2,000,000 (a little over three times today's
+  600,000), an unknown key derivation, a salt that is not 16 bytes, a cut header, or a passphrase
+  that seal would have refused (too long, or malformed) are refused before any key is derived (a
+  doctored count cannot stall the TV); a failed tag is "wrong passphrase, or the file is damaged",
+  since GCM cannot tell the two apart. The manifest's `format` must equal the header's version;
+  anything else, missing included, is damage.
+- **Passphrase**: 10 to 1,024 characters, counted in Unicode code points (an emoji or an Arabic
+  letter is one) without trimming, not only whitespace, and well-formed (an unpaired UTF-16
+  surrogate has no UTF-8 form and would silently become `?`); typed twice at export and never stored
+  (#4, Q3). Losing it loses the file. It is not Unicode-normalised (there is no normaliser in
+  common Kotlin), so the same words typed on another keyboard could give different bytes: the
+  page warns to type the passphrase the same way, on the same kind of device, at import.
+- **PBKDF2-HMAC-SHA256 with 600,000 rounds** (OWASP's 2023 figure), written once in `:shared` on
+  top of a platform HMAC: `PBKDF2WithHmacSHA256` only exists from Android API 26 and minSdk is 24,
+  while `javax.crypto.Mac` HmacSHA256 and `Cipher` AES/GCM exist on every supported Android. It
+  takes about 80 ms on a laptop JVM; the Kogan will be slower, and #20's device check times an
+  export.
+- **Crypto behind `expect`** (`BackupCrypto`, `hmacSha256`): `javax.crypto` and `SecureRandom` on
+  Android. On Apple, HMAC (okio) and `SecRandomCopyBytes` work, so the header checks and PBKDF2
+  run in the common tests there; AES-GCM is not in Apple's public C crypto, so sealing and opening
+  throw until the Apple app passes CryptoKit in from Swift (backlog).
+
+Not adopted: Argon2 or scrypt (stronger against GPUs, but neither is in Android's or Apple's
+platform crypto, so either would mean a native library or a hand-written memory-hard function on
+the 1 GB dongle); the PIN as the key (see Context); a zip inside the encryption (the files are
+small JSON; Base64 in a JSON manifest needs no new library and reads the same on every platform).
+
+Consequences: the format is versioned and every later Telly keeps reading format 1. A change to the
+layout, the key derivation or the manifest takes a new format number, an entry here and a reader
+that keeps the old one; `BackupTest` holds a known file as hex so the format cannot drift silently.
+Applying an import (replace everything, after a summary, #4 Q4) is slice 4's job, not the format's.
+
+**Export and import on the page** (slice 4, `config/BackupRoutes.kt`):
+- **Routes.** `POST /api/backup/export` takes `{"passphrase","confirm"}` and answers the file as
+  `telly-YYYY-MM-DD.tellybackup` (the TV's date). `POST /api/backup/inspect` takes the file as the raw
+  body and the passphrase percent-encoded in `X-Telly-Passphrase` (a header carries only ASCII; the
+  page uses `encodeURIComponent`), reads at most `Backup.MAX_FILE_BYTES` (413 from a larger
+  `Content-Length` before reading, or as soon as the body passes the cap), opens it and answers
+  counts only: lineup and film channels, subscriptions, resume points, guide matches, whether it
+  has a PIN. The cleaned files wait in memory for 5 minutes under a random one-time token, one
+  import at a time, and are dropped when the time is up, when another check replaces them, or once
+  applied. `POST /api/backup/apply {"token"}` replaces every file the backup has and leaves the
+  others. Not adopted: multipart (Ktor's reader buffers parts before a cap can apply).
+- **One at a time.** One export and one check run at once (409 otherwise): each holds up to a whole
+  backup in memory and runs PBKDF2 on a 1 GB dongle.
+- **One lock for the PIN** (`authLock`): signing in (the PIN read and the session issued), saving,
+  changing or removing the PIN, export (from its sign-in check through reading the files), an
+  import's commit and cancelling a restore all take it, and each checks the sign-in again inside it.
+  A first PIN saved while an unsigned export or import waits therefore keeps it out, a PIN saved by
+  one phone cannot be overwritten unsigned by another, and a sign-in with a PIN being changed is
+  judged against the new one. Inside the lock, a PIN change or an export also refuses (409) if a
+  restore was staged since the gate let it in.
+- **Passphrase at export: at most 256 characters**, below the format's 1,024. At import the
+  passphrase travels percent-encoded in a header, 12 bytes for a 4-byte character, and CIO refuses
+  header lines over 8 KiB; 256 such characters (3 KB) fit with room to spare. Import still takes
+  anything the format allows that fits.
+- **Export needs a PIN**, even though the page is otherwise open without one (403 "Set a PIN first"):
+  the file carries every subscription's password and key, and with no PIN anyone on the Wi-Fi could
+  take them away sealed with a passphrase of their choosing. **Import does not**, while no PIN is
+  set: a fresh install (the move to the release key) has none, and the rest of the page is open
+  then too. With a PIN set both need the session, as every route does, and apply checks again as it
+  commits, under the commit's lock, in case a PIN was set after the gate let the request in.
+- **Contents are checked and cleaned** (`BackupContents`). A store falls back to empty on a file it
+  cannot read, so a damaged file would silently wipe that part of the TV: inspect refuses a backup
+  with any file its store's serializer cannot read ("This backup contains a damaged channel list"),
+  and export refuses to copy a file the TV itself cannot read. Each file then goes through the rules
+  of a normal save (the lineup's numbering, `SettingsMerge.sanitize`, a PIN of 4 to 6 digits or none,
+  a subscription's trimmed name and address) and is staged as Telly writes it, not as it came. A
+  guard pause is not restored. Keys a newer Telly added to a file are dropped (same format only).
+- **Applied at the next start** (`RestoreJournal`). Apply writes the cleaned files into
+  `restore-pending/` and a copy of every file they replace into `restore-previous/` (each synced,
+  then each directory), then renames into place a marker with a random restore id, the files, which
+  existed before and the sizes of both, and a phase. `SimpleTvApp.onCreate` completes it before any
+  store is created:
+  1. `staged`: every staged file and every copy must be there at its recorded size; if one is not,
+     nothing has changed, and the failure is recorded.
+  2. `forward`: each staged file is renamed over its target; a file no longer staged was moved before
+     an interruption. A failed rename turns the phase to `rollback`.
+  3. `rollback`: each target gets its previous copy back, or is deleted if it did not exist.
+  The phase is written before each step's work, so a crash anywhere resumes and ends with all of the
+  backup or all of the old files. A staged restore is never replaced by another. No running code can
+  write old state back over it (the player's resume points, a queued guard pause, a catalog or
+  YouTube token refresh were all able to with the in-place reload first tried here), and caches stay
+  as they are and refresh as usual.
+  - **Durability.** A rename or delete survives a power cut only once its directory is synced, so the
+    journal syncs (`DirSync`; `Os.fsync` on the directory on Android, `boot/AndroidDirSync`) the
+    staging and the copies before the marker, the files directory after each marker change and each
+    file put in place or back, and the marker's removal before the copies are deleted. A file system
+    that refuses a directory sync is left to the kernel's writeback.
+  - **The outcome** goes to `restore-result.json` (id, ok, reason, time), and only then does the
+    marker go. That file is advisory: if it cannot be written, the restore still finishes and this
+    process reports the outcome from memory.
+  - **A restore that cannot finish** (a full disk during a rollback) keeps its marker and is tried
+    again at every start. Meanwhile Telly still starts (the TV is never blank), does not restart
+    itself into a loop, keeps refusing changes, and the page shows "The TV could not finish
+    restoring: free up space or restart the TV" (`/api/backup/result` says `stuck`, `/api/status`
+    `restoreStuck`).
+  - **When it takes effect.** Only while Telly's screen is in front (`RestoreRestarter`): "Replace"
+    then restarts its task (`Intent.makeRestartActivityTask` from the activity, a foreground start
+    allowed in both flavours) 800 ms after the answer, checking right before the restart and right
+    before ending the process that the restore is still staged and the screen still resumed; if not,
+    nothing more happens and the restore waits. The page polls the open
+    `GET /api/backup/result?id=` until it says `ok`, `failed` ("The restore failed; the TV kept its
+    previous settings") or `stuck`, then reloads. Otherwise (the YouTube app in front, the TV asleep)
+    nothing is restarted: the page stays up, the Backup card says the restore takes effect when Telly
+    is next opened and keeps polling for that restore's id, and the restart happens the moment
+    Telly's screen resumes (its own button; in sideload the guard or the home button; a reboot
+    completes it at start too). Restarting in the background was tried and dropped: it took the page
+    offline, and a restarted TvController would reselect a channel while YouTube played the old one.
+  - **Cancel.** While the restore is still in phase `staged` (nothing touched), "Cancel the restore"
+    (`POST /api/backup/cancel`, session or no PIN, under the lock) throws it away and lifts the 409;
+    once completion has started it is refused (409) and finishes at the next start.
+  - **Nothing is written meanwhile.** While a restore is staged every `/api` write route, export,
+    inspect and apply answer 409 "A restore is waiting for Telly to restart on the TV"
+    (`restoreGate`); reads, signing in and out and cancelling still work, and `/api/status` says it
+    waits. What a page wrote then would be overwritten by the restore, silently.
+  - Not adopted: reloading each store in place (first tried in this slice): anything running could
+    write old state back after the import, and a failure between files left half a restore.
+- **Declined:** encrypting the page's traffic for the upload. Plain HTTP on the home network is the
+  page's trust model (ADR-015): the PIN and the subscription forms already travel the same way, and
+  the backup itself is sealed.

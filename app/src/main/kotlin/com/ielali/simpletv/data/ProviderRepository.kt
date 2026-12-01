@@ -12,17 +12,26 @@ class ProviderRepository(context: Context) {
     fun current(): ProviderList = store.current()
     fun find(id: String): Provider? = current().providers.firstOrNull { it.id == id }
 
+    /** providers.json in a backup (ADR-037), passwords and all. */
+    val backup: BackedUpFile = store.backup("providers.json")
+
     /**
      * Replace the list. A provider whose password is null or blank keeps the password already stored
      * for that id, so the config page can round-trip providers without ever seeing the secret.
      */
-    suspend fun replaceAll(list: ProviderList): ProviderList {
-        val existing = current().providers.associateBy { it.id }
+    suspend fun replaceAll(list: ProviderList): ProviderList = store.update { stored ->
+        val existing = stored.providers.associateBy { it.id }
         val merged = list.providers.map { p ->
             val id = p.id.ifBlank { UUID.randomUUID().toString() }
             val password = p.password?.takeIf { it.isNotEmpty() } ?: existing[id]?.password
-            p.copy(id = id, name = p.name.trim().ifBlank { "Provider" }, url = p.url.trim(), password = password)
+            tidy(p.copy(id = id, password = password))
         }
-        return store.replace(ProviderList(version = 1, providers = merged))
+        ProviderList(version = 1, providers = merged)
+    }
+
+    companion object {
+        /** A subscription as it is saved: an id, a trimmed name (never blank) and address. Imports use it too. */
+        fun tidy(p: Provider): Provider =
+            p.copy(id = p.id.ifBlank { UUID.randomUUID().toString() }, name = p.name.trim().ifBlank { "Provider" }, url = p.url.trim())
     }
 }

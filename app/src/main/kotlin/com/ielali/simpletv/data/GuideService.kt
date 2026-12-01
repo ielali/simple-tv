@@ -67,6 +67,7 @@ class GuideService(
     private val short = ConcurrentHashMap<String, Pair<Long, List<Programme>>>()
     private val overrides = ConcurrentHashMap<String, String>()
     private val refreshLock = Mutex()
+    private val overridesLock = Mutex()
     @Volatile private var index: GuideMatch.Index? = null
     @Volatile var refreshing = false
         private set
@@ -79,9 +80,23 @@ class GuideService(
         dir.listFiles { f -> f.name.startsWith("src_") && f.name.endsWith(".json") }?.forEach { f ->
             runCatching { json.decodeFromString(SourceData.serializer(), f.readText()) }.getOrNull()?.let { data[it.id] = it }
         }
-        runCatching { json.decodeFromString(MapSerializer(String.serializer(), String.serializer()), File(dir, "overrides.json").readText()) }
-            .getOrNull()?.let(overrides::putAll)
+        loadOverrides()
         rebuildIndex()
+    }
+
+    private val overridesFile get() = File(dir, "overrides.json")
+
+    private fun loadOverrides() {
+        runCatching { json.decodeFromString(MapSerializer(String.serializer(), String.serializer()), overridesFile.readText()) }
+            .getOrNull()?.let(overrides::putAll)
+    }
+
+    /** guide/overrides.json in a backup (ADR-037): the guide channels matched by hand. */
+    val overridesBackup: BackedUpFile = object : BackedUpFile {
+        override val name = "guide/overrides.json"
+        override suspend fun snapshot(): ByteArray? = overridesLock.withLock {
+            withContext(Dispatchers.IO) { overridesFile.takeIf { it.isFile }?.readBytes() }
+        }
     }
 
     fun region(): String = Locale.getDefault().country.uppercase()
@@ -171,7 +186,7 @@ class GuideService(
                 val parser = Xml.newPullParser()
                 parser.setInput(input, null)
                 XmltvReader.read(
-                    parser, now - HOUR, now + 36 * HOUR,
+                    AndroidXmlPull(parser), now - HOUR, now + 36 * HOUR,
                     keep = { id -> id in keepIds },
                     onChannel = { id, n ->
                         channelsSeen += GuideChannel(s.id + "|" + id, id, n, s.id)
@@ -223,7 +238,7 @@ class GuideService(
         val idx = index ?: return Match()
         val k = GuideMatch.match(ch, idx) ?: return Match()
         val gc = channelNamed(k)
-        return Match(k, gc?.names?.firstOrNull() ?: gc?.id, gc?.let { data[it.source]?.label }, if (ch.epgId != null && idx.byId[ch.epgId.lowercase()] == k) "id" else "name")
+        return Match(k, gc?.names?.firstOrNull() ?: gc?.id, gc?.let { data[it.source]?.label }, if (ch.epgId?.let { idx.byId[it.lowercase()] } == k) "id" else "name")
     }
 
     /** The logo the TV guide gives the guide channel matched to [ch], if any (ADR-027). */
@@ -269,9 +284,11 @@ class GuideService(
 
     /** "Automatic" (null), "no guide" (""), or a guide channel key. */
     suspend fun setOverride(channelId: String, key: String?) {
-        if (key == null) overrides.remove(channelId) else overrides[channelId] = key
-        withContext(Dispatchers.IO) {
-            File(dir, "overrides.json").writeText(json.encodeToString(MapSerializer(String.serializer(), String.serializer()), HashMap(overrides)))
+        overridesLock.withLock {
+            if (key == null) overrides.remove(channelId) else overrides[channelId] = key
+            withContext(Dispatchers.IO) {
+                AtomicWrite.write(overridesFile, json.encodeToString(MapSerializer(String.serializer(), String.serializer()), HashMap(overrides)).toByteArray())
+            }
         }
         _version.value++
         // A guide channel picked by hand needs its programmes: read that guide again.

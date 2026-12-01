@@ -1,7 +1,8 @@
 # Telly (formerly Simple TV) — guide for AI developers
 
 Telly (code name Simple TV, package `com.ielali.simpletv`) is an IPTV player for Android TV and
-Google TV. Each TV runs in one of two modes (ADR-033):
+Google TV, with Apple TV and iPhone/iPad apps planned on a shared Kotlin core (ADR-035). Each TV
+runs in one of two modes (ADR-033); phones and tablets get Full mode only:
 
 - **Simple mode**, the original product: a modern set-top box behaves like a 1990s television for
   elderly viewers with no digital background. One remote, numbered channels, nothing else on screen.
@@ -22,7 +23,7 @@ This file is the contract for any AI agent working in this repository. Read it f
 
 ### All modes
 
-A1. **The remote is the TV's input.** No touch, no cursor. Volume, mute and power keys pass through
+A1. **On a TV, the remote is the input.** No touch, no cursor. Volume, mute and power keys pass through
     to the system untouched (`TvViewModel.handles`).
 A2. **Never blank on a stream error.** Stream errors show "No signal" and keep retrying.
 A3. **Every word on the TV screen is translated.** Put on-screen text in `values/strings.xml` and the
@@ -87,9 +88,30 @@ S4, 5 is A3, 5b is S5, 6 is A4, 7 is A5, 8 is A6.
 ## Layout
 
 ```
+shared/                   Kotlin Multiplatform core for Android, iOS and tvOS (ADR-035, M1b). Same
+                          packages as the app: a file listed below lives here, under
+                          src/commonMain/kotlin/com/ielali/simpletv/, once it has moved; its tests
+                          are in src/commonTest/ (kotlin.test; JVM-only checks in
+                          src/androidUnitTest/). Moved so far: data/Channel, TextClean,
+                          TvLanguage, Catalog, CatalogQuery, CatalogSort, PlaylistQueue, Years,
+                          FilmMeta, M3uParser, Provider, ProviderImport, XtreamApi, TmdbApi,
+                          RefreshSchedule; player/TrackPicker, TuneTracker, PlaybackStats;
+                          tv/ChannelNavigator, ChannelTuner, ChannelListNav, TvController;
+                          player/QueueKeys; data/AppSettings, SettingsMerge; guard/ButtonRoles;
+                          youtube/YouTubeEmbed, YouTubeAccount, YouTubeLookup;
+                          data/HttpFetcher (HttpURLConnection on Android, KtorTransport on Apple),
+                          FetchErrors, ProviderLoader, TmdbClient, Guide, ChannelLogos,
+                          WikiLogos, Backup (the encrypted backup file, ADR-037; its AES-GCM
+                          is BackupCrypto, javax.crypto on Android, not yet on Apple). Shared-only:
+                          tv/RemoteKey (Telly's key names), tv/ScreenKeys (which keys the TV
+                          screen keeps), data/Portable (stand-ins for JVM calls), data/UriParts (java.net.URI
+                          on Android, PortableUriParser on Apple) and data/XmlPull (the guide's
+                          pull parser: AndroidXmlPull wraps Android's; none on Apple yet)
 app/src/main/kotlin/com/ielali/simpletv/
   SimpleTvApp.kt          Application: owns ChannelRepository and starts ConfigServer
-  MainActivity.kt         Fullscreen activity; dispatchKeyEvent routes all remote keys to TvViewModel
+  MainActivity.kt         Fullscreen activity; dispatchKeyEvent names each remote key (RemoteKeys)
+                          and routes it to TvViewModel
+  tv/RemoteKeys.kt        The one map from Android key codes to RemoteKey (ADR-035); the guard uses it too
   tv/ChannelTuner.kt      Pure Kotlin digit-entry state machine (timeout / max digits / OK)
   tv/ChannelNavigator.kt  Pure functions: resolve number, next, previous
   tv/ChannelListNav.kt    Pure: the channel list's keys, wrap and paging, visible window (ADR-022)
@@ -101,7 +123,7 @@ app/src/main/kotlin/com/ielali/simpletv/
   data/LogoService.kt     Finds logos for channels without one: guide, iptv-org, Wikidata, YouTube (ADR-027)
   data/WikiLogos.kt       Pure: Wikidata look-ups by name or brand and Commons picture addresses (ADR-027)
   tv/TvController.kt      App-scoped TV state: current channel, digits, banner, YouTube-app hand-off.
-                          Android-free; driven by the screen and, over YouTube, by the guard
+                          Takes RemoteKey; driven by the screen and, over YouTube, by the guard
   tv/ExternalPlayer.kt    Opens the YouTube app / brings Telly forward from app context
   tv/TvViewModel.kt       Screen adapter: video surface + settings overlay, exposes TvUiState
   tv/LocaleSupport.kt     Applies the config page's TV language to Telly's screen only
@@ -124,10 +146,18 @@ app/src/main/kotlin/com/ielali/simpletv/
   data/XtreamApi.kt       player_api.php URLs and lenient JSON parsing (account, categories, streams)
   data/FetchErrors.kt     Caregiver-readable failure messages; redact() strips credentials
   data/HttpFetcher.kt     HTTP GET that returns status codes instead of throwing
-  data/JsonStore.kt       Generic one-file JSON persistence with a StateFlow
+  data/JsonStore.kt       Generic one-file JSON persistence with a StateFlow, written atomically, changes
+                          under one lock; BackedUpFile (a household file read for an export), AtomicWrite
+  data/RestoreJournal.kt  An imported backup staged with the files it replaces and a phased marker, put in
+                          place (or rolled back) at the next start before any store opens its file;
+                          crash-safe at every step, directories synced (DirSync); cancel while staged;
+                          the outcome in restore-result.json (ADR-037)
+  boot/RestoreRestarter.kt Pure: restarts Telly's task for a staged restore only while its screen is in front
+  boot/AndroidDirSync.kt  DirSync on Android: Os.fsync on the directory
   data/SettingsRepository.kt settings.json persistence
   data/M3uParser.kt       IPTV playlist import
-  config/ConfigServer.kt  Ktor CIO server on :8080: web UI, PIN sign-in, status, settings, guard
+  config/ConfigServer.kt  Ktor CIO server on :8080 (:8081 debug): web UI, PIN sign-in, status, settings, guard
+  config/PageAddress.kt   The build's page port and .local name, from BuildConfig (debug: 8081, telly-debug)
   config/ContentRoutes.kt Lineup, subscriptions, catalog, film channels, YouTube, Play on TV routes
   config/ApiViews.kt      What the page may see: no stream addresses, no passwords (pure, tested)
   config/PreviewRoutes.kt The page's preview player (ADR-029): token, relay route, the bundled hls.js
@@ -138,6 +168,15 @@ app/src/main/kotlin/com/ielali/simpletv/
   data/PreviewChecks.kt   What each preview showed about its channel (worked, failed, not for
                           browsers), kept in preview_checks.json for the lists' marks
   config/PinAuth.kt       PIN rules: 4-6 digits, 5 tries then 5-minute lock, in-memory sessions
+  config/PinGate.kt       The sign-in gate on the routing tree: judges the matched route, so encoded or
+                          doubled-slash spellings of /api routes meet it too (no-store, session once a PIN is set);
+                          restoreGate: 409 on every /api write while a restore waits
+  config/PinRoutes.kt     Signing in, and setting, changing or removing the PIN, under the lock export and
+                          import share
+  config/BackupRoutes.kt  Export, inspect and apply of the backup file (ADR-037): PIN-only export,
+                          capped upload, one check at a time, counts-only summary, staged restore, result
+                          by id, cancel
+  config/BackupContents.kt Pure: a backup's files read and cleaned with each store's rules; summary counts
   data/Catalog*.kt        Cached catalogs, refresh service and schedule, queries, lineup flags
   data/PlaylistQueue.kt   Film/series queue rules (pure); data/QueuePlayback.kt plays and resumes
   data/SecretsStore.kt    Page PIN, YouTube key and TMDB key, never returned by the API
@@ -154,16 +193,31 @@ app/src/main/kotlin/com/ielali/simpletv/
   config/QrCode.kt        ZXing wrapper: URL -> module matrix (pure JVM)
   tv/QrCodeView.kt        Compose canvas renderer for the QR matrix
   boot/BootReceiver.kt    Start on boot (re-enables the guard first; its exemption allows the start)
+  boot/BootTakeover.kt    Pure: the debug app stays down at boot while the release app is installed
+  guard/Guard.kt          What main code needs from the home guard; each flavour's GuardFactory
+                          builds one (sideload: the guard below; play: NoGuard). GuardPause: the
+                          TV says "paused" only where a guard exists
+  guard/HomeGuardPolicy.kt  Pure decisions for keys and windows; GuardKeys.kt mirrors KeyEvent codes
+  guard/KeyLog.kt         Recent key presses for the config page's "Remote buttons" card
+  config/GuardViews.kt    Pure: /api/keys answers; without a guard no button is blocked
+  config/GuardRouteContext.kt What each flavour's config/GuardRoutes may use
+  data/SettingsMerge.kt   Partial PUT /api/settings; also sanitizes blocked keys
+app/src/sideload/         The home guard, sideload build only (S7, ADR-033): its AndroidManifest.xml
+                          adds the service and WRITE_SECURE_SETTINGS, res/xml its accessibility XML
+  kotlin/.../guard/GuardFactory.kt  HomeGuard: the Guard over the service, GuardSetup and the picker
+  config/GuardRoutes.kt   /api/guard, pause, resume, YouTube account screen (as before)
   guard/HomeGuardService.kt Accessibility service: HOME/TV keys -> Telly, swallows shortcut keys,
                           covers the stock home and sponsored apps (soft kiosk, no factory reset)
-  guard/HomeGuardPolicy.kt  Pure decisions for keys and windows; GuardKeys.kt mirrors KeyEvent codes
   guard/GuardSetup.kt     Enables/disables the service via WRITE_SECURE_SETTINGS (granted over adb)
-  guard/KeyLog.kt         Recent key presses for the config page's "Remote buttons" card
   guard/BannerOverlay.kt  Channel banner drawn over the YouTube app (accessibility overlay window)
   guard/AccountPicker.kt  Pure detector for YouTube's "Who's watching?" + throttle + screen log
-  data/SettingsMerge.kt   Partial PUT /api/settings; also sanitizes blocked keys
+  guard/ScreenFingerprint.kt, PickerReferenceStore.kt  The account screen's look, and where it is kept
+app/src/play/kotlin/.../guard/GuardFactory.kt  NoGuard: no service, no banner over YouTube
+app/src/play/kotlin/.../config/GuardRoutes.kt  Only GET /api/guard, answering {"available":false}
 app/src/main/assets/config/index.html   Caregiver web UI (vanilla JS, one file, no build step);
                                         built from docs/design/handoff/Main.dc.html
+docs/design/full-mode-handover/          Full mode's TV design, Simple-mode changes and the page's update
+                                        (ADR-036); port the boards, do not run them
 app/src/main/assets/config/hls.min.js   hls.js 1.7.4 for the page's preview player (ADR-029), as
                                         published; its licence is beside it
 tools/tv-admin.sh                       adb admin: status, install, guard-on/off, stock, debloat, restore
@@ -172,7 +226,13 @@ tools/tv-playback.py                    adb measurements: past freezes on the TV
                                         prints no stream address, host or credential
 tools/debloat/*.txt                     Reversible debloat lists (disable, never uninstall)
 tools/test/tv-admin.test.sh             Runs tv-admin.sh against a fake adb (CI runs it)
-app/src/test/kotlin/...                 JVM unit tests for everything without Android deps
+tools/test/release-signature.sh         Checks a release APK carries the release certificate, not the
+                                        debug one (CI runs it and its test)
+tools/test/move-apk.sh                  Checks the move APK: com.ielali.simpletv, "Telly", debug key only
+tools/test/flavour-manifests.sh         Checks the built APKs' manifests and code: guard in sideload, none
+                                        in play (CI runs it)
+app/src/test/kotlin/...                 JVM unit tests for everything without Android deps;
+                                        src/testSideload and src/testPlay for one flavour's code
 docs/                                   Feasibility, architecture, decisions, backlog, deployment
 ```
 
@@ -180,12 +240,23 @@ docs/                                   Feasibility, architecture, decisions, ba
 
 - **Pick work from `docs/BACKLOG.md`**, top to bottom unless told otherwise. Move an item to "Done"
   in the same commit that finishes it. Add new items you discover rather than fixing them silently.
+- **Full mode (M1–M8) is built on the `full-mode` branch.** Branch from it and target PRs at it; fixes
+  for Simple mode and items 0–17 go to `main` as before. See the Full mode section of the backlog.
 - **Record decisions in `docs/DECISIONS.md`** when you choose between approaches (library, protocol,
   UX behaviour). One short entry: context, decision, consequences.
 - **Pure logic stays Android-free.** Anything in `tv/ChannelTuner`, `tv/ChannelNavigator`, `tv/TvController`, `data/`,
   `youtube/`, `guard/HomeGuardPolicy`, `guard/GuardKeys`, `guard/AccessibilityServiceList`, `guard/KeyLog`
   must compile without Android so it is unit-testable on the JVM. Put Android calls in the
   ViewModel, Activity, Compose or engine classes.
+- **From M1b, pure logic lives in `:shared`'s common code** (ADR-035) and must also build for iOS
+  and tvOS: no `java.*`, no Android imports. Use the Ktor client, `kotlinx-datetime`, `okio` and
+  `kotlinx.serialization`. Each screen's state and input handling is a plain controller in
+  `:shared` with two entry points, remote keys (Telly's own key names, `RemoteKey`, which the app
+  maps from Android key codes in `tv/RemoteKeys` only) and touch actions; Compose and SwiftUI screens only draw its state. A macOS CI job keeps the Apple
+  targets compiling.
+  Regex `\s`, `\w` and `\d` mean Unicode classes on the TV (Android's ICU) but ASCII on the JVM and
+  on Apple: where non-ASCII text matters (names, Arabic), spell the class out, as `TextClean` does.
+  A JVM call gets a stand-in in `Portable` with a parity test against the JVM in `androidUnitTest`.
 - **Unit tests compile against android.jar, not the full JDK.** JDK-only APIs such as
   `com.sun.net.httpserver` fail in CI even when a plain JVM run passes. Fake `TextFetcher` for HTTP
   logic; use `java.net.ServerSocket` when real sockets are needed (see `HttpFetcherTest`).
@@ -197,9 +268,16 @@ docs/                                   Feasibility, architecture, decisions, ba
   (ADR-034); keep it out of Simple mode's screens.
 - **Two build flavours from M1** (ADR-033): `sideload` carries the home guard, `play` leaves out the
   accessibility service and anything that needs adb-granted permissions. Everything else is shared.
+  Guard code that touches Android lives in `app/src/sideload/`; main code reaches it only through
+  `guard/Guard`, `GuardFactory` and `config/GuardRoutes`, which `src/play/` answers with `NoGuard`
+  and a lone `GET /api/guard`. Run every Gradle
+  check for both flavours (`testSideloadDebugUnitTest testPlayDebugUnitTest`, and so on; `:shared:testDebugUnitTest` for the shared core).
   From M1 release builds are signed with a key held only in CI; debug builds keep the committed
   shared key and install as a separate app (`.debug` package suffix), so a laptop build never has
-  to replace the TV's release install.
+  to replace the TV's release install. Beside the release app the debug one never takes over (no
+  start at boot, BootTakeover; tv-admin.sh refuses its guard). A third build type, `move`
+  (sideload only), is the old `com.ielali.simpletv` with the shared key: a one-off to export from
+  TVs installed before M1 (docs/DEPLOYMENT.md).
 - **Keep dependencies in `gradle/libs.versions.toml`.** Bump versions in one commit on their own.
 - **No secrets, no analytics, no network calls except stream playback, YouTube embeds and the LAN
   config server.**
@@ -211,17 +289,26 @@ docs/                                   Feasibility, architecture, decisions, ba
 ## Build and verify
 
 ```bash
-./gradlew testDebugUnitTest      # JVM unit tests (fast, run before every commit)
-./gradlew assembleDebug          # debug APK -> app/build/outputs/apk/debug/
-./gradlew lintDebug              # Android lint
+./gradlew :shared:testDebugUnitTest testSideloadDebugUnitTest testPlayDebugUnitTest # JVM unit tests: shared core, both flavours (run before every commit)
+./gradlew :shared:iosSimulatorArm64Test # the shared core's tests on the iOS simulator (macOS)
+./gradlew assembleSideloadDebug assemblePlayDebug # debug APKs (com.ielali.simpletv.debug) -> app/build/outputs/apk/<flavour>/debug/
+./gradlew assembleSideloadRelease assemblePlayRelease # release APKs, unsigned unless RELEASE_* are set (CI);
+                                                      # signing locally needs --no-configuration-cache
+./gradlew lintSideloadDebug lintPlayDebug         # Android lint
 bash tools/test/tv-admin.test.sh # admin script against a fake adb
-adb connect <tv-ip>:5555 && adb install -r app/build/outputs/apk/debug/app-debug.apk
-adb shell am start -n com.ielali.simpletv/.MainActivity
+bash tools/test/flavour-manifests.sh # after assembling debug and release: guard in sideload only
+bash tools/test/release-signature.test.sh # the release signature and move APK checks, with throwaway keys
+adb connect <tv-ip>:5555 && adb install -r app/build/outputs/apk/sideload/debug/app-sideload-debug.apk
+adb shell am start -n com.ielali.simpletv.debug/com.ielali.simpletv.MainActivity # page on :8081
 adb shell input keyevent KEYCODE_1   # simulate remote keys; see docs/DEPLOYMENT.md
 ```
 
-CI (`.github/workflows/android.yml`) runs tests, assembles the debug APK, runs lint and uploads the
-APK as an artifact. A push that turns CI red is a bug to fix immediately.
+CI (`.github/workflows/android.yml`) runs tests, assembles the debug and release APKs, signs the
+release ones with the key in its secrets and checks their certificate, runs lint and uploads the APKs
+as artifacts; `main` publishes the signed release APKs. The debug build is
+`com.ielali.simpletv.debug` ("Telly debug", page on 8081 and `telly-debug.local`) and installs beside
+the release `com.ielali.simpletv` (8080, `telly.local`); `tools/tv-admin.sh --debug` targets it.
+A push that turns CI red is a bug to fix immediately.
 
 Sandbox note: some AI sandboxes block `dl.google.com` / `maven.google.com`. If the Android Gradle
 Plugin cannot be resolved, verify the pure-logic packages with a throwaway Kotlin/JVM Gradle project

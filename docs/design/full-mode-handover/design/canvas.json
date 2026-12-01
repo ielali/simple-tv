@@ -1,0 +1,1180 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-11-30T07:30:00Z"
+ },
+ "title": "Telly Full mode: UI directions",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 960,
+   "h": 540,
+   "title": "A · Drawer and rails"
+  },
+  "B-Hero.dc.html": {
+   "x": 1040,
+   "y": 0,
+   "w": 960,
+   "h": 540,
+   "title": "B · Pill tabs and hero (chosen)"
+  },
+  "C-Split.dc.html": {
+   "x": 2080,
+   "y": 0,
+   "w": 960,
+   "h": 540,
+   "title": "C · Numbered list and preview"
+  },
+  "Categories.dc.html": {
+   "x": 0,
+   "y": 1300,
+   "w": 960,
+   "h": 540,
+   "title": "Categories and channels"
+  },
+  "Guide.dc.html": {
+   "x": 1040,
+   "y": 1300,
+   "w": 960,
+   "h": 540,
+   "title": "Guide"
+  },
+  "Options.dc.html": {
+   "x": 2080,
+   "y": 1300,
+   "w": 960,
+   "h": 540,
+   "title": "Channel options"
+  },
+  "Films.dc.html": {
+   "x": 0,
+   "y": 2200,
+   "w": 960,
+   "h": 540,
+   "title": "Films"
+  },
+  "Series.dc.html": {
+   "x": 1040,
+   "y": 2200,
+   "w": 960,
+   "h": 540,
+   "title": "Series detail"
+  },
+  "Search.dc.html": {
+   "x": 2080,
+   "y": 2200,
+   "w": 960,
+   "h": 540,
+   "title": "Search"
+  },
+  "Playing.dc.html": {
+   "x": 0,
+   "y": 3100,
+   "w": 960,
+   "h": 540,
+   "title": "Now playing banner"
+  },
+  "Pin.dc.html": {
+   "x": 1040,
+   "y": 3100,
+   "w": 960,
+   "h": 540,
+   "title": "Enter PIN"
+  },
+  "Forgot-PIN.dc.html": {
+   "x": 2080,
+   "y": 3100,
+   "w": 960,
+   "h": 540,
+   "title": "Forgot PIN: one-time code"
+  },
+  "Live-AR.dc.html": {
+   "x": 1040,
+   "y": 4900,
+   "w": 960,
+   "h": 540,
+   "title": "Live TV in Arabic (right to left)"
+  },
+  "Sources.dc.html": {
+   "x": 0,
+   "y": 4000,
+   "w": 960,
+   "h": 540,
+   "title": "Sources: Live TV with several sources"
+  },
+  "Settings.dc.html": {
+   "x": 1040,
+   "y": 4000,
+   "w": 960,
+   "h": 540,
+   "title": "Settings"
+  },
+  "Mode.dc.html": {
+   "x": 2080,
+   "y": 4000,
+   "w": 960,
+   "h": 540,
+   "title": "TV mode"
+  },
+  "First-run.dc.html": {
+   "x": 0,
+   "y": 4900,
+   "w": 960,
+   "h": 540,
+   "title": "First run: no subscription yet"
+  },
+  "Categories-AR.dc.html": {
+   "x": 2080,
+   "y": 4900,
+   "w": 960,
+   "h": 540,
+   "title": "Categories in Arabic"
+  },
+  "Guide-AR.dc.html": {
+   "x": 0,
+   "y": 5800,
+   "w": 960,
+   "h": 540,
+   "title": "Guide in Arabic"
+  },
+  "Options-AR.dc.html": {
+   "x": 1040,
+   "y": 5800,
+   "w": 960,
+   "h": 540,
+   "title": "Channel options in Arabic"
+  },
+  "Films-AR.dc.html": {
+   "x": 2080,
+   "y": 5800,
+   "w": 960,
+   "h": 540,
+   "title": "Films in Arabic"
+  },
+  "Series-AR.dc.html": {
+   "x": 0,
+   "y": 6700,
+   "w": 960,
+   "h": 540,
+   "title": "Series in Arabic"
+  },
+  "Search-AR.dc.html": {
+   "x": 1040,
+   "y": 6700,
+   "w": 960,
+   "h": 540,
+   "title": "Search in Arabic (Arabic keyboard)"
+  },
+  "Playing-AR.dc.html": {
+   "x": 2080,
+   "y": 6700,
+   "w": 960,
+   "h": 540,
+   "title": "Now playing in Arabic"
+  },
+  "Pin-AR.dc.html": {
+   "x": 0,
+   "y": 7600,
+   "w": 960,
+   "h": 540,
+   "title": "Enter PIN in Arabic"
+  },
+  "Forgot-PIN-AR.dc.html": {
+   "x": 1040,
+   "y": 7600,
+   "w": 960,
+   "h": 540,
+   "title": "One-time code in Arabic"
+  },
+  "Sources-AR.dc.html": {
+   "x": 2080,
+   "y": 7600,
+   "w": 960,
+   "h": 540,
+   "title": "Sources in Arabic"
+  },
+  "Settings-AR.dc.html": {
+   "x": 0,
+   "y": 8500,
+   "w": 960,
+   "h": 540,
+   "title": "Settings in Arabic"
+  },
+  "Mode-AR.dc.html": {
+   "x": 1040,
+   "y": 8500,
+   "w": 960,
+   "h": 540,
+   "title": "TV mode in Arabic"
+  },
+  "First-run-AR.dc.html": {
+   "x": 2080,
+   "y": 8500,
+   "w": 960,
+   "h": 540,
+   "title": "First run in Arabic"
+  },
+  "Tokens.dc.html": {
+   "x": 3120,
+   "y": 0,
+   "w": 960,
+   "h": 540,
+   "title": "TV tokens and what is shared with the web"
+  },
+  "Loading.dc.html": {
+   "x": 0,
+   "y": 9400,
+   "w": 960,
+   "h": 540,
+   "title": "Loading a channel"
+  },
+  "Empty-mine.dc.html": {
+   "x": 2080,
+   "y": 9400,
+   "w": 960,
+   "h": 540,
+   "title": "My channels empty"
+  },
+  "Pin-wrong.dc.html": {
+   "x": 0,
+   "y": 10300,
+   "w": 960,
+   "h": 540,
+   "title": "Wrong PIN"
+  },
+  "Pin-locked.dc.html": {
+   "x": 1040,
+   "y": 10300,
+   "w": 960,
+   "h": 540,
+   "title": "PIN locked after 5 tries"
+  },
+  "Sources-offline.dc.html": {
+   "x": 2080,
+   "y": 10300,
+   "w": 960,
+   "h": 540,
+   "title": "Source offline"
+  },
+  "Loading-AR.dc.html": {
+   "x": 0,
+   "y": 11200,
+   "w": 960,
+   "h": 540,
+   "title": "Loading, Arabic"
+  },
+  "Empty-mine-AR.dc.html": {
+   "x": 2080,
+   "y": 11200,
+   "w": 960,
+   "h": 540,
+   "title": "Empty My channels, Arabic"
+  },
+  "Pin-wrong-AR.dc.html": {
+   "x": 0,
+   "y": 12100,
+   "w": 960,
+   "h": 540,
+   "title": "Wrong PIN, Arabic"
+  },
+  "Pin-locked-AR.dc.html": {
+   "x": 1040,
+   "y": 12100,
+   "w": 960,
+   "h": 540,
+   "title": "PIN locked, Arabic"
+  },
+  "Sources-offline-AR.dc.html": {
+   "x": 2080,
+   "y": 12100,
+   "w": 960,
+   "h": 540,
+   "title": "Source offline, Arabic"
+  },
+  "Simple-menu.dc.html": {
+   "x": 0,
+   "y": 13000,
+   "w": 960,
+   "h": 540,
+   "title": "Simple mode: MENU overlay"
+  },
+  "Simple-menu-AR.dc.html": {
+   "x": 0,
+   "y": 14800,
+   "w": 960,
+   "h": 540,
+   "title": "Simple mode: MENU overlay, Arabic"
+  },
+  "Simple-pin.dc.html": {
+   "x": 1040,
+   "y": 13000,
+   "w": 960,
+   "h": 540,
+   "title": "Simple mode: PIN to leave"
+  },
+  "Simple-pin-AR.dc.html": {
+   "x": 1040,
+   "y": 14800,
+   "w": 960,
+   "h": 540,
+   "title": "Simple mode: PIN to leave, Arabic"
+  },
+  "Simple-pin-wrong.dc.html": {
+   "x": 2080,
+   "y": 13000,
+   "w": 960,
+   "h": 540,
+   "title": "Simple mode: wrong PIN"
+  },
+  "Simple-pin-wrong-AR.dc.html": {
+   "x": 2080,
+   "y": 14800,
+   "w": 960,
+   "h": 540,
+   "title": "Simple mode: wrong PIN, Arabic"
+  },
+  "Simple-pin-locked.dc.html": {
+   "x": 0,
+   "y": 13900,
+   "w": 960,
+   "h": 540,
+   "title": "Simple mode: PIN locked"
+  },
+  "Simple-pin-locked-AR.dc.html": {
+   "x": 0,
+   "y": 15700,
+   "w": 960,
+   "h": 540,
+   "title": "Simple mode: PIN locked, Arabic"
+  },
+  "Simple-code.dc.html": {
+   "x": 1040,
+   "y": 13900,
+   "w": 960,
+   "h": 540,
+   "title": "Simple mode: one-time sign-in code"
+  },
+  "Simple-code-AR.dc.html": {
+   "x": 1040,
+   "y": 15700,
+   "w": 960,
+   "h": 540,
+   "title": "Simple mode: one-time sign-in code, Arabic"
+  },
+  "Simple-first.dc.html": {
+   "x": 2080,
+   "y": 13900,
+   "w": 960,
+   "h": 540,
+   "title": "Simple mode: first play after switching"
+  },
+  "Simple-first-AR.dc.html": {
+   "x": 2080,
+   "y": 15700,
+   "w": 960,
+   "h": 540,
+   "title": "Simple mode: first play after switching, Arabic"
+  },
+  "Film-details.dc.html": {
+   "x": 0,
+   "y": 16600,
+   "w": 960,
+   "h": 540,
+   "title": "Film details"
+  },
+  "Film-details-AR.dc.html": {
+   "x": 0,
+   "y": 22000,
+   "w": 960,
+   "h": 540,
+   "title": "Film details, Arabic"
+  },
+  "Mini-list.dc.html": {
+   "x": 1040,
+   "y": 16600,
+   "w": 960,
+   "h": 540,
+   "title": "Channel list over video"
+  },
+  "Mini-list-AR.dc.html": {
+   "x": 1040,
+   "y": 22000,
+   "w": 960,
+   "h": 540,
+   "title": "Channel list over video, Arabic"
+  },
+  "No-signal.dc.html": {
+   "x": 2080,
+   "y": 16600,
+   "w": 960,
+   "h": 540,
+   "title": "No signal, still trying"
+  },
+  "No-signal-AR.dc.html": {
+   "x": 2080,
+   "y": 22000,
+   "w": 960,
+   "h": 540,
+   "title": "No signal, still trying, Arabic"
+  },
+  "Mine-options.dc.html": {
+   "x": 0,
+   "y": 17500,
+   "w": 960,
+   "h": 540,
+   "title": "Options for a channel already in My channels"
+  },
+  "Mine-options-AR.dc.html": {
+   "x": 0,
+   "y": 22900,
+   "w": 960,
+   "h": 540,
+   "title": "Options for a channel already in My channels, Arabic"
+  },
+  "Mine-reorder.dc.html": {
+   "x": 1040,
+   "y": 17500,
+   "w": 960,
+   "h": 540,
+   "title": "Reorder My channels"
+  },
+  "Mine-reorder-AR.dc.html": {
+   "x": 1040,
+   "y": 22900,
+   "w": 960,
+   "h": 540,
+   "title": "Reorder My channels, Arabic"
+  },
+  "Typing.dc.html": {
+   "x": 2080,
+   "y": 17500,
+   "w": 960,
+   "h": 540,
+   "title": "Typing on the TV"
+  },
+  "Typing-AR.dc.html": {
+   "x": 2080,
+   "y": 22900,
+   "w": 960,
+   "h": 540,
+   "title": "Typing on the TV, Arabic"
+  },
+  "Typing-filled.dc.html": {
+   "x": 0,
+   "y": 18400,
+   "w": 960,
+   "h": 540,
+   "title": "The phone sent it"
+  },
+  "Typing-filled-AR.dc.html": {
+   "x": 0,
+   "y": 23800,
+   "w": 960,
+   "h": 540,
+   "title": "The phone sent it, Arabic"
+  },
+  "Run-language.dc.html": {
+   "x": 1040,
+   "y": 18400,
+   "w": 960,
+   "h": 540,
+   "title": "First run: language"
+  },
+  "Run-language-AR.dc.html": {
+   "x": 1040,
+   "y": 23800,
+   "w": 960,
+   "h": 540,
+   "title": "First run: language, Arabic"
+  },
+  "Run-who.dc.html": {
+   "x": 2080,
+   "y": 18400,
+   "w": 960,
+   "h": 540,
+   "title": "First run: who is this TV for?"
+  },
+  "Run-who-AR.dc.html": {
+   "x": 2080,
+   "y": 23800,
+   "w": 960,
+   "h": 540,
+   "title": "First run: who is this TV for?, Arabic"
+  },
+  "Run-pin.dc.html": {
+   "x": 0,
+   "y": 19300,
+   "w": 960,
+   "h": 540,
+   "title": "First run: choose a PIN"
+  },
+  "Run-pin-AR.dc.html": {
+   "x": 0,
+   "y": 24700,
+   "w": 960,
+   "h": 540,
+   "title": "First run: choose a PIN, Arabic"
+  },
+  "Run-download.dc.html": {
+   "x": 1040,
+   "y": 19300,
+   "w": 960,
+   "h": 540,
+   "title": "First run: downloading"
+  },
+  "Run-download-AR.dc.html": {
+   "x": 1040,
+   "y": 24700,
+   "w": 960,
+   "h": 540,
+   "title": "First run: downloading, Arabic"
+  },
+  "Run-wrong.dc.html": {
+   "x": 2080,
+   "y": 19300,
+   "w": 960,
+   "h": 540,
+   "title": "First run: wrong password"
+  },
+  "Run-wrong-AR.dc.html": {
+   "x": 2080,
+   "y": 24700,
+   "w": 960,
+   "h": 540,
+   "title": "First run: wrong password, Arabic"
+  },
+  "Run-pick.dc.html": {
+   "x": 0,
+   "y": 20200,
+   "w": 960,
+   "h": 540,
+   "title": "First run: pick channels"
+  },
+  "Run-pick-AR.dc.html": {
+   "x": 0,
+   "y": 25600,
+   "w": 960,
+   "h": 540,
+   "title": "First run: pick channels, Arabic"
+  },
+  "State-loading.dc.html": {
+   "x": 1040,
+   "y": 20200,
+   "w": 960,
+   "h": 540,
+   "title": "Loading a large category"
+  },
+  "State-loading-AR.dc.html": {
+   "x": 1040,
+   "y": 25600,
+   "w": 960,
+   "h": 540,
+   "title": "Loading a large category, Arabic"
+  },
+  "State-empty.dc.html": {
+   "x": 2080,
+   "y": 20200,
+   "w": 960,
+   "h": 540,
+   "title": "Empty category"
+  },
+  "State-empty-AR.dc.html": {
+   "x": 2080,
+   "y": 25600,
+   "w": 960,
+   "h": 540,
+   "title": "Empty category, Arabic"
+  },
+  "State-expired.dc.html": {
+   "x": 0,
+   "y": 21100,
+   "w": 960,
+   "h": 540,
+   "title": "Subscription ended"
+  },
+  "State-expired-AR.dc.html": {
+   "x": 0,
+   "y": 26500,
+   "w": 960,
+   "h": 540,
+   "title": "Subscription ended, Arabic"
+  },
+  "State-names.dc.html": {
+   "x": 1040,
+   "y": 21100,
+   "w": 960,
+   "h": 540,
+   "title": "Long and mixed-script names"
+  },
+  "State-names-AR.dc.html": {
+   "x": 1040,
+   "y": 26500,
+   "w": 960,
+   "h": 540,
+   "title": "Long and mixed-script names, Arabic"
+  },
+  "Run-pin2.dc.html": {
+   "x": 2080,
+   "y": 21100,
+   "w": 960,
+   "h": 540,
+   "title": "First run: enter the PIN again"
+  },
+  "Run-pin2-AR.dc.html": {
+   "x": 2080,
+   "y": 26500,
+   "w": 960,
+   "h": 540,
+   "title": "First run: enter the PIN again, Arabic"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "B-Hero.dc.html",
+  "C-Split.dc.html",
+  "Categories.dc.html",
+  "Guide.dc.html",
+  "Options.dc.html",
+  "Films.dc.html",
+  "Series.dc.html",
+  "Search.dc.html",
+  "Playing.dc.html",
+  "Pin.dc.html",
+  "Forgot-PIN.dc.html",
+  "Live-AR.dc.html",
+  "Sources.dc.html",
+  "Settings.dc.html",
+  "Mode.dc.html",
+  "First-run.dc.html",
+  "Categories-AR.dc.html",
+  "Guide-AR.dc.html",
+  "Options-AR.dc.html",
+  "Films-AR.dc.html",
+  "Series-AR.dc.html",
+  "Search-AR.dc.html",
+  "Playing-AR.dc.html",
+  "Pin-AR.dc.html",
+  "Forgot-PIN-AR.dc.html",
+  "Sources-AR.dc.html",
+  "Settings-AR.dc.html",
+  "Mode-AR.dc.html",
+  "First-run-AR.dc.html",
+  "Tokens.dc.html",
+  "Loading.dc.html",
+  "Empty-mine.dc.html",
+  "Pin-wrong.dc.html",
+  "Pin-locked.dc.html",
+  "Sources-offline.dc.html",
+  "Loading-AR.dc.html",
+  "Empty-mine-AR.dc.html",
+  "Pin-wrong-AR.dc.html",
+  "Pin-locked-AR.dc.html",
+  "Sources-offline-AR.dc.html",
+  "Simple-menu.dc.html",
+  "Simple-menu-AR.dc.html",
+  "Simple-pin.dc.html",
+  "Simple-pin-AR.dc.html",
+  "Simple-pin-wrong.dc.html",
+  "Simple-pin-wrong-AR.dc.html",
+  "Simple-pin-locked.dc.html",
+  "Simple-pin-locked-AR.dc.html",
+  "Simple-code.dc.html",
+  "Simple-code-AR.dc.html",
+  "Simple-first.dc.html",
+  "Simple-first-AR.dc.html",
+  "Film-details.dc.html",
+  "Film-details-AR.dc.html",
+  "Mini-list.dc.html",
+  "Mini-list-AR.dc.html",
+  "No-signal.dc.html",
+  "No-signal-AR.dc.html",
+  "Mine-options.dc.html",
+  "Mine-options-AR.dc.html",
+  "Mine-reorder.dc.html",
+  "Mine-reorder-AR.dc.html",
+  "Typing.dc.html",
+  "Typing-AR.dc.html",
+  "Typing-filled.dc.html",
+  "Typing-filled-AR.dc.html",
+  "Run-language.dc.html",
+  "Run-language-AR.dc.html",
+  "Run-who.dc.html",
+  "Run-who-AR.dc.html",
+  "Run-pin.dc.html",
+  "Run-pin-AR.dc.html",
+  "Run-download.dc.html",
+  "Run-download-AR.dc.html",
+  "Run-wrong.dc.html",
+  "Run-wrong-AR.dc.html",
+  "Run-pick.dc.html",
+  "Run-pick-AR.dc.html",
+  "State-loading.dc.html",
+  "State-loading-AR.dc.html",
+  "State-empty.dc.html",
+  "State-empty-AR.dc.html",
+  "State-expired.dc.html",
+  "State-expired-AR.dc.html",
+  "State-names.dc.html",
+  "State-names-AR.dc.html",
+  "Run-pin2.dc.html",
+  "Run-pin2-AR.dc.html"
+ ],
+ "notes": {
+  "t1": {
+   "x": 0,
+   "y": -260,
+   "text": "Explored: three directions for Live TV (B chosen)",
+   "kind": "title1",
+   "maxW": 3040
+  },
+  "nA": {
+   "x": 0,
+   "y": 580,
+   "w": 440,
+   "text": "A · Drawer and rails. Explored, drawn with the first neutral palette. The standard androidx.tv shape: collapsed drawer, horizontal rails. Familiar and cheap, but the least distinctive.",
+   "fill": "gray"
+  },
+  "nB": {
+   "x": 1040,
+   "y": 580,
+   "w": 440,
+   "text": "B · Pill tabs and hero. Chosen, and redrawn on Telly's navy, gold and D2 mark to match the caregiver page. Focus = card inverts to white. Opens on the playing channel, with video in its own window so no text or scrim sits over it.",
+   "fill": "blue"
+  },
+  "nC": {
+   "x": 2080,
+   "y": 580,
+   "w": 440,
+   "text": "C · Numbered list and preview. Explored, drawn with the first neutral palette. Dense and fewer channels visible. Its Add a channel idea lives on in Channel options.",
+   "fill": "gray"
+  },
+  "t2": {
+   "x": 0,
+   "y": 1040,
+   "text": "Browse Live TV",
+   "kind": "title1",
+   "maxW": 3040
+  },
+  "n2a": {
+   "x": 0,
+   "y": 1880,
+   "w": 520,
+   "text": "Focus lands on the category last used. Order: category list, then channels (right from the list, left returns). Selected category is slate, focused is white. Filter narrows a long category. Prefixes like UK and FHD become chips. MENU on a channel opens Channel options.",
+   "fill": "gray"
+  },
+  "n2b": {
+   "x": 1040,
+   "y": 1880,
+   "w": 520,
+   "text": "Focus lands on the programme airing now on the playing channel. D-pad moves cell by cell, up and down change channel. The gold line is now. A channel with no guide data shows a dashed cell and still plays with OK.",
+   "fill": "gray"
+  },
+  "n2c": {
+   "x": 2080,
+   "y": 1880,
+   "w": 520,
+   "text": "Opened with MENU on any channel. Focus lands on Add to My channels when the channel is not in the list. The yellow 25 is the next free number it will get. BACK closes.",
+   "fill": "gray"
+  },
+  "t3": {
+   "x": 0,
+   "y": 1940,
+   "text": "Films, series and search",
+   "kind": "title1",
+   "maxW": 3040
+  },
+  "n3a": {
+   "x": 0,
+   "y": 2780,
+   "w": 520,
+   "text": "Focus lands on the last film in Continue watching. The yellow Resume pill is the one callout on screen. A missing poster falls back to a title tile. Poster rows page instead of loading everything.",
+   "fill": "gray"
+  },
+  "n3b": {
+   "x": 1040,
+   "y": 2780,
+   "w": 520,
+   "text": "Focus lands on Resume. Right goes to the episodes, with focus on the one you stopped at. Up reaches the season pills. BACK returns to Series with the same card focused.",
+   "fill": "gray"
+  },
+  "n3c": {
+   "x": 2080,
+   "y": 2780,
+   "w": 520,
+   "text": "The keyboard works with the D-pad alone. The Arabic key switches layout, the mic does voice. Results are grouped by the Live, Films and Series pills and update as you type.",
+   "fill": "gray"
+  },
+  "t4": {
+   "x": 0,
+   "y": 2840,
+   "text": "Playing and PIN",
+   "kind": "title1",
+   "maxW": 3040
+  },
+  "n4a": {
+   "x": 0,
+   "y": 3680,
+   "w": 520,
+   "text": "INFO or OK shows this banner for a few seconds. It is a solid bar, so there is no translucent layer over the playing video. Up and down change channel, OK opens My channels.",
+   "fill": "gray"
+  },
+  "n4b": {
+   "x": 1040,
+   "y": 3680,
+   "w": 520,
+   "text": "Opens from the hidden-categories line. Focus lands on 5, the centre key, so any digit is at most two presses away. Number keys are only a shortcut. The PIN is never shown, only dots.",
+   "fill": "gray"
+  },
+  "n4c": {
+   "x": 2080,
+   "y": 3680,
+   "w": 520,
+   "text": "The web page asks the TV to show this code. It lasts 2 minutes, the bar drains, then the screen closes by itself. Focus lands on Done.",
+   "fill": "gray"
+  },
+  "tt0": {
+   "x": 0,
+   "y": 3740,
+   "text": "Setup and settings",
+   "kind": "title1",
+   "maxW": 3040
+  },
+  "tt1": {
+   "x": 0,
+   "y": 4640,
+   "text": "First run and Arabic mirrors (right to left)",
+   "kind": "title1",
+   "maxW": 3040
+  },
+  "tt2": {
+   "x": 0,
+   "y": 5540,
+   "text": "Arabic mirrors, continued",
+   "kind": "title1",
+   "maxW": 3040
+  },
+  "tt3": {
+   "x": 0,
+   "y": 6440,
+   "text": "Arabic mirrors, continued",
+   "kind": "title1",
+   "maxW": 3040
+  },
+  "tt4": {
+   "x": 0,
+   "y": 7340,
+   "text": "Arabic mirrors, continued",
+   "kind": "title1",
+   "maxW": 3040
+  },
+  "tt5": {
+   "x": 0,
+   "y": 8240,
+   "text": "Arabic mirrors, continued",
+   "kind": "title1",
+   "maxW": 3040
+  },
+  "nS": {
+   "x": 0,
+   "y": 4580,
+   "w": 520,
+   "text": "With more than one source the source comes first: My channels, then each subscription, then YouTube. With a single subscription this screen is skipped and its categories show directly. Focus lands on the source last used.",
+   "fill": "gray"
+  },
+  "nSet": {
+   "x": 1040,
+   "y": 4580,
+   "w": 520,
+   "text": "Reached from the settings button at the end of the tabs. Focus lands on the first section. The phone address is here so a household can add or change subscriptions at any time.",
+   "fill": "gray"
+  },
+  "nMode": {
+   "x": 2080,
+   "y": 4580,
+   "w": 520,
+   "text": "Focus lands on the current mode, so a stray OK changes nothing. Choosing Simple asks to confirm before the TV switches. Simple mode viewers never reach this screen.",
+   "fill": "gray"
+  },
+  "nF": {
+   "x": 0,
+   "y": 5480,
+   "w": 520,
+   "text": "Shown while no subscription exists. The QR is a placeholder. Focus lands on Enter details with the remote, so setup works without a phone. The address is the page the TV already serves.",
+   "fill": "gray"
+  },
+  "nAR": {
+   "x": 1040,
+   "y": 5480,
+   "w": 520,
+   "text": "Tabs, cards, progress bars and the first card all start from the right. The clock, digits and video do not mirror. Arabic text uses Noto Sans Arabic next to Inter. Back and forward arrows flip. The timeline in the Guide runs right to left.",
+   "fill": "gray"
+  },
+  "ts1": {
+   "x": 0,
+   "y": 9140,
+   "text": "States: loading, failure and empty",
+   "kind": "title1",
+   "maxW": 3040
+  },
+  "ts2": {
+   "x": 0,
+   "y": 10040,
+   "text": "States: PIN limits and offline source",
+   "kind": "title1",
+   "maxW": 3040
+  },
+  "ts3": {
+   "x": 0,
+   "y": 10940,
+   "text": "States in Arabic",
+   "kind": "title1",
+   "maxW": 3040
+  },
+  "ts4": {
+   "x": 0,
+   "y": 11840,
+   "text": "States in Arabic, continued",
+   "kind": "title1",
+   "maxW": 3040
+  },
+  "nL": {
+   "x": 0,
+   "y": 9980,
+   "w": 520,
+   "text": "Shown while the stream opens. One spinner only, no other animation. BACK cancels and returns to the last channel. After 15 seconds it becomes the \"This channel isn't answering\" banner, which keeps retrying.",
+   "fill": "gray"
+  },
+  "nE": {
+   "x": 2080,
+   "y": 9980,
+   "w": 520,
+   "text": "Shown when My channels has no entries. Focus lands on Browse categories. The first channel added gets number 1. Simple mode needs at least one channel, so the web page warns about that.",
+   "fill": "gray"
+  },
+  "nPW": {
+   "x": 0,
+   "y": 10880,
+   "w": 520,
+   "text": "Same limits as the web page: 5 tries, then a 5 minute lock. The dots turn alert red and the pad stays focused on 5 so the user can retry at once.",
+   "fill": "gray"
+  },
+  "nPL": {
+   "x": 1040,
+   "y": 10880,
+   "w": 520,
+   "text": "The pad is dimmed and cannot be focused. Focus moves to Forgot PIN, which still works, because the one-time code is shown on the TV and entered on the web.",
+   "fill": "gray"
+  },
+  "nSO": {
+   "x": 2080,
+   "y": 10880,
+   "w": 520,
+   "text": "When a subscription does not answer: its card shows the problem, My channels stays reachable, and Try again is one press away. Shown for one failed refresh, not for every blip.",
+   "fill": "gray"
+  },
+  "nTok": {
+   "x": 3120,
+   "y": 580,
+   "w": 520,
+   "text": "Colours and type are the Nizam tokens turned dark and pulled toward Telly's navy and gold, so the TV and the caregiver page look like one product. Gold means your place: channel numbers, Resume and the next free number.",
+   "fill": "gray"
+  },
+  "nSimplemenu": {
+   "x": 0,
+   "y": 13580,
+   "w": 520,
+   "text": "MENU shows only the setup address and its QR code. The PIN is gone from this screen. Nothing here takes focus; BACK closes it and the channel keeps playing.",
+   "fill": "gray"
+  },
+  "nSimplepin": {
+   "x": 1040,
+   "y": 13580,
+   "w": 520,
+   "text": "Shown after MENU is held for 5 seconds. Number keys only, no pad, no button and no gold, so it does not invite a viewer in. It does not say what the PIN unlocks. BACK returns to the channel; so does 20 seconds without a key.",
+   "fill": "gray"
+  },
+  "nSimplepinwrong": {
+   "x": 2080,
+   "y": 13580,
+   "w": 520,
+   "text": "Same band, one line changes. The count matches the web page: 5 tries.",
+   "fill": "gray"
+  },
+  "nSimplepinlocked": {
+   "x": 0,
+   "y": 14480,
+   "w": 520,
+   "text": "After 5 tries the band only counts down. Number keys go back to changing channel. Forgot PIN stays on the web page, where the one-time code is asked for.",
+   "fill": "gray"
+  },
+  "nSimplecode": {
+   "x": 1040,
+   "y": 14480,
+   "w": 520,
+   "text": "The web page asks for this. Code at the banner number size, in white so it is not read as a channel number. It lasts 2 minutes and the bar drains. BACK closes it early.",
+   "fill": "gray"
+  },
+  "nSimplefirst": {
+   "x": 2080,
+   "y": 14480,
+   "w": 520,
+   "text": "Recommendation: show nothing new. The first channel plays with the ordinary banner, held a little longer (8 seconds). The person who switched was told what would happen before confirming, on the TV or on the web page.",
+   "fill": "gray"
+  },
+  "tSimple": {
+   "x": 0,
+   "y": 12740,
+   "text": "Simple mode: the four screens that change (Simple sizes, nothing under 32 sp)",
+   "kind": "title1",
+   "maxW": 3040
+  },
+  "nFilmdetails": {
+   "x": 0,
+   "y": 17180,
+   "w": 520,
+   "text": "Focus lands on Resume when there is a place to resume, otherwise on Play. Right moves through Start over and Trailer. BACK returns to Films with the same card focused.",
+   "fill": "gray"
+  },
+  "nMinilist": {
+   "x": 1040,
+   "y": 17180,
+   "w": 520,
+   "text": "OK during playback opens My channels in a solid side panel, so nothing translucent covers the video. Focus lands on the playing channel. OK tunes, BACK closes.",
+   "fill": "gray"
+  },
+  "nNosignal": {
+   "x": 2080,
+   "y": 17180,
+   "w": 520,
+   "text": "The banner stays up while Telly keeps retrying, so nobody has to press anything. Up and down still change channel, OK opens My channels. This replaces the earlier Channel not playing dialog.",
+   "fill": "gray"
+  },
+  "nMineoptions": {
+   "x": 0,
+   "y": 18080,
+   "w": 520,
+   "text": "MENU on a numbered channel. Move and Remove replace Add. Remove asks nothing and can be undone by adding again; the numbers close up.",
+   "fill": "gray"
+  },
+  "nMinereorder": {
+   "x": 1040,
+   "y": 18080,
+   "w": 520,
+   "text": "After Move, up and down carry the channel through the list and the gold numbers follow. OK keeps the new place, BACK puts it back.",
+   "fill": "gray"
+  },
+  "nTyping": {
+   "x": 2080,
+   "y": 18080,
+   "w": 520,
+   "text": "OK on a field brings up the system keyboard. The QR opens the same form on a phone. Focus lands on the first empty field.",
+   "fill": "gray"
+  },
+  "nTypingfilled": {
+   "x": 0,
+   "y": 18980,
+   "w": 520,
+   "text": "When the phone submits, the fields fill in on the TV and focus moves to Connect. The mint label says where the text came from.",
+   "fill": "gray"
+  },
+  "nRunlanguage": {
+   "x": 1040,
+   "y": 18980,
+   "w": 520,
+   "text": "First screen on a new TV. Both names are shown in their own language. Focus lands on the TV's system language.",
+   "fill": "gray"
+  },
+  "nRunwho": {
+   "x": 2080,
+   "y": 18980,
+   "w": 520,
+   "text": "Two choices in plain words. Focus lands on Me. This sets Full or Simple mode and can be changed later.",
+   "fill": "gray"
+  },
+  "nRunpin": {
+   "x": 0,
+   "y": 19880,
+   "w": 520,
+   "text": "The PIN is required, so there is no skip. 4 to 6 digits, OK confirms. The next screen asks for it again.",
+   "fill": "gray"
+  },
+  "nRundownload": {
+   "x": 1040,
+   "y": 19880,
+   "w": 520,
+   "text": "Shown while a large subscription loads. A real count, one spinner, nothing else moving.",
+   "fill": "gray"
+  },
+  "nRunwrong": {
+   "x": 2080,
+   "y": 19880,
+   "w": 520,
+   "text": "The error sits under the field it is about, in plain words. Focus returns to that field.",
+   "fill": "gray"
+  },
+  "nRunpick": {
+   "x": 0,
+   "y": 20780,
+   "w": 520,
+   "text": "Skippable. OK picks or unpicks; picked channels get gold numbers in order. Done is the main action.",
+   "fill": "gray"
+  },
+  "nStateloading": {
+   "x": 1040,
+   "y": 20780,
+   "w": 520,
+   "text": "Rows appear as placeholders at once and fill in page by page. BACK is never blocked.",
+   "fill": "gray"
+  },
+  "nStateempty": {
+   "x": 2080,
+   "y": 20780,
+   "w": 520,
+   "text": "Says why it may be empty and gives one way out.",
+   "fill": "gray"
+  },
+  "nStateexpired": {
+   "x": 0,
+   "y": 21680,
+   "w": 520,
+   "text": "Uses the date from the provider when there is one. Other sources keep working.",
+   "fill": "gray"
+  },
+  "nStatenames": {
+   "x": 1040,
+   "y": 21680,
+   "w": 520,
+   "text": "Prefixes become chips. A name truncates with an ellipsis at the end of its own script direction; chips never shrink.",
+   "fill": "gray"
+  },
+  "tStep2": {
+   "x": 0,
+   "y": 16340,
+   "text": "More Full mode screens from the brief: playback, My channels, typing, first run, states",
+   "kind": "title1",
+   "maxW": 3040
+  },
+  "nRunpin2": {
+   "x": 2080,
+   "y": 21680,
+   "w": 520,
+   "text": "Second entry. If the two differ, the dots clear and the first screen returns with one line saying they did not match.",
+   "fill": "gray"
+  }
+ },
+ "designSystems": [
+  {
+   "title": "Nizam UI",
+   "namespace": "nizam-ui",
+   "artifact": "https://claude.ai/code/artifact/d17e45ed-b512-4468-96b4-51c5412d421e",
+   "version": "1791291189-1427",
+   "copiedAt": "2026-11-30T07:30:00Z"
+  }
+ ]
+}

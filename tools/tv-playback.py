@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Playback measurements for Telly over adb (ADR-028).
 
-  TV_HOST=192.168.1.50 tools/tv-playback.py <command>
+  TV_HOST=192.168.1.50 tools/tv-playback.py [--debug] <command>
+
+--debug reads the debug build (com.ielali.simpletv.debug) instead of the release one
+(com.ielali.simpletv).
 
 Commands
   freezes       past viewing on the TV: how long each channel played and every freeze, read from
@@ -34,8 +37,9 @@ Commands
                 with those settings (checked with the real player, see ADR-028).
 
 The TV's channel list holds stream addresses with the subscription's username and password in
-them. These commands read it over adb (the installed build must be debuggable, as CI builds are)
-and print timings and shapes only: never an address, a host name or a credential. Keep it that way.
+them. These commands read it over adb, which needs a debuggable build: the debug build is (use
+--debug), a release build is not. They print timings and shapes only: never an address, a host
+name or a credential. Keep it that way.
 
 probe, guide-call and model open streams from this computer with the TV's subscription. Most
 accounts allow one stream at a time, so run them while the TV is in standby or on a YouTube channel.
@@ -58,6 +62,7 @@ import time
 from urllib.parse import quote, urljoin, urlparse
 
 APP = "com.ielali.simpletv"
+DEBUG_APP = APP + ".debug"
 USER_AGENT = "SimpleTV/0.1 (Android TV)"
 REDIRECTS = (301, 302, 303, 307, 308)
 
@@ -649,6 +654,7 @@ def cmd_model(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--debug", action="store_true", help="the debug build, com.ielali.simpletv.debug")
     commands = parser.add_subparsers(dest="command", required=True)
 
     commands.add_parser("channels").set_defaults(run=cmd_channels)
@@ -677,6 +683,9 @@ def main():
     model.set_defaults(run=cmd_model)
 
     args = parser.parse_args()
+    global APP
+    if args.debug:
+        APP = DEBUG_APP
     args.run(args)
 
 

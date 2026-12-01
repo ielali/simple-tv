@@ -146,10 +146,10 @@ class PreviewSessions(
         const val IDLE_MS = 30_000L
 
         /** The setting's default, in minutes of picture. */
-        const val DEFAULT_MINUTES = 15
+        const val DEFAULT_MINUTES = AppSettings.DEFAULT_PREVIEW_MINUTES
 
         /** The longest limit the setting takes; 0 there means no limit. */
-        const val MAX_MINUTES = 240
+        const val MAX_MINUTES = AppSettings.MAX_PREVIEW_MINUTES
         const val DEFAULT_MAX_MS = DEFAULT_MINUTES * 60_000L
 
         /**

@@ -8,7 +8,10 @@ Simple mode is what Telly has been so far and is in daily use. **Full mode**, a 
 with Live TV, a guide, films, series and search, is being built (ADR-033, backlog M1–M8).
 
 Telly was called Simple TV. The package (`com.ielali.simpletv`), the repository and the release file
-(`simple-tv.apk`) keep the old name so updates install over the existing app (ADR-026).
+(`simple-tv.apk`) keep the old name so updates install over the existing app (ADR-026). Release
+builds are signed with a key held only in CI; debug builds install beside them as
+`com.ielali.simpletv.debug`. A TV still on an older debug-signed install moves once, as
+`docs/DEPLOYMENT.md` describes.
 
 ## How it works for the viewer
 
@@ -30,10 +33,11 @@ Telly was called Simple TV. The package (`com.ielali.simpletv`), the repository 
 Requires JDK 17+ and the Android SDK (platform 35).
 
 ```bash
-./gradlew testDebugUnitTest assembleDebug
+./gradlew testSideloadDebugUnitTest testPlayDebugUnitTest assembleSideloadDebug assemblePlayDebug
 ```
 
-CI builds the debug APK on every push to `main` and attaches it to the workflow run.
+CI builds the debug and release APKs on every push and attaches them to the workflow run; `main`
+also publishes the signed release APKs as the **latest** pre-release.
 
 ## Documentation
 

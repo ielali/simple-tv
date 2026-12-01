@@ -30,4 +30,13 @@ class AccessibilityServiceListTest {
         assertEquals("", AccessibilityServiceList.remove(guard, guard))
         assertFalse(AccessibilityServiceList.contains("com.other/.Svc", guard))
     }
+
+    @Test
+    fun `the debug app's guard is its own entry beside the release app's`() {
+        // The .debug package keeps the classes' namespace, so its component is always the long form.
+        val debugGuard = "com.ielali.simpletv.debug/com.ielali.simpletv.guard.HomeGuardService"
+        assertFalse(AccessibilityServiceList.contains(guardShort, debugGuard))
+        assertEquals("$guardShort:$debugGuard", AccessibilityServiceList.add(guardShort, debugGuard))
+        assertEquals(guardShort, AccessibilityServiceList.remove("$guardShort:$debugGuard", debugGuard))
+    }
 }

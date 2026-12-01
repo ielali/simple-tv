@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Telly Simple mode, first play after switching</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700&amp;family=Noto+Sans+Arabic:wght@500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit;border:0;background:none;padding:0}
+</style>
+</helmet>
+<div style="width:960px;height:540px;box-sizing:border-box;position:relative;overflow:hidden;background:#0B1220;color:#F2F4F8;font-family:Inter,'Noto Sans Arabic',system-ui,sans-serif;font-weight:500">
+<div style="position:absolute;inset:0;background:linear-gradient(135deg,#2B4162 0%,#3b2f6b 55%,#0B1220 100%)" aria-hidden="true"></div><div style="position:absolute;inset-inline-end:-60px;top:40px;width:420px;height:420px;border-radius:50%;background:#ac8cfc;opacity:0.35" aria-hidden="true"></div><div style="position:absolute;inset-inline-end:140px;top:150px;width:200px;height:200px;border-radius:50%;background:#8cbcfc;opacity:0.4" aria-hidden="true"></div><div style="position:absolute;left:0;right:0;bottom:0;height:176px;background:rgba(11,18,32,0.8);box-sizing:border-box;padding:0 48px 27px;display:flex;align-items:center;gap:28px"><span style="font-size:96px;line-height:112px;font-weight:700;color:#FFC857" dir="ltr">3</span><span style="width:88px;height:88px;flex-shrink:0;border-radius:10px;display:flex;align-items:center;justify-content:center;background:#ac8cfc"><span style="width:40px;height:40px;background:#0B1220;border-radius:3px;transform:rotate(45deg);"></span></span><div style="display:flex;flex-direction:column;min-width:0"><span style="font-size:48px;line-height:58px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Sahara Cinema</span><span style="font-size:32px;line-height:42px;color:#d9dfeb;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">The Lantern Road</span></div></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":960,"height":540}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -103,14 +103,15 @@ class QueuePlayback(
     suspend fun choose(channelId: String, itemId: String) = save(channelId, itemId, 0L)
 
     suspend fun save(channelId: String, itemId: String, positionMs: Long) {
-        val f = store.current()
-        store.replace(f.copy(byChannel = f.byChannel + (channelId to Progress(itemId, positionMs, System.currentTimeMillis()))))
+        store.update { f -> f.copy(byChannel = f.byChannel + (channelId to Progress(itemId, positionMs, System.currentTimeMillis()))) }
     }
 
     suspend fun restart(channelId: String) {
-        val f = store.current()
-        store.replace(f.copy(byChannel = f.byChannel - channelId))
+        store.update { f -> f.copy(byChannel = f.byChannel - channelId) }
     }
+
+    /** queue_progress.json in a backup (ADR-037): where each film and series channel stopped. */
+    val backup: BackedUpFile = store.backup("queue_progress.json")
 
     /** "Stopped at season 1, episode 4" / the film that plays next, for the editor. */
     suspend fun resumeLabel(channel: Channel): String? {

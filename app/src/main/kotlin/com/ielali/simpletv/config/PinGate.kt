@@ -18,10 +18,9 @@ import io.ktor.server.routing.RoutingApplicationCall
  * The page's sign-in gate (ADR-015): /api answers are never cached, and once a PIN is set every /api
  * route except GET /api/auth and POST /api/auth/login needs a session token (`Authorization: Bearer …`).
  *
- * Installed on the routing tree, not in front of it: it judges the route the router matched. Ktor
- * decodes each segment and skips empty ones before matching, so `/%61pi/erase` and `//api/erase` are
- * the erase route here too. The raw path is checked as well, so nothing that looks like /api slips
- * past either way.
+ * Installed on the routing tree, not in front of it: it judges the route the router matched, whose
+ * segments Ktor has already decoded, so `/%61pi/backup/export` is the export route here too. The raw
+ * path is checked as well, so nothing that looks like /api slips past either way.
  */
 fun Route.pinGate(auth: PinAuth, pinSet: () -> Boolean) {
     intercept(ApplicationCallPipeline.Plugins) {
@@ -39,13 +38,38 @@ fun Route.pinGate(auth: PinAuth, pinSet: () -> Boolean) {
     }
 }
 
+/**
+ * While an imported backup waits to be put in place (ADR-037), every /api route that writes answers 409:
+ * the restart would replace what it wrote, and nothing written may be lost silently. Reads still work,
+ * and so do signing in and out.
+ */
+fun Route.restoreGate(restorePending: () -> Boolean) {
+    intercept(ApplicationCallPipeline.Plugins) {
+        if (call.request.httpMethod == HttpMethod.Get || !restorePending()) return@intercept
+        val routed = (call as? RoutingApplicationCall)?.route?.let(PinGate::pathOf) ?: call.request.path()
+        if (!routed.startsWith("/api/") && !call.request.path().startsWith("/api/")) return@intercept
+        // Signing in and out change nothing kept; cancelling is how the household lifts this.
+        if (routed == "/api/auth/login" || routed == "/api/auth/logout" || routed == "/api/backup/cancel") return@intercept
+        call.respond(HttpStatusCode.Conflict, ConfigServer.ErrorBody(RESTORE_WAITING, "restoring"))
+        finish()
+    }
+}
+
+/** What the page says of any change while a restore waits for Telly to restart. */
+const val RESTORE_WAITING = "A restore is waiting for Telly to restart on the TV."
+
 object PinGate {
     fun tokenOf(header: String?): String? =
         header?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }?.substring(7)?.trim()
 
-    /** Only these answer without a session; matched on the route, so only their exact route and method. */
+    /**
+     * Only these answer without a session; matched on the route, so only their exact route and method.
+     * A restore's result says only "pending", "ok" or "failed" for an id only its page knows, and the
+     * page must read it after the restart that ended its session.
+     */
     fun isOpen(method: HttpMethod, path: String) =
-        (method == HttpMethod.Get && path == "/api/auth") || (method == HttpMethod.Post && path == "/api/auth/login")
+        (method == HttpMethod.Get && path == "/api/auth") || (method == HttpMethod.Post && path == "/api/auth/login") ||
+            (method == HttpMethod.Get && path == "/api/backup/result")
 
     /** The path a route was declared with, such as `/api/channels/{id}`. */
     fun pathOf(route: Route): String {

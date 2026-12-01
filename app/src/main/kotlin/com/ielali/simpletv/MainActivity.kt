@@ -18,6 +18,7 @@ import com.ielali.simpletv.guard.KeyLog
 import com.ielali.simpletv.guard.KeyLogEntry
 import com.ielali.simpletv.tv.LocaleSupport
 import com.ielali.simpletv.tv.PlayerScreen
+import com.ielali.simpletv.tv.RemoteKeys
 import com.ielali.simpletv.tv.TvViewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -58,8 +59,10 @@ class MainActivity : ComponentActivity() {
 
     /** Every remote key comes through here first so nothing in the view tree can steal focus. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Telly's own name for the key (RemoteKeys); the code still finds a caregiver's button.
+        val key = RemoteKeys.of(event.keyCode)
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-            val handled = vm.handles(event.keyCode)
+            val handled = vm.handles(key, event.keyCode)
             KeyLog.shared.record(
                 KeyLogEntry(
                     System.currentTimeMillis(), event.keyCode, KeyEvent.keyCodeToString(event.keyCode),
@@ -67,9 +70,9 @@ class MainActivity : ComponentActivity() {
                 )
             )
         }
-        if (!vm.handles(event.keyCode)) return super.dispatchKeyEvent(event)
+        if (!vm.handles(key, event.keyCode)) return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN) {
-            if (event.repeatCount == 0) vm.onKeyDown(event.keyCode) else vm.onKeyRepeat(event.keyCode)
+            if (event.repeatCount == 0) vm.onKeyDown(key, event.keyCode) else vm.onKeyRepeat(key)
         }
         return true
     }

@@ -13,14 +13,7 @@ import com.ielali.simpletv.data.ProviderImport
 import com.ielali.simpletv.data.ProviderLoader
 import com.ielali.simpletv.data.SettingsMerge
 import com.ielali.simpletv.data.playsOnSimpleTv
-import com.ielali.simpletv.guard.GuardBridge
-import com.ielali.simpletv.guard.ButtonRoles
-import com.ielali.simpletv.guard.GuardKeys
-import com.ielali.simpletv.guard.GuardSetup
-import com.ielali.simpletv.guard.HomeGuardPolicy
 import com.ielali.simpletv.guard.KeyLog
-import com.ielali.simpletv.guard.ScreenFingerprint
-import com.ielali.simpletv.guard.YouTubeScreenLog
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -46,6 +39,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -65,7 +59,7 @@ import kotlinx.serialization.json.JsonObject
  */
 class ConfigServer(
     private val appContext: Context,
-    private val port: Int,
+    private val page: PageAddress,
 ) {
     private val app get() = appContext as SimpleTvApp
     private val settingsRepo get() = app.settings
@@ -98,6 +92,36 @@ class ConfigServer(
     )
     private var tvWatch: Job? = null
 
+    /** Taken by every change to the PIN, by export and by an import's commit, so none races another. */
+    private val authLock = Mutex()
+
+    private val pinRoutes = PinRoutes(
+        auth = auth,
+        pin = { app.secrets.current().pin },
+        setPin = { app.secrets.setPin(it) },
+        authLock = authLock,
+        restorePending = { app.restoreJournal.pending() },
+    )
+
+    /**
+     * Export and import (ADR-037). "Replace" stages the backup; Telly restarts at once when its screen is
+     * in front, or else the next time it is opened, and the start puts the backup in place before any
+     * store reads its file ([SimpleTvApp.onCreate]).
+     */
+    private val backup = BackupRoutes(
+        files = listOf(
+            app.channels.backup, app.providers.backup, app.settings.backup, app.queue.backup,
+            app.ytProgress.backup, app.secrets.backup, app.guide.overridesBackup,
+        ),
+        pin = { app.secrets.current().pin },
+        auth = auth,
+        appVersion = ::appVersion,
+        journal = app.restoreJournal,
+        restart = { app.restartForRestore() },
+        scope = app.appScope,
+        authLock = authLock,
+    )
+
     @Serializable
     data class ErrorBody(val error: String, val code: String? = null)
 
@@ -113,7 +137,7 @@ class ConfigServer(
         val channelCount: Int,
         val providerCount: Int,
         val configUrl: String,
-        /** The page by name, such as http://telly.local:8080, while the TV answers to one. */
+        /** The page by name, such as http://telly.local:8080 (telly-debug.local:8081 on debug), while the TV answers to one. */
         val nameUrl: String? = null,
         val pinSet: Boolean,
         val hasYoutubeKey: Boolean,
@@ -126,6 +150,12 @@ class ConfigServer(
         val refreshTime: String,
         val nextRefresh: Long,
         val now: Long,
+        /** An imported backup waits for Telly to restart on the TV (ADR-037); changes are refused until then. */
+        val restorePending: Boolean = false,
+        /** That restore's id, for the page to ask /api/backup/result about. */
+        val restoreId: String? = null,
+        /** The TV could not finish that restore (a full disk): it tries again at each start. */
+        val restoreStuck: Boolean = false,
     )
 
     @Serializable
@@ -156,86 +186,20 @@ class ConfigServer(
     @Serializable
     data class ImportResult(val added: Int, val total: Int)
 
-    @Serializable
-    data class KeyName(val code: Int, val name: String)
+    private val guard get() = app.guard
 
-    @Serializable
-    data class GuardStatus(
-        val guardEnabled: Boolean,
-        val serviceEnabled: Boolean,
-        val canSelfManage: Boolean,
-        val pausedUntil: Long,
-        val now: Long,
-        val blockedKeys: List<KeyName>,
-        /** Last automatic choice on YouTube's account screen; 0 if it never happened. */
-        val youtubePickerAt: Long = 0L,
-        val youtubePickerAction: String = "",
-        /** When the account screen's look was remembered; 0 if never. */
-        val youtubePickerLearnedAt: Long = 0L,
-        /** Recognising it needs screenshots (Android 11) and pressing OK (Android 13). */
-        val youtubePickerSupported: Boolean = false,
-    )
-
-    @Serializable
-    data class PauseRequest(val minutes: Int = 15)
-
-    @Serializable
-    data class KeyRow(
-        val atMillis: Long, val keyCode: Int, val name: String, val source: String, val action: String,
-        val needed: Boolean, val blockedByDefault: Boolean, val blocked: Boolean, val blockable: Boolean,
-        val returnsHome: Boolean,
-        /** "list", "previous" or "" (ButtonRoles), and whether the button may be given a job. */
-        val role: String = "",
-        val assignable: Boolean = false,
-    )
-
-    private fun keyName(code: Int) = KeyName(code, android.view.KeyEvent.keyCodeToString(code))
-
-    private fun guardStatus(): GuardStatus {
-        val s = settingsRepo.current()
-        return GuardStatus(
-            guardEnabled = s.guardEnabled,
-            serviceEnabled = GuardSetup.isServiceEnabled(appContext),
-            canSelfManage = GuardSetup.canSelfManage(appContext),
-            pausedUntil = s.guardPausedUntil,
-            now = System.currentTimeMillis(),
-            blockedKeys = s.guardBlockedKeys.map { keyName(it) },
-            youtubePickerAt = YouTubeScreenLog.snapshot.lastActionAt,
-            youtubePickerAction = YouTubeScreenLog.snapshot.lastAction,
-            youtubePickerLearnedAt = (appContext as SimpleTvApp).pickerReference.current().savedAt,
-            youtubePickerSupported = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU,
-        )
-    }
-
-    private fun keyRows(): List<KeyRow> {
-        val s = settingsRepo.current()
-        val extra = s.guardBlockedKeys.toSet()
-        return KeyLog.shared.entries().map {
-            KeyRow(
-                it.atMillis, it.keyCode, it.name, it.source, it.action,
-                needed = it.keyCode in GuardKeys.PROTECTED,
-                blockedByDefault = it.keyCode in GuardKeys.DEFAULT_BLOCKED,
-                blocked = it.keyCode in extra,
-                blockable = HomeGuardPolicy.isBlockable(it.keyCode),
-                returnsHome = it.keyCode in GuardKeys.GO_HOME,
-                role = when (ButtonRoles.roleOf(it.keyCode, s.listButtons, s.previousButtons)) {
-                    ButtonRoles.Role.CHANNEL_LIST -> "list"
-                    ButtonRoles.Role.PREVIOUS_CHANNEL -> "previous"
-                    null -> ""
-                },
-                assignable = ButtonRoles.assignable(it.keyCode),
-            )
-        }
-    }
+    private fun keyRows() = GuardViews.keyRows(KeyLog.shared.entries(), settingsRepo.current(), guard.available)
 
     private fun tokenOf(header: String?): String? = PinGate.tokenOf(header)
 
     private fun pinSet() = !app.secrets.current().pin.isNullOrEmpty()
 
+    private fun appVersion(): String = runCatching {
+        appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
+    }.getOrNull() ?: "dev"
+
     private fun status(): Status {
-        val version = runCatching {
-            appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
-        }.getOrNull() ?: "dev"
+        val version = appVersion()
         val channels = app.channels.current().channels.size
         val providers = app.providers.current().providers.size
         val time = settingsRepo.current().catalogRefreshTime
@@ -243,7 +207,7 @@ class ConfigServer(
             appVersion = version,
             channelCount = channels,
             providerCount = providers,
-            configUrl = NetworkAddress.configUrl(appContext, port),
+            configUrl = NetworkAddress.configUrl(page),
             nameUrl = app.configNameUrl(),
             pinSet = pinSet(),
             hasYoutubeKey = !app.secrets.current().youtubeApiKey.isNullOrEmpty(),
@@ -254,16 +218,19 @@ class ConfigServer(
             refreshTime = time,
             nextRefresh = app.catalog.nextRefresh(),
             now = System.currentTimeMillis(),
+            restorePending = app.restoreJournal.pending(),
+            restoreId = app.restoreJournal.pendingId(),
+            restoreStuck = app.restoreJournal.pending() && app.restoreJournal.result()?.done == false,
         )
     }
 
     fun start() {
         if (engine != null) return
-        engine = embeddedServer(CIO, port = port, host = "0.0.0.0") {
+        engine = embeddedServer(CIO, port = page.port, host = "0.0.0.0") {
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }) }
             routing {
-                // On the routing tree, so it judges the route matched, not the raw path (PinGate).
                 pinGate(auth, ::pinSet)
+                restoreGate(app.restoreJournal::pending)
                 get("/") {
                     val html = withContext(Dispatchers.IO) { appContext.assets.open("config/index.html").bufferedReader().readText() }
                     call.response.header(HttpHeaders.CacheControl, "no-store")
@@ -272,7 +239,7 @@ class ConfigServer(
                 authRoutes()
                 get("/api/status") { call.respond(status()) }
                 get("/api/qr") {
-                    val url = NetworkAddress.configUrl(appContext, port)
+                    val url = NetworkAddress.configUrl(page)
                     val m = QrCode.encode(url)
                     call.respond(Qr(url, m.size, (0 until m.size).map { y -> (0 until m.size).joinToString("") { x -> if (m[x, y]) "1" else "0" } }))
                 }
@@ -280,51 +247,15 @@ class ConfigServer(
                 put("/api/settings") {
                     val before = settingsRepo.current()
                     val saved = settingsRepo.replace(SettingsMerge.merge(before, call.receive<JsonObject>()))
-                    if (saved.guardEnabled != before.guardEnabled) GuardSetup.apply(appContext, saved.guardEnabled)
+                    if (saved.guardEnabled != before.guardEnabled) guard.apply(saved.guardEnabled)
                     if (saved.hideAdult != before.hideAdult || saved.ratingCountry != before.ratingCountry) {
                         app.appScope.launch { app.meta.checkChannels() }
                     }
                     call.respond(saved)
                 }
-                get("/api/guard") { call.respond(guardStatus()) }
-                post("/api/guard/pause") {
-                    val minutes = call.receive<PauseRequest>().minutes.coerceIn(1, 240)
-                    val until = System.currentTimeMillis() + minutes * 60_000L
-                    settingsRepo.replace(settingsRepo.current().copy(guardPausedUntil = until))
-                    call.respond(guardStatus())
-                }
-                post("/api/guard/resume") {
-                    settingsRepo.replace(settingsRepo.current().copy(guardPausedUntil = 0L))
-                    call.respond(guardStatus())
-                }
-                get("/api/debug/youtube-screen") { call.respond(YouTubeScreenLog.snapshot) }
-                post("/api/guard/youtube-picker/remember") {
-                    val service = GuardBridge.service
-                    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
-                        call.respond(HttpStatusCode.Conflict, ErrorBody("This needs Android 13 or newer on the TV."))
-                        return@post
-                    }
-                    if (service == null) {
-                        call.respond(HttpStatusCode.Conflict, ErrorBody("The home guard is not running on the TV. Turn it on first."))
-                        return@post
-                    }
-                    val shot = withContext(Dispatchers.Main) { service.captureFingerprint() }
-                    when {
-                        shot == null -> call.respond(HttpStatusCode.BadGateway, ErrorBody("The TV did not allow a screen capture. Try again in a moment."))
-                        ScreenFingerprint.isBlank(shot) -> call.respond(
-                            HttpStatusCode.Conflict,
-                            ErrorBody("The TV screen looks blank. Press this while YouTube's account screen is showing."),
-                        )
-                        else -> {
-                            (appContext as SimpleTvApp).pickerReference.save(shot, System.currentTimeMillis())
-                            call.respond(guardStatus())
-                        }
-                    }
-                }
-                delete("/api/guard/youtube-picker") {
-                    (appContext as SimpleTvApp).pickerReference.clear()
-                    call.respond(guardStatus())
-                }
+                // The guard's routes are the flavour's (ADR-033, S7): all of them in sideload, only
+                // GET /api/guard, saying it is not available, in play.
+                with(GuardRoutes) { install(GuardRouteContext(guard, settingsRepo::current, settingsRepo::replace)) }
                 get("/api/keys") { call.respond(keyRows()) }
                 // "Erase Simple TV" (ADR-024): signs out of YouTube, deletes everything Simple TV keeps on the
                 // box, then restarts the app so nothing in memory writes it back. The PIN guards this route.
@@ -379,10 +310,11 @@ class ConfigServer(
                 }
                 with(content) { install() }
                 with(preview) { install() }
+                with(backup) { install() }
             }
         }.also {
             runCatching { it.start(wait = false) }
-                .onFailure { e -> Log.e(TAG, "Config server failed to start on port $port", e) }
+                .onFailure { e -> Log.e(TAG, "Config server failed to start on port ${page.port}", e) }
         }
         // The TV always wins: a preview ends the moment the TV's player needs its subscription.
         tvWatch = app.appScope.launch {
@@ -399,7 +331,7 @@ class ConfigServer(
                 launch(Dispatchers.IO) { runCatching { preview.sweep() } }
             }
         }
-        Log.i(TAG, "Config server listening on ${NetworkAddress.configUrl(appContext, port)}")
+        Log.i(TAG, "Config server listening on ${NetworkAddress.configUrl(page)}")
     }
 
     private fun Route.authRoutes() {
@@ -407,39 +339,8 @@ class ConfigServer(
             val signedIn = !pinSet() || auth.isValid(tokenOf(call.request.headers[HttpHeaders.Authorization]))
             call.respond(AuthState(pinSet(), signedIn, auth.lockedUntil(), System.currentTimeMillis()))
         }
-        post("/api/auth/login") {
-            val entered = call.receive<LoginRequest>().pin.trim()
-            when (val r = auth.login(entered, app.secrets.current().pin)) {
-                is PinAuth.LoginResult.Ok -> call.respond(LoginResponse(r.token))
-                is PinAuth.LoginResult.NoPin -> call.respond(LoginResponse(""))
-                is PinAuth.LoginResult.Wrong -> call.respond(
-                    HttpStatusCode.Unauthorized,
-                    LoginProblem(
-                        "That PIN didn't match. You have ${r.triesLeft} ${if (r.triesLeft == 1) "try" else "tries"} left.",
-                        "wrong", triesLeft = r.triesLeft,
-                    ),
-                )
-                is PinAuth.LoginResult.Locked -> call.respond(
-                    HttpStatusCode.TooManyRequests,
-                    LoginProblem(
-                        "Too many tries. You can try again in ${(r.retryAfterSeconds + 59) / 60} minutes.",
-                        "locked", retryAfterSeconds = r.retryAfterSeconds,
-                    ),
-                )
-            }
-        }
-        // Setting the first PIN needs no sign-in (there was nothing to sign in with); changing or
-        // removing one does (the PIN gate, PinGate). Either way everyone else is signed out.
-        put("/api/auth/pin") {
-            val pin = call.receive<PinRequest>().pin.trim()
-            if (pin.isNotEmpty() && !PinAuth.isValidPin(pin)) {
-                call.respond(HttpStatusCode.BadRequest, ErrorBody("Use 4 to 6 digits."))
-                return@put
-            }
-            app.secrets.setPin(pin.ifEmpty { null })
-            auth.reset()
-            call.respond(PinResponse(pinSet = pin.isNotEmpty(), token = if (pin.isNotEmpty()) auth.issue() else null))
-        }
+        // Signing in, and setting, changing or removing the PIN, under the lock export and import take too.
+        with(pinRoutes) { install() }
         post("/api/auth/logout") {
             auth.revoke(tokenOf(call.request.headers[HttpHeaders.Authorization]))
             call.respond(AuthState(pinSet(), false, auth.lockedUntil(), System.currentTimeMillis()))

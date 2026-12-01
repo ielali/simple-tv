@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The debug build's launcher label, so it is not mistaken for the release app installed beside it.
+         Not translated, like "Telly" itself, so TranslationsTest (which reads src/main) is unaffected. -->
+    <string name="app_name" translatable="false">Telly debug</string>
+</resources>

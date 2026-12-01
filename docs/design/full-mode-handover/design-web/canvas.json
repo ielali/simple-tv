@@ -1,0 +1,757 @@
+{
+ "v": 3,
+ "attachments": {},
+ "boards": {
+  "Add-catalog-laptop.dc.html": {
+   "expand": "fill",
+   "h": 1250,
+   "title": "Add · my subscription · laptop",
+   "w": 1440,
+   "x": 0,
+   "y": 4540
+  },
+  "Add-catalog-phone-dark.dc.html": {
+   "expand": "fill",
+   "h": 2200,
+   "title": "Add · my subscription · phone · dark",
+   "w": 390,
+   "x": 4410,
+   "y": 4540
+  },
+  "Add-catalog-phone.dc.html": {
+   "expand": "fill",
+   "h": 2200,
+   "title": "Add · my subscription · phone",
+   "w": 390,
+   "x": 3940,
+   "y": 4540
+  },
+  "Add-catalog-tablet.dc.html": {
+   "expand": "fill",
+   "h": 1500,
+   "title": "Add · my subscription · tablet",
+   "w": 820,
+   "x": 3040,
+   "y": 4540
+  },
+  "Add-films-laptop.dc.html": {
+   "expand": "fill",
+   "h": 1350,
+   "title": "Add · films category · laptop",
+   "w": 1440,
+   "x": 1520,
+   "y": 4540
+  },
+  "Add-link-laptop.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Add · from a link · laptop",
+   "w": 1440,
+   "x": 6870,
+   "y": 4540
+  },
+  "Add-youtube-laptop.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Add · YouTube · laptop",
+   "w": 1440,
+   "x": 4880,
+   "y": 4540
+  },
+  "Add-youtube-phone.dc.html": {
+   "expand": "fill",
+   "h": 1500,
+   "title": "Add · YouTube · phone",
+   "w": 390,
+   "x": 6400,
+   "y": 4540
+  },
+  "Film-laptop.dc.html": {
+   "expand": "fill",
+   "h": 1100,
+   "title": "Film channel editor · laptop",
+   "w": 1440,
+   "x": 0,
+   "y": 10480
+  },
+  "Film-phone.dc.html": {
+   "expand": "fill",
+   "h": 2100,
+   "title": "Film channel editor · phone",
+   "w": 390,
+   "x": 3040,
+   "y": 10480
+  },
+  "FirstRun-laptop.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "First run · step 1 · laptop",
+   "w": 1440,
+   "x": 0,
+   "y": 16120
+  },
+  "FirstRun1-phone.dc.html": {
+   "expand": "fill",
+   "h": 844,
+   "title": "First run · step 1 · phone",
+   "w": 390,
+   "x": 1520,
+   "y": 16120
+  },
+  "FirstRun2-phone.dc.html": {
+   "expand": "fill",
+   "h": 1000,
+   "title": "First run · step 2 · phone",
+   "w": 390,
+   "x": 1990,
+   "y": 16120
+  },
+  "FirstRun3-phone.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "First run · step 3 · phone",
+   "w": 390,
+   "x": 2460,
+   "y": 16120
+  },
+  "Home-laptop-dark.dc.html": {
+   "expand": "fill",
+   "h": 980,
+   "title": "Home · laptop · dark",
+   "w": 1440,
+   "x": 1520,
+   "y": 300
+  },
+  "Home-laptop-unreachable.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Home · TV not reachable · laptop",
+   "w": 1440,
+   "x": 4450,
+   "y": 300
+  },
+  "Home-phone-dark.dc.html": {
+   "expand": "fill",
+   "h": 1500,
+   "title": "Home · phone · dark",
+   "w": 390,
+   "x": 3510,
+   "y": 300
+  },
+  "Home-phone-unreachable.dc.html": {
+   "expand": "fill",
+   "h": 1100,
+   "title": "Home · TV not reachable · phone",
+   "w": 390,
+   "x": 3980,
+   "y": 300
+  },
+  "Home-phone.dc.html": {
+   "expand": "fill",
+   "h": 1500,
+   "title": "Home · phone",
+   "w": 390,
+   "x": 3040,
+   "y": 300
+  },
+  "Lineup-laptop-dark.dc.html": {
+   "expand": "fill",
+   "h": 1400,
+   "title": "My channels · laptop · dark",
+   "w": 1440,
+   "x": 1520,
+   "y": 2220
+  },
+  "Lineup-laptop.dc.html": {
+   "expand": "fill",
+   "h": 1400,
+   "title": "My channels · laptop",
+   "w": 1440,
+   "x": 0,
+   "y": 2220
+  },
+  "Lineup-phone-dark.dc.html": {
+   "expand": "fill",
+   "h": 1900,
+   "title": "My channels · phone · dark",
+   "w": 390,
+   "x": 4410,
+   "y": 2220
+  },
+  "Lineup-phone.dc.html": {
+   "expand": "fill",
+   "h": 1900,
+   "title": "My channels · phone",
+   "w": 390,
+   "x": 3940,
+   "y": 2220
+  },
+  "Lineup-tablet.dc.html": {
+   "expand": "fill",
+   "h": 1450,
+   "title": "My channels · tablet",
+   "w": 820,
+   "x": 3040,
+   "y": 2220
+  },
+  "Login-laptop.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "Sign in · laptop",
+   "w": 1440,
+   "x": 1880,
+   "y": 21660
+  },
+  "Login-phone-dark.dc.html": {
+   "expand": "fill",
+   "h": 844,
+   "title": "Sign in · phone · dark",
+   "w": 390,
+   "x": 1410,
+   "y": 21660
+  },
+  "Login-phone-locked.dc.html": {
+   "expand": "fill",
+   "h": 844,
+   "title": "Sign in · locked out · phone",
+   "w": 390,
+   "x": 940,
+   "y": 21660
+  },
+  "Login-phone-wrong.dc.html": {
+   "expand": "fill",
+   "h": 844,
+   "title": "Sign in · wrong PIN · phone",
+   "w": 390,
+   "x": 470,
+   "y": 21660
+  },
+  "Login-phone.dc.html": {
+   "expand": "fill",
+   "h": 844,
+   "title": "Sign in · phone",
+   "w": 390,
+   "x": 0,
+   "y": 21660
+  },
+  "Logo-D2-final.dc.html": {
+   "h": 560,
+   "title": "Telly logo · final (D2)",
+   "w": 960,
+   "x": 0,
+   "y": 22924
+  },
+  "Main.dc.html": {
+   "expand": "fill",
+   "h": 980,
+   "title": "Home · laptop",
+   "w": 1440,
+   "x": 0,
+   "y": 300
+  },
+  "Series-laptop.dc.html": {
+   "expand": "fill",
+   "h": 1100,
+   "title": "Series channel editor · laptop",
+   "w": 1440,
+   "x": 1520,
+   "y": 10480
+  },
+  "Series-phone.dc.html": {
+   "expand": "fill",
+   "h": 1900,
+   "title": "Series channel editor · phone",
+   "w": 390,
+   "x": 3510,
+   "y": 10480
+  },
+  "Settings-laptop-dark.dc.html": {
+   "expand": "fill",
+   "h": 1550,
+   "title": "TV settings · laptop · dark",
+   "w": 1440,
+   "x": 1520,
+   "y": 13000
+  },
+  "Settings-laptop.dc.html": {
+   "expand": "fill",
+   "h": 1550,
+   "title": "TV settings · laptop · guard paused",
+   "w": 1440,
+   "x": 0,
+   "y": 13000
+  },
+  "Settings-phone-dark.dc.html": {
+   "expand": "fill",
+   "h": 3570,
+   "title": "TV settings · phone · dark",
+   "w": 390,
+   "x": 3510,
+   "y": 13000
+  },
+  "Settings-phone.dc.html": {
+   "expand": "fill",
+   "h": 3570,
+   "title": "TV settings · phone",
+   "w": 390,
+   "x": 3040,
+   "y": 13000
+  },
+  "States-laptop-dark.dc.html": {
+   "expand": "fill",
+   "h": 1900,
+   "title": "States · laptop · dark",
+   "w": 1440,
+   "x": 1520,
+   "y": 17540
+  },
+  "States-laptop.dc.html": {
+   "expand": "fill",
+   "h": 1900,
+   "title": "States · laptop",
+   "w": 1440,
+   "x": 0,
+   "y": 17540
+  },
+  "States-phone.dc.html": {
+   "expand": "fill",
+   "h": 3700,
+   "title": "States · phone",
+   "w": 390,
+   "x": 3040,
+   "y": 17540
+  },
+  "Subs-laptop-dark.dc.html": {
+   "expand": "fill",
+   "h": 1900,
+   "title": "Subscriptions · laptop · dark",
+   "w": 1440,
+   "x": 1520,
+   "y": 7160
+  },
+  "Subs-laptop.dc.html": {
+   "expand": "fill",
+   "h": 1900,
+   "title": "Subscriptions · laptop",
+   "w": 1440,
+   "x": 0,
+   "y": 7160
+  },
+  "Subs-phone.dc.html": {
+   "expand": "fill",
+   "h": 2900,
+   "title": "Subscriptions · phone",
+   "w": 390,
+   "x": 3040,
+   "y": 7160
+  },
+  "Mode-laptop.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Mode · laptop",
+   "w": 1440,
+   "x": 0,
+   "y": 23800
+  },
+  "Backup-laptop.dc.html": {
+   "expand": "fill",
+   "h": 950,
+   "title": "Back up and restore · laptop",
+   "w": 1440,
+   "x": 1520,
+   "y": 23800
+  },
+  "Mode-phone.dc.html": {
+   "expand": "fill",
+   "h": 1100,
+   "title": "Mode · phone",
+   "w": 390,
+   "x": 3040,
+   "y": 23800
+  },
+  "Backup-phone.dc.html": {
+   "expand": "fill",
+   "h": 1700,
+   "title": "Back up and restore · phone",
+   "w": 390,
+   "x": 3510,
+   "y": 23800
+  },
+  "Cats-laptop.dc.html": {
+   "expand": "fill",
+   "h": 1350,
+   "title": "Categories on the TV · laptop",
+   "w": 1440,
+   "x": 0,
+   "y": 25500
+  },
+  "Page-laptop.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "This setup page · laptop",
+   "w": 1440,
+   "x": 1520,
+   "y": 25500
+  },
+  "Cats-phone.dc.html": {
+   "expand": "fill",
+   "h": 1520,
+   "title": "Categories on the TV · phone",
+   "w": 390,
+   "x": 3040,
+   "y": 25500
+  },
+  "Page-phone.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "This setup page · phone",
+   "w": 390,
+   "x": 3510,
+   "y": 25500
+  },
+  "SetPin-phone.dc.html": {
+   "expand": "fill",
+   "h": 844,
+   "title": "First visit · set a PIN · phone",
+   "w": 390,
+   "x": 3980,
+   "y": 25500
+  },
+  "Forgot-phone.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Forgot PIN · code from the TV · phone",
+   "w": 390,
+   "x": 4450,
+   "y": 25500
+  },
+  "Mode-laptop-dark.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Mode · laptop · dark",
+   "w": 1440,
+   "x": 0,
+   "y": 27300
+  },
+  "Backup-laptop-dark.dc.html": {
+   "expand": "fill",
+   "h": 950,
+   "title": "Back up and restore · laptop · dark",
+   "w": 1440,
+   "x": 1520,
+   "y": 27300
+  },
+  "Mode-phone-dark.dc.html": {
+   "expand": "fill",
+   "h": 1100,
+   "title": "Mode · phone · dark",
+   "w": 390,
+   "x": 3040,
+   "y": 27300
+  },
+  "Backup-phone-dark.dc.html": {
+   "expand": "fill",
+   "h": 1700,
+   "title": "Back up and restore · phone · dark",
+   "w": 390,
+   "x": 3510,
+   "y": 27300
+  },
+  "Cats-phone-dark.dc.html": {
+   "expand": "fill",
+   "h": 1520,
+   "title": "Categories on the TV · phone · dark",
+   "w": 390,
+   "x": 3980,
+   "y": 27300
+  },
+  "Page-phone-dark.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "This setup page · phone · dark",
+   "w": 390,
+   "x": 4450,
+   "y": 27300
+  },
+  "SetPin-phone-dark.dc.html": {
+   "expand": "fill",
+   "h": 844,
+   "title": "First visit · set a PIN · phone · dark",
+   "w": 390,
+   "x": 4920,
+   "y": 27300
+  },
+  "Forgot-phone-dark.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Forgot PIN · code from the TV · phone · dark",
+   "w": 390,
+   "x": 5390,
+   "y": 27300
+  },
+  "Cats-laptop-dark.dc.html": {
+   "expand": "fill",
+   "h": 1350,
+   "title": "Categories on the TV · laptop · dark",
+   "w": 1440,
+   "x": 0,
+   "y": 29200
+  },
+  "Page-laptop-dark.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "This setup page · laptop · dark",
+   "w": 1440,
+   "x": 1520,
+   "y": 29200
+  },
+  "Mode-tablet.dc.html": {
+   "expand": "fill",
+   "h": 1000,
+   "title": "Mode · tablet",
+   "w": 820,
+   "x": 3040,
+   "y": 29200
+  },
+  "Backup-tablet.dc.html": {
+   "expand": "fill",
+   "h": 1150,
+   "title": "Back up and restore · tablet",
+   "w": 820,
+   "x": 3940,
+   "y": 29200
+  },
+  "Cats-tablet.dc.html": {
+   "expand": "fill",
+   "h": 1350,
+   "title": "Categories on the TV · tablet",
+   "w": 820,
+   "x": 4840,
+   "y": 29200
+  },
+  "Page-tablet.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "This setup page · tablet",
+   "w": 820,
+   "x": 5740,
+   "y": 29200
+  },
+  "SetPin-laptop.dc.html": {
+   "expand": "fill",
+   "h": 800,
+   "title": "First visit · set a PIN · laptop",
+   "w": 1440,
+   "x": 6640,
+   "y": 29200
+  },
+  "Forgot-laptop.dc.html": {
+   "expand": "fill",
+   "h": 850,
+   "title": "Forgot PIN · code from the TV · laptop",
+   "w": 1440,
+   "x": 8160,
+   "y": 29200
+  }
+ },
+ "createdOnFiles": {
+  "at": "2026-11-23T12:10:00Z",
+  "v": 1
+ },
+ "designSystems": [
+  {
+   "artifact": "https://claude.ai/code/artifact/d17e45ed-b512-4468-96b4-51c5412d421e",
+   "copiedAt": "2026-11-23T12:10:00Z",
+   "namespace": "nizam-ui",
+   "title": "Nizam UI",
+   "version": null
+  }
+ ],
+ "launch": {
+  "view": "canvas"
+ },
+ "noteOrder": [
+  "t1",
+  "t2",
+  "t3",
+  "t4",
+  "t5",
+  "t6",
+  "t7",
+  "t8",
+  "t9",
+  "t13",
+  "t14",
+  "n14"
+ ],
+ "notes": {
+  "t1": {
+   "kind": "title1",
+   "maxW": 1800,
+   "text": "Home",
+   "w": 240,
+   "x": 0,
+   "y": 40
+  },
+  "t13": {
+   "kind": "title1",
+   "maxW": 1800,
+   "text": "Telly logo",
+   "w": 240,
+   "x": 0,
+   "y": 22664
+  },
+  "t2": {
+   "kind": "title1",
+   "maxW": 1800,
+   "text": "My channels",
+   "w": 240,
+   "x": 0,
+   "y": 1960
+  },
+  "t3": {
+   "kind": "title1",
+   "maxW": 1800,
+   "text": "Add channel",
+   "w": 240,
+   "x": 0,
+   "y": 4280
+  },
+  "t4": {
+   "kind": "title1",
+   "maxW": 1800,
+   "text": "Subscriptions",
+   "w": 240,
+   "x": 0,
+   "y": 6900
+  },
+  "t5": {
+   "kind": "title1",
+   "maxW": 1800,
+   "text": "Film and series channels",
+   "w": 240,
+   "x": 0,
+   "y": 10220
+  },
+  "t6": {
+   "kind": "title1",
+   "maxW": 1800,
+   "text": "TV settings",
+   "w": 240,
+   "x": 0,
+   "y": 12740
+  },
+  "t7": {
+   "kind": "title1",
+   "maxW": 1800,
+   "text": "First-run setup",
+   "w": 240,
+   "x": 0,
+   "y": 15860
+  },
+  "t8": {
+   "kind": "title1",
+   "maxW": 1800,
+   "text": "States",
+   "w": 240,
+   "x": 0,
+   "y": 17280
+  },
+  "t9": {
+   "kind": "title1",
+   "maxW": 1800,
+   "text": "Sign in (PIN)",
+   "w": 240,
+   "x": 0,
+   "y": 21400
+  },
+  "t14": {
+   "kind": "title1",
+   "maxW": 1800,
+   "text": "November 2026 update: Full mode",
+   "w": 600,
+   "x": 0,
+   "y": 23540
+  },
+  "n14": {
+   "x": 0,
+   "y": 23650,
+   "w": 900,
+   "fill": "gray",
+   "text": "New: mode switch, back up and restore, categories shown on the TV, turning this page off, setting a PIN on first visit, and Forgot PIN with a one-time code from the TV. Changed elsewhere: the lineup is called My channels, the PIN card in TV settings (required, never shown on the TV), a More for this TV list in TV settings, and Forgot PIN on the sign-in screen."
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Home-laptop-dark.dc.html",
+  "Home-phone.dc.html",
+  "Home-phone-dark.dc.html",
+  "Home-phone-unreachable.dc.html",
+  "Home-laptop-unreachable.dc.html",
+  "Lineup-laptop.dc.html",
+  "Lineup-laptop-dark.dc.html",
+  "Lineup-tablet.dc.html",
+  "Lineup-phone.dc.html",
+  "Lineup-phone-dark.dc.html",
+  "Add-catalog-laptop.dc.html",
+  "Add-films-laptop.dc.html",
+  "Add-catalog-tablet.dc.html",
+  "Add-catalog-phone.dc.html",
+  "Add-catalog-phone-dark.dc.html",
+  "Add-youtube-laptop.dc.html",
+  "Add-youtube-phone.dc.html",
+  "Add-link-laptop.dc.html",
+  "Subs-laptop.dc.html",
+  "Subs-laptop-dark.dc.html",
+  "Subs-phone.dc.html",
+  "Film-laptop.dc.html",
+  "Series-laptop.dc.html",
+  "Film-phone.dc.html",
+  "Series-phone.dc.html",
+  "Settings-laptop.dc.html",
+  "Settings-laptop-dark.dc.html",
+  "Settings-phone.dc.html",
+  "Settings-phone-dark.dc.html",
+  "FirstRun-laptop.dc.html",
+  "FirstRun1-phone.dc.html",
+  "FirstRun2-phone.dc.html",
+  "FirstRun3-phone.dc.html",
+  "States-laptop.dc.html",
+  "States-laptop-dark.dc.html",
+  "States-phone.dc.html",
+  "Login-phone.dc.html",
+  "Login-phone-wrong.dc.html",
+  "Login-phone-locked.dc.html",
+  "Login-phone-dark.dc.html",
+  "Login-laptop.dc.html",
+  "Logo-D2-final.dc.html",
+  "Mode-laptop.dc.html",
+  "Backup-laptop.dc.html",
+  "Mode-phone.dc.html",
+  "Backup-phone.dc.html",
+  "Cats-laptop.dc.html",
+  "Page-laptop.dc.html",
+  "Cats-phone.dc.html",
+  "Page-phone.dc.html",
+  "SetPin-phone.dc.html",
+  "Forgot-phone.dc.html",
+  "Mode-laptop-dark.dc.html",
+  "Backup-laptop-dark.dc.html",
+  "Mode-phone-dark.dc.html",
+  "Backup-phone-dark.dc.html",
+  "Cats-phone-dark.dc.html",
+  "Page-phone-dark.dc.html",
+  "SetPin-phone-dark.dc.html",
+  "Forgot-phone-dark.dc.html",
+  "Cats-laptop-dark.dc.html",
+  "Page-laptop-dark.dc.html",
+  "Mode-tablet.dc.html",
+  "Backup-tablet.dc.html",
+  "Cats-tablet.dc.html",
+  "Page-tablet.dc.html",
+  "SetPin-laptop.dc.html",
+  "Forgot-laptop.dc.html"
+ ],
+ "pages": [],
+ "title": "Telly caregiver app"
+}
