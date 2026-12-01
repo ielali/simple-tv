@@ -31,6 +31,9 @@ abstract class GuideDao {
 
     open suspend fun addChannels(channels: List<GuideChannel>) = insertChannels(channels.map(CatalogRows::channel))
 
+    /** Adds programmes of several channels, keeping their order for programmes that start together. */
+    open suspend fun addRows(rows: List<Pair<String, Programme>>) = insertProgrammes(rows.map { (k, p) -> CatalogRows.programme(k, p) })
+
     /** Adds [programmes] of one channel, keeping their order for programmes that start together. */
     open suspend fun addProgrammes(channel: String, programmes: List<Programme>) =
         insertProgrammes(programmes.map { CatalogRows.programme(channel, it) })
@@ -42,6 +45,29 @@ abstract class GuideDao {
 
     /** The first programme starting once the current one ends (or at [at] when nothing is on). */
     open suspend fun next(channel: String, at: Long): Programme? = nextRow(channel, at)?.toProgramme()
+
+    /** A channel's programmes in start order (ties in the order written), for My channels' now and next. */
+    open suspend fun programmes(channel: String): List<Programme> = programmeRows(channel).map { it.toProgramme() }
+
+    /** Puts [programmes] in place of everything [channel] had (the provider's short guide for one channel). */
+    @Transaction
+    open suspend fun replaceChannel(channel: String, programmes: List<Programme>) {
+        deleteChannelProgrammes(channel)
+        addProgrammes(channel, programmes)
+    }
+
+    /** Programme lists of every channel whose key starts with [prefix] (the short guides, "short|"). */
+    open suspend fun programmesByChannel(prefix: String): Map<String, List<Programme>> =
+        prefixRows(prefix).groupBy({ it.channel }, { it.toProgramme() })
+
+    @Query("SELECT * FROM programme WHERE channel = :channel ORDER BY start, seq")
+    protected abstract suspend fun programmeRows(channel: String): List<ProgrammeRow>
+
+    @Query("SELECT * FROM programme WHERE substr(channel, 1, length(:prefix)) = :prefix ORDER BY channel, start, seq")
+    protected abstract suspend fun prefixRows(prefix: String): List<ProgrammeRow>
+
+    @Query("DELETE FROM programme WHERE channel = :channel")
+    protected abstract suspend fun deleteChannelProgrammes(channel: String)
 
     /** Drops programmes that ended by [before]. */
     @Query("DELETE FROM programme WHERE stop <= :before")
@@ -69,7 +95,11 @@ abstract class GuideDao {
     @Insert
     protected abstract suspend fun insertProgrammes(rows: List<ProgrammeRow>)
 
-    @Query("DELETE FROM programme WHERE channel IN (SELECT `key` FROM guide_channel WHERE source = :source)")
+    /**
+     * Every programme of [source], listed channel or not: guide keys are "source|channel", and '}'
+     * follows '|', so the range is exactly that source's keys and uses the (channel, start) index.
+     */
+    @Query("DELETE FROM programme WHERE channel >= :source || '|' AND channel < :source || '}'")
     protected abstract suspend fun deleteProgrammes(source: String)
 
     @Query("DELETE FROM guide_channel WHERE source = :source")

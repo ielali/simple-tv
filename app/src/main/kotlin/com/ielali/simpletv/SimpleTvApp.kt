@@ -177,8 +177,9 @@ class SimpleTvApp : Application() {
             clock = System::currentTimeMillis)
         secrets = SecretsStore(this)
         loader = ProviderLoader(HttpFetcher())
+        val db = openTellyDatabase(this)
         catalogs = CatalogRepository(
-            this, openTellyDatabase(this), appScope,
+            this, db, appScope,
             knownProviders = { providers.current().providers.map { it.id }.toSet() },
             lineupSeries = {
                 channels.current().channels.mapNotNull { it.playlist }.filter { it.seriesId != null }
@@ -193,7 +194,7 @@ class SimpleTvApp : Application() {
         tv.skipWhenZapping = { ch -> catalog.recentlyFailed(ch.id) }
         ytProgress = com.ielali.simpletv.data.YouTubeProgress(this)
         meta.start()
-        guide = GuideService(this, appScope, providers, channels, catalogs, settings, HttpFetcher(readTimeoutMs = 15_000))
+        guide = GuideService(this, appScope, providers, channels, catalogs, settings, HttpFetcher(readTimeoutMs = 15_000), db)
         guide.start()
         val http = HttpFetcher(readTimeoutMs = 20_000)
         ytSuggestions = YouTubeSuggestions(this, appScope, secrets, com.ielali.simpletv.youtube.YouTubeAccount(http, http))

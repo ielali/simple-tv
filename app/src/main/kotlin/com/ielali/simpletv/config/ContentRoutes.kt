@@ -88,6 +88,8 @@ class ContentRoutes(private val app: SimpleTvApp) {
     @Serializable data class GuideSourceView(
         val id: String, val label: String, val kind: String, val chosen: Boolean,
         val fetchedAt: Long = 0L, val ok: Boolean = true, val error: String? = null, val channels: Int = 0,
+        /** Too big for the TV: kept for My channels only. */
+        val limited: Boolean = false,
         /** Guide links the caregiver typed are shown back; provider and preset addresses are not. */
         val url: String? = null,
     )
@@ -516,7 +518,8 @@ class ContentRoutes(private val app: SimpleTvApp) {
             val st = app.guide.status(s.id)
             GuideSourceView(
                 id = s.id, label = s.label, kind = if (s.provider) "provider" else if (s.id.startsWith("url:")) "link" else "preset",
-                chosen = true, fetchedAt = st?.fetchedAt ?: 0L, ok = st?.ok ?: true, error = st?.error, channels = st?.channels?.size ?: 0,
+                chosen = true, fetchedAt = st?.fetchedAt ?: 0L, ok = st?.ok ?: true, error = st?.error, channels = st?.channels ?: 0,
+                limited = st?.limited == true,
                 url = s.url.takeIf { s.id.startsWith("url:") },
             )
         } + com.ielali.simpletv.data.GuidePresets.ALL.filter { it.id !in chosen }.map { GuideSourceView(it.id, it.label, "preset", chosen = false) }
