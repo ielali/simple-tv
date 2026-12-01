@@ -201,7 +201,7 @@ class BackupTest {
 
     @Test
     fun `passphrases of 10 code points are accepted`() {
-        for (p in listOf("0123456789", "كلمة سر طو", "😀".repeat(10), "          ")) {
+        for (p in listOf("0123456789", "كلمة سر طو", "😀".repeat(10), "  a b c d ")) {
             val bytes = Backup.seal(everyFile, p, "1", 0, quick)
             assertEquals(everyFile.size, Backup.open(bytes, p, quick).files.size, p)
         }

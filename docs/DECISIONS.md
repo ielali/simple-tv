@@ -1239,7 +1239,7 @@ Decision:
   `providers.json`, `settings.json`, `queue_progress.json`, `youtube_playlists.json`,
   `secrets.json`, `guide/overrides.json`. Caches stay out: catalogs, guide listings, logos,
   `youtube_account.json`, `preview_checks.json`, the guard's screen reference
-  (`youtube_picker.json`). A file the TV does not have is left out of the manifest; on import it
+  (`youtube_picker.json`, re-learned on the TV). A file the TV does not have is left out of the manifest; on import it
   is absent, not emptied. Names a reader does not know (from a newer Telly) are ignored, and only
   names in its own list are ever returned, so a manifest cannot name a path outside them.
 - **Layout**, byte for byte:
@@ -1261,12 +1261,15 @@ Decision:
   UTF-8 JSON manifest: `{"format":1,"appVersion":"…","createdAt":<epoch millis>,"files":{"channels.json":"<base64>",…}}`,
   standard Base64 with padding, files in `Backup.FILES` order.
 - **Reading**: no `TELLYBAK` is "not a Telly backup"; a version above the reader's is "made by a
-  newer Telly"; an iteration count outside 100,000 to 10,000,000, an unknown key derivation, a
+  newer Telly"; an iteration count outside 100,000 to 2,000,000 (a little over three times today's 600,000), an unknown key derivation, a
   short salt or a cut header are refused before any key is derived (a doctored count cannot stall
   the TV); a failed tag is "wrong passphrase, or the file is damaged", since GCM cannot tell the two
   apart. A format number inside the manifest above the reader's is also "newer".
 - **Passphrase**: at least 10 characters, counted in Unicode code points (an emoji or an Arabic
-  letter is one), typed twice at export and never stored (#4, Q3). Losing it loses the file.
+  letter is one) without trimming, and not only whitespace; typed twice at export and never stored
+  (#4, Q3). Losing it loses the file. It is not Unicode-normalised (there is no normaliser in
+  common Kotlin), so the same words typed on another keyboard could give different bytes: the
+  page warns to type the passphrase the same way, on the same kind of device, at import.
 - **PBKDF2-HMAC-SHA256 with 600,000 rounds** (OWASP's 2023 figure), written once in `:shared` on
   top of a platform HMAC: `PBKDF2WithHmacSHA256` only exists from Android API 26 and minSdk is 24,
   while `javax.crypto.Mac` HmacSHA256 and `Cipher` AES/GCM exist on every supported Android. It

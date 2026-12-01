@@ -43,11 +43,12 @@ object Backup {
     const val ITERATIONS = 600_000
 
     /** Counts a file may ask for; anything else is refused before deriving a key, so a doctored file cannot stall the TV. */
-    val ALLOWED_ITERATIONS: IntRange = 100_000..10_000_000
+    val ALLOWED_ITERATIONS: IntRange = 100_000..2_000_000
 
     /**
      * The backup of [files] (name to contents; names outside [FILES] are a caller's mistake), sealed
-     * with [passphrase]. Throws [BackupError.TooShortPassphrase] under [MIN_PASSPHRASE_LENGTH].
+     * with [passphrase]. Throws [BackupError.TooShortPassphrase] under [MIN_PASSPHRASE_LENGTH], and
+     * [BackupError.BlankPassphrase] when it is only spaces or other whitespace.
      */
     fun seal(files: Map<String, ByteArray>, passphrase: String, appVersion: String, createdAtMillis: Long): ByteArray =
         seal(files, passphrase, appVersion, createdAtMillis, Params())
@@ -161,6 +162,7 @@ object Backup {
     /** Seals any manifest text; tests use it to write manifests this version would not. */
     internal fun sealPlaintext(plaintext: ByteArray, passphrase: String, params: Params): ByteArray {
         if (passphraseLength(passphrase) < MIN_PASSPHRASE_LENGTH) throw BackupError.TooShortPassphrase(MIN_PASSPHRASE_LENGTH)
+        if (passphrase.all { it.isWhitespace() }) throw BackupError.BlankPassphrase()
         val salt = params.random(SALT_BYTES)
         val nonce = params.random(NONCE_BYTES)
         val header = Header(FORMAT, KDF_PBKDF2_SHA256, params.iterations.toLong(), salt, nonce).encode()
@@ -205,6 +207,9 @@ class OpenedBackup(val info: BackupInfo, val files: Map<String, ByteArray>)
 sealed class BackupError(message: String) : Exception(message) {
     /** The passphrase has fewer than [minimum] characters. */
     class TooShortPassphrase(val minimum: Int) : BackupError("The passphrase needs at least $minimum characters")
+
+    /** The passphrase is only spaces or other whitespace, however long. */
+    class BlankPassphrase : BackupError("The passphrase cannot be only spaces")
 
     /** Not a Telly backup at all: the file does not start with `TELLYBAK`. */
     class NotABackup : BackupError("Not a Telly backup")

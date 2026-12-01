@@ -83,9 +83,29 @@ class BackupFormatTest {
 
     @Test
     fun `iteration counts out of range are refused without deriving`() {
-        for (count in listOf(0L, 1L, 99_999L, 10_000_001L, 0x7FFFFFFFL, 0xFFFFFFFFL)) {
+        for (count in listOf(0L, 1L, 99_999L, 2_000_001L, 10_000_000L, 0x7FFFFFFFL, 0xFFFFFFFFL)) {
             assertFailsWith<BackupError.WrongPassphraseOrDamaged>("$count") { open(file(header(iterations = count))) }
         }
+    }
+
+    @Test
+    fun `iteration counts at the ends of the range are derived`() {
+        class Derived : Exception()
+        val params = Backup.Params(derive = { _, _, _ -> throw Derived() })
+        for (count in listOf(100_000L, 600_000L, 2_000_000L)) {
+            assertFailsWith<Derived>("$count") { Backup.open(file(header(iterations = count)), "a long passphrase", params) }
+        }
+        assertEquals(100_000..2_000_000, Backup.ALLOWED_ITERATIONS)
+    }
+
+    @Test
+    fun `a blank passphrase is refused before anything random is drawn`() {
+        val params = Backup.Params(random = { fail("drew random bytes") }, derive = { _, _, _ -> fail("derived a key") })
+        for (p in listOf(" ".repeat(10), " \t\n ".repeat(4), "\u3000".repeat(10), "\u00A0".repeat(12))) {
+            assertFailsWith<BackupError.BlankPassphrase>(p) { Backup.seal(emptyMap(), p, "1.0", 0, params) }
+        }
+        // Spaces count towards the length when there is something else too.
+        assertEquals(10, Backup.passphraseLength(" abc  def "))
     }
 
     @Test
