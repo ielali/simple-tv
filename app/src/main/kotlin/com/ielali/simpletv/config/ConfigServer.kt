@@ -23,18 +23,14 @@ import com.ielali.simpletv.guard.ScreenFingerprint
 import com.ielali.simpletv.guard.YouTubeScreenLog
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
-import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.ApplicationEngine
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
-import io.ktor.server.request.httpMethod
-import io.ktor.server.request.path
 import io.ktor.server.request.receive
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
@@ -232,13 +228,9 @@ class ConfigServer(
         }
     }
 
-    private fun tokenOf(header: String?): String? =
-        header?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }?.substring(7)?.trim()
+    private fun tokenOf(header: String?): String? = PinGate.tokenOf(header)
 
     private fun pinSet() = !app.secrets.current().pin.isNullOrEmpty()
-
-    private fun isOpen(method: HttpMethod, path: String) =
-        (method == HttpMethod.Get && path == "/api/auth") || (method == HttpMethod.Post && path == "/api/auth/login")
 
     private fun status(): Status {
         val version = runCatching {
@@ -269,20 +261,9 @@ class ConfigServer(
         if (engine != null) return
         engine = embeddedServer(CIO, port = port, host = "0.0.0.0") {
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }) }
-            intercept(ApplicationCallPipeline.Plugins) {
-                val path = call.request.path()
-                if (path.startsWith("/api/")) {
-                    // The page and its data must never be cached by the browser or a proxy.
-                    call.response.header(HttpHeaders.CacheControl, "no-store")
-                    if (pinSet() && !isOpen(call.request.httpMethod, path) &&
-                        !auth.isValid(tokenOf(call.request.headers[HttpHeaders.Authorization]))
-                    ) {
-                        call.respond(HttpStatusCode.Unauthorized, ErrorBody("Enter the PIN shown on the TV.", "signin"))
-                        finish()
-                    }
-                }
-            }
             routing {
+                // On the routing tree, so it judges the route matched, not the raw path (PinGate).
+                pinGate(auth, ::pinSet)
                 get("/") {
                     val html = withContext(Dispatchers.IO) { appContext.assets.open("config/index.html").bufferedReader().readText() }
                     call.response.header(HttpHeaders.CacheControl, "no-store")
@@ -448,7 +429,7 @@ class ConfigServer(
             }
         }
         // Setting the first PIN needs no sign-in (there was nothing to sign in with); changing or
-        // removing one does (the interceptor above). Either way everyone else is signed out.
+        // removing one does (the PIN gate, PinGate). Either way everyone else is signed out.
         put("/api/auth/pin") {
             val pin = call.receive<PinRequest>().pin.trim()
             if (pin.isNotEmpty() && !PinAuth.isValidPin(pin)) {

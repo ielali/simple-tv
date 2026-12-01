@@ -230,6 +230,10 @@ Kogan before the next starts.
 
 ## Done
 
+- The page's PIN can no longer be passed by spelling an API path differently: with a PIN set,
+  `//api/...` or `/%61pi/...` reached their routes without a session (the PIN could be removed, or
+  Telly erased) and were cached. The gate now judges the route Ktor matched (ADR-015).
+
 - The config page also opens as `http://telly.local:8080`, answered by the TV over mDNS (ADR-032).
 
 - A trailer YouTube refuses to play on the page offers Watch on YouTube and Trailer on the TV instead
