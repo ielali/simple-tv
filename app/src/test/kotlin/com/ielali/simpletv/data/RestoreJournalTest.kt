@@ -21,16 +21,33 @@ class RestoreJournalTest {
 
     private class Crash(step: String) : RuntimeException(step)
 
-    /** A journal whose renames fail for [failing] targets and which "loses power" at step number [crashAt]. */
-    private fun journal(failing: Set<String> = emptySet(), crashAt: Int = -1, steps: MutableList<String>? = null): RestoreJournal {
+    /**
+     * A journal whose renames fail for [failing] targets, which "loses power" at step number [crashAt],
+     * whose writes fail for files named in [unwritable], and which records each directory sync.
+     */
+    private fun journal(
+        failing: Set<String> = emptySet(),
+        crashAt: Int = -1,
+        steps: MutableList<String>? = null,
+        unwritable: Set<String> = emptySet(),
+        syncs: MutableList<Sync>? = null,
+    ): RestoreJournal {
         var n = 0
         return RestoreJournal(
             dir,
             clock = { now },
             rename = { from, to -> if (to.name in failing.map { File(it).name }) false else RestoreJournal.defaultRename(from, to) },
             step = { s -> steps?.add(s); if (n++ == crashAt) throw Crash(s) },
+            dirSync = { d -> syncs?.add(Sync(d.relativeTo(dir).path.ifEmpty { "." }, file(RestoreJournal.MARKER).isFile, file(RestoreJournal.PREVIOUS).exists())) },
+            write = { f, bytes ->
+                if (unwritable.any { f.name.startsWith(it) }) throw java.io.IOException("No space left on device")
+                RestoreJournal.writeSynced(f, bytes)
+            },
         )
     }
+
+    /** A directory sync, and what was on disk when it happened. */
+    private data class Sync(val dir: String, val marker: Boolean, val previous: Boolean)
 
     private fun file(name: String) = File(dir, name)
     private fun write(name: String, bytes: ByteArray) = file(name).apply { parentFile.mkdirs(); writeBytes(bytes) }
@@ -239,5 +256,92 @@ class RestoreJournalTest {
         assertFalse(file("x.json").exists())
         assertAllOld()
         assertClean()
+    }
+
+    @Test
+    fun `directories are synced after their entries change, the marker last`() {
+        tvBefore()
+        val syncs = ArrayList<Sync>()
+        journal(syncs = syncs).stage("r1", backup)
+        val dirs = syncs.map { it.dir }
+        // The staged files and the copies are durable before the marker that makes them real.
+        assertTrue(dirs.toString(), dirs.indexOf(RestoreJournal.STAGING) in 0 until dirs.indexOf(RestoreJournal.PREVIOUS))
+        assertEquals(".", dirs.last())
+        assertTrue(syncs.last().marker)
+        assertTrue(syncs.filter { it.dir != "." }.none { it.marker })
+
+        syncs.clear()
+        journal(syncs = syncs).complete()
+        val top = syncs.filter { it.dir == "." }
+        // A sync of the files directory after the phase change and after each file put in place.
+        assertTrue(syncs.toString(), top.size >= backup.size + 2)
+        // The marker's end is durable before the copies for a rollback go.
+        val last = top.last()
+        assertFalse(last.marker)
+        assertTrue("the copies went before the marker's end was durable", last.previous)
+    }
+
+    @Test
+    fun `a missing copy of an old file stops the restore before anything changes`() {
+        tvBefore()
+        journal().stage("r1", backup)
+        assertTrue(file("${RestoreJournal.PREVIOUS}/settings.json").delete())
+        val outcome = journal().complete()!!
+        assertFalse(outcome.ok)
+        assertTrue(outcome.reason, outcome.reason.contains("settings.json"))
+        assertAllOld()
+        assertClean()
+    }
+
+    @Test
+    fun `an outcome that cannot be written is still finished and reported`() {
+        tvBefore()
+        val j = journal(unwritable = setOf(RestoreJournal.RESULT))
+        j.stage("r1", backup)
+        val outcome = j.complete()!!
+        assertTrue(outcome.ok)
+        assertAllNew()
+        assertFalse(j.pending())
+        // Not on disk, but this process still knows.
+        assertNull(journal().result())
+        assertEquals(outcome, j.result())
+    }
+
+    @Test
+    fun `a rollback that cannot write stays staged, is reported, and finishes at a later start`() {
+        tvBefore()
+        journal().stage("r1", backup)
+        // secrets.json cannot be put in place, and then the disk is full: the old files cannot go back.
+        val stuck = journal(failing = setOf("secrets.json"), unwritable = setOf("channels.json", "settings.json")).complete()!!
+        assertFalse(stuck.ok)
+        assertFalse(stuck.done)
+        assertTrue(journal().pending())
+        assertEquals("rollback", journal().phase())
+        // The next start, with room again: the rollback finishes.
+        val outcome = journal(failing = setOf("secrets.json")).complete()!!
+        assertFalse(outcome.ok)
+        assertTrue(outcome.done)
+        assertAllOld()
+        assertClean()
+    }
+
+    @Test
+    fun `a restore still waiting can be cancelled, one under way cannot`() {
+        tvBefore()
+        journal().stage("r1", backup)
+        assertEquals("r1", journal().pendingId())
+        assertEquals(RestoreJournal.Cancel.CANCELLED, journal().cancel())
+        assertAllOld()
+        assertClean()
+        assertNull(journal().pendingId())
+        assertEquals(RestoreJournal.Cancel.NONE, journal().cancel())
+
+        journal().stage("r2", backup)
+        try { journal(crashAt = 0).complete() } catch (e: Crash) { /* the power went after "verified" */ }
+        assertEquals("forward", journal().phase())
+        assertEquals(RestoreJournal.Cancel.STARTED, journal().cancel())
+        assertTrue(journal().pending())
+        journal().complete()
+        assertAllNew()
     }
 }
