@@ -1,9 +1,12 @@
 package com.ielali.simpletv.data
 
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
@@ -11,107 +14,230 @@ import java.nio.file.Files
 class RestoreJournalTest {
 
     private val dir = Files.createTempDirectory("journal").toFile()
-    private val journal = RestoreJournal(dir)
+    private var now = 5_000L
 
     @After
     fun cleanUp() { dir.deleteRecursively() }
 
-    private fun file(name: String) = File(dir, name)
-    private fun write(name: String, text: String) = file(name).apply { parentFile.mkdirs(); writeText(text) }
-    private fun staged(vararg pairs: Pair<String, String>) = pairs.associate { it.first to it.second.toByteArray() }
+    private class Crash(step: String) : RuntimeException(step)
 
-    @Test
-    fun `staging touches no live file until the restore completes`() {
-        write("channels.json", "old lineup")
-        journal.stage(staged("channels.json" to "new lineup"))
-        assertEquals("old lineup", file("channels.json").readText())
-        assertTrue(journal.pending())
+    /** A journal whose renames fail for [failing] targets and which "loses power" at step number [crashAt]. */
+    private fun journal(failing: Set<String> = emptySet(), crashAt: Int = -1, steps: MutableList<String>? = null): RestoreJournal {
+        var n = 0
+        return RestoreJournal(
+            dir,
+            clock = { now },
+            rename = { from, to -> if (to.name in failing.map { File(it).name }) false else RestoreJournal.defaultRename(from, to) },
+            step = { s -> steps?.add(s); if (n++ == crashAt) throw Crash(s) },
+        )
+    }
+
+    private fun file(name: String) = File(dir, name)
+    private fun write(name: String, bytes: ByteArray) = file(name).apply { parentFile.mkdirs(); writeBytes(bytes) }
+    private fun write(name: String, text: String) = write(name, text.toByteArray())
+
+    /** Bytes no text round trip would keep. */
+    private val oldLineup = ByteArray(300) { (it * 7 + 1).toByte() }
+    private val oldSettings = "old settings".toByteArray()
+
+    private val backup = mapOf(
+        "channels.json" to "new lineup".toByteArray(),
+        "settings.json" to "new settings".toByteArray(),
+        "secrets.json" to "new secrets".toByteArray(),
+    )
+
+    private fun tvBefore() {
+        write("channels.json", oldLineup)
+        write("settings.json", oldSettings)
+        // No secrets.json yet: the TV never had a PIN or a key.
+        write("youtube_playlists.json", "not in the backup")
+        write("catalog/catalog_p1.json", "a cache")
+    }
+
+    private fun assertAllNew() {
+        for ((name, bytes) in backup) assertArrayEquals(name, bytes, file(name).readBytes())
+        assertUntouched()
+    }
+
+    private fun assertAllOld() {
+        assertArrayEquals(oldLineup, file("channels.json").readBytes())
+        assertArrayEquals(oldSettings, file("settings.json").readBytes())
+        assertFalse("secrets.json did not exist before", file("secrets.json").exists())
+        assertUntouched()
+    }
+
+    private fun assertUntouched() {
+        assertEquals("not in the backup", file("youtube_playlists.json").readText())
+        assertEquals("a cache", file("catalog/catalog_p1.json").readText())
+    }
+
+    private fun assertClean() {
+        assertFalse(journal().pending())
+        for (name in listOf(RestoreJournal.STAGING, RestoreJournal.PREVIOUS, RestoreJournal.MARKER)) assertFalse(name, file(name).exists())
     }
 
     @Test
-    fun `completing moves every staged file over its target and cleans up`() {
-        write("channels.json", "old lineup")
-        write("youtube_playlists.json", "not in the backup")
-        write("catalog/catalog_p1.json", "a cache")
-        journal.stage(staged("channels.json" to "new lineup", "secrets.json" to "new secrets", "guide/overrides.json" to "new matches"))
+    fun `staging touches no live file until the restore completes`() {
+        tvBefore()
+        journal().stage("r1", backup)
+        assertAllOld()
+        assertTrue(journal().pending())
+    }
 
-        assertEquals(listOf("channels.json", "secrets.json", "guide/overrides.json"), journal.complete())
+    @Test
+    fun `a staged restore is never replaced by another`() {
+        tvBefore()
+        journal().stage("r1", backup)
+        try {
+            journal().stage("r2", mapOf("channels.json" to "other".toByteArray()))
+            fail("a second restore replaced the first")
+        } catch (e: IllegalStateException) {
+            // expected
+        }
+        journal().complete()
+        assertAllNew()
+        assertEquals("r1", journal().result()!!.id)
+    }
 
-        assertEquals("new lineup", file("channels.json").readText())
-        assertEquals("new secrets", file("secrets.json").readText())
+    @Test
+    fun `completing moves every staged file over its target, records success and cleans up`() {
+        tvBefore()
+        journal().stage("r1", backup + ("guide/overrides.json" to "new matches".toByteArray()))
+        now = 9_000L
+        val outcome = journal().complete()!!
+        assertEquals(RestoreJournal.Outcome("r1", ok = true, reason = "", at = 9_000L), outcome)
+        assertEquals(outcome, journal().result())
+        assertAllNew()
         assertEquals("new matches", file("guide/overrides.json").readText())
-        assertEquals("not in the backup", file("youtube_playlists.json").readText())
-        assertEquals("a cache", file("catalog/catalog_p1.json").readText())
-        assertFalse(journal.pending())
-        assertFalse(file(RestoreJournal.STAGING).exists())
-        assertFalse(file(RestoreJournal.MARKER).exists())
+        assertClean()
+        // And again: nothing left to do, the result stays.
+        assertNull(journal().complete())
+        assertEquals(outcome, journal().result())
     }
 
     @Test
     fun `nothing pending is nothing to do`() {
-        write("channels.json", "lineup")
-        assertEquals(emptyList<String>(), journal.complete())
-        assertEquals("lineup", file("channels.json").readText())
+        tvBefore()
+        assertNull(journal().complete())
+        assertNull(journal().result())
+        assertAllOld()
     }
 
     @Test
-    fun `a staging directory without its marker is thrown away`() {
+    fun `a staging without its marker is thrown away`() {
         // The process died while staging: the import never happened.
-        write("channels.json", "old lineup")
+        tvBefore()
         write("${RestoreJournal.STAGING}/channels.json", "half staged")
-        assertFalse(journal.pending())
-        assertEquals(emptyList<String>(), journal.complete())
-        assertEquals("old lineup", file("channels.json").readText())
-        assertFalse(file(RestoreJournal.STAGING).exists())
+        write("${RestoreJournal.PREVIOUS}/channels.json", "half copied")
+        assertFalse(journal().pending())
+        assertNull(journal().complete())
+        assertAllOld()
+        assertClean()
     }
 
     @Test
-    fun `a restore cut short between two renames finishes at the next start`() {
-        write("channels.json", "old lineup")
-        write("settings.json", "old settings")
-        journal.stage(staged("channels.json" to "new lineup", "settings.json" to "new settings"))
-        // The first rename happened, then the TV lost power.
-        assertTrue(file("${RestoreJournal.STAGING}/channels.json").renameTo(file("channels.json")))
-
-        assertEquals(listOf("channels.json", "settings.json"), journal.complete())
-        assertEquals("new lineup", file("channels.json").readText())
-        assertEquals("new settings", file("settings.json").readText())
-        // And again: nothing left to do.
-        assertEquals(emptyList<String>(), journal.complete())
-        assertEquals("new lineup", file("channels.json").readText())
+    fun `a rename that fails half-way puts back the exact previous files`() {
+        tvBefore()
+        journal().stage("r1", backup)
+        // channels.json moves, then settings.json cannot.
+        val outcome = journal(failing = setOf("settings.json")).complete()!!
+        assertFalse(outcome.ok)
+        assertEquals("r1", outcome.id)
+        assertTrue(outcome.reason, outcome.reason.contains("settings.json"))
+        assertAllOld()
+        assertClean()
+        assertEquals(outcome, journal().result())
     }
 
     @Test
-    fun `a new staging replaces one that was never completed`() {
-        journal.stage(staged("channels.json" to "first", "settings.json" to "first settings"))
-        journal.stage(staged("channels.json" to "second"))
-        journal.complete()
-        assertEquals("second", file("channels.json").readText())
-        assertFalse(file("settings.json").exists())
+    fun `a staged file gone missing changes nothing and records the failure`() {
+        tvBefore()
+        journal().stage("r1", backup)
+        assertTrue(file("${RestoreJournal.STAGING}/settings.json").delete())
+        val outcome = journal().complete()!!
+        assertFalse(outcome.ok)
+        assertTrue(outcome.reason, outcome.reason.contains("settings.json"))
+        assertAllOld()
+        assertClean()
     }
 
     @Test
-    fun `discarding drops a staged restore`() {
-        write("channels.json", "old lineup")
-        journal.stage(staged("channels.json" to "new lineup"))
-        journal.discard()
-        assertFalse(journal.pending())
-        journal.complete()
-        assertEquals("old lineup", file("channels.json").readText())
+    fun `a staged file cut short changes nothing and records the failure`() {
+        tvBefore()
+        journal().stage("r1", backup)
+        file("${RestoreJournal.STAGING}/channels.json").writeText("new")
+        assertFalse(journal().complete()!!.ok)
+        assertAllOld()
+    }
+
+    @Test
+    fun `a crash at any step of a restore ends with all of the backup`() {
+        tvBefore()
+        val steps = ArrayList<String>()
+        journal().stage("r1", backup)
+        journal(steps = steps).complete()
+        assertTrue(steps.toString(), steps.size >= 4)
+        for (crashAt in steps.indices) {
+            dir.listFiles()!!.forEach { it.deleteRecursively() }
+            tvBefore()
+            journal().stage("r1", backup)
+            try {
+                journal(crashAt = crashAt).complete()
+                fail("no crash at ${steps[crashAt]}")
+            } catch (e: Crash) {
+                // The power went at this step; the next start carries on.
+            }
+            val outcome = journal().complete() ?: journal().result()
+            assertTrue("after a crash at ${steps[crashAt]}: $outcome", outcome!!.ok)
+            assertAllNew()
+            assertClean()
+        }
+    }
+
+    @Test
+    fun `a crash at any step of a rollback ends with all of the old files`() {
+        tvBefore()
+        val steps = ArrayList<String>()
+        journal().stage("r1", backup)
+        journal(failing = setOf("secrets.json"), steps = steps).complete()
+        assertTrue(steps.toString(), steps.any { it.startsWith("rollback") })
+        for (crashAt in steps.indices) {
+            dir.listFiles()!!.forEach { it.deleteRecursively() }
+            tvBefore()
+            journal().stage("r1", backup)
+            try {
+                journal(failing = setOf("secrets.json"), crashAt = crashAt).complete()
+                fail("no crash at ${steps[crashAt]}")
+            } catch (e: Crash) {
+                // The power went at this step.
+            }
+            // The next start: the rename that failed may work now, or not; either way the TV is whole.
+            val outcome = journal(failing = setOf("secrets.json")).complete() ?: journal().result()
+            val after = steps[crashAt]
+            if (outcome!!.ok) assertAllNew() else assertAllOld()
+            // Once the rollback has begun, it is finished, never undone.
+            if (steps.indexOfFirst { it.startsWith("rollback") } <= crashAt) {
+                assertFalse("after a crash at $after", outcome.ok)
+                assertAllOld()
+            }
+            assertClean()
+        }
     }
 
     @Test(expected = IllegalArgumentException::class)
     fun `only backup files can be staged`() {
-        journal.stage(staged("../outside.json" to "x"))
+        journal().stage("r1", mapOf("../outside.json" to "x".toByteArray()))
     }
 
     @Test
-    fun `a marker naming a file outside the backup is ignored`() {
-        file(RestoreJournal.STAGING).mkdirs()
+    fun `a marker naming a file outside the backup restores nothing`() {
+        tvBefore()
         write("${RestoreJournal.STAGING}/x.json", "evil")
-        file(RestoreJournal.MARKER).writeText("../x.json\nx.json\n")
-        assertEquals(emptyList<String>(), journal.complete())
+        file(RestoreJournal.MARKER).writeText("id=r9\nphase=staged\nfile=../x.json|0|4\nfile=x.json|0|4\n")
+        val outcome = journal().complete()!!
+        assertFalse(outcome.ok)
         assertFalse(file("x.json").exists())
-        assertFalse(file(RestoreJournal.MARKER).exists())
+        assertAllOld()
+        assertClean()
     }
 }
