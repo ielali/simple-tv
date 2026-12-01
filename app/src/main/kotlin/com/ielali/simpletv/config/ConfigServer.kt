@@ -95,7 +95,13 @@ class ConfigServer(
     /** Taken by every change to the PIN, by export and by an import's commit, so none races another. */
     private val authLock = Mutex()
 
-    private val pinRoutes = PinRoutes(auth, { app.secrets.current().pin }, { app.secrets.setPin(it) }, authLock)
+    private val pinRoutes = PinRoutes(
+        auth = auth,
+        pin = { app.secrets.current().pin },
+        setPin = { app.secrets.setPin(it) },
+        authLock = authLock,
+        restorePending = { app.restoreJournal.pending() },
+    )
 
     /**
      * Export and import (ADR-037). "Replace" stages the backup; Telly restarts at once when its screen is
@@ -146,6 +152,10 @@ class ConfigServer(
         val now: Long,
         /** An imported backup waits for Telly to restart on the TV (ADR-037); changes are refused until then. */
         val restorePending: Boolean = false,
+        /** That restore's id, for the page to ask /api/backup/result about. */
+        val restoreId: String? = null,
+        /** The TV could not finish that restore (a full disk): it tries again at each start. */
+        val restoreStuck: Boolean = false,
     )
 
     @Serializable
@@ -209,6 +219,8 @@ class ConfigServer(
             nextRefresh = app.catalog.nextRefresh(),
             now = System.currentTimeMillis(),
             restorePending = app.restoreJournal.pending(),
+            restoreId = app.restoreJournal.pendingId(),
+            restoreStuck = app.restoreJournal.pending() && app.restoreJournal.result()?.done == false,
         )
     }
 
@@ -327,28 +339,7 @@ class ConfigServer(
             val signedIn = !pinSet() || auth.isValid(tokenOf(call.request.headers[HttpHeaders.Authorization]))
             call.respond(AuthState(pinSet(), signedIn, auth.lockedUntil(), System.currentTimeMillis()))
         }
-        post("/api/auth/login") {
-            val entered = call.receive<LoginRequest>().pin.trim()
-            when (val r = auth.login(entered, app.secrets.current().pin)) {
-                is PinAuth.LoginResult.Ok -> call.respond(LoginResponse(r.token))
-                is PinAuth.LoginResult.NoPin -> call.respond(LoginResponse(""))
-                is PinAuth.LoginResult.Wrong -> call.respond(
-                    HttpStatusCode.Unauthorized,
-                    LoginProblem(
-                        "That PIN didn't match. You have ${r.triesLeft} ${if (r.triesLeft == 1) "try" else "tries"} left.",
-                        "wrong", triesLeft = r.triesLeft,
-                    ),
-                )
-                is PinAuth.LoginResult.Locked -> call.respond(
-                    HttpStatusCode.TooManyRequests,
-                    LoginProblem(
-                        "Too many tries. You can try again in ${(r.retryAfterSeconds + 59) / 60} minutes.",
-                        "locked", retryAfterSeconds = r.retryAfterSeconds,
-                    ),
-                )
-            }
-        }
-        // Setting, changing or removing the PIN, under the lock export and import take too.
+        // Signing in, and setting, changing or removing the PIN, under the lock export and import take too.
         with(pinRoutes) { install() }
         post("/api/auth/logout") {
             auth.revoke(tokenOf(call.request.headers[HttpHeaders.Authorization]))

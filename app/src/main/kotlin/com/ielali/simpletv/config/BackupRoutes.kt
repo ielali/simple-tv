@@ -124,7 +124,10 @@ class BackupRoutes(
         val signIn: Boolean,
     )
 
-    /** `pending` (not finished, or not this TV's latest), `ok` or `failed`. */
+    /**
+     * `pending` (not finished, or not this TV's latest), `ok`, `failed`, or `stuck` (the TV could not
+     * finish it: a full disk; it tries again at each start). `cancelled` answers a cancel.
+     */
     @Serializable data class Result(val state: String)
 
     private class Pending(val token: String, val files: Map<String, ByteArray>, val hasPin: Boolean, val until: Long)
@@ -162,6 +165,7 @@ class BackupRoutes(
                 // Checked again under the lock every PIN change takes: a PIN set since the gate, a
                 // session ended since, and the files are read as of that one moment.
                 val contents: Map<String, ByteArray> = authLock.withLock {
+                    if (journal.pending()) return@post call.problem(HttpStatusCode.Conflict, RESTORE_WAITING, "restoring")
                     if (pin().isNullOrEmpty()) return@post call.problem(HttpStatusCode.Forbidden, "Set a PIN first", "nopin")
                     if (!auth.isValid(session)) return@post call.signIn()
                     val read = LinkedHashMap<String, ByteArray>()
@@ -259,7 +263,29 @@ class BackupRoutes(
         get("/api/backup/result") {
             val id = call.request.queryParameters["id"].orEmpty()
             val outcome = journal.result()?.takeIf { id.isNotEmpty() && it.id == id }
-            call.respond(Result(if (outcome == null) "pending" else if (outcome.ok) "ok" else "failed"))
+            val state = when {
+                outcome == null -> "pending"
+                !outcome.done -> "stuck"
+                outcome.ok -> "ok"
+                else -> "failed"
+            }
+            call.respond(Result(state))
+        }
+
+        // Throws away a restore that waits for Telly and has not started: nothing has been touched.
+        post("/api/backup/cancel") {
+            val session = PinGate.tokenOf(call.request.headers[HttpHeaders.Authorization])
+            beforeAuthLock()
+            val done = authLock.withLock {
+                if (!pin().isNullOrEmpty() && !auth.isValid(session)) return@post call.signIn()
+                journal.cancel()
+            }
+            when (done) {
+                RestoreJournal.Cancel.CANCELLED -> call.respond(Result("cancelled"))
+                RestoreJournal.Cancel.STARTED ->
+                    call.problem(HttpStatusCode.Conflict, "The restore has already started on the TV; it finishes when Telly next starts.", "started")
+                RestoreJournal.Cancel.NONE -> call.problem(HttpStatusCode.NotFound, "No restore is waiting.", "none")
+            }
         }
     }
 

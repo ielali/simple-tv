@@ -96,7 +96,17 @@ class BackupRoutesTest {
     )
 
     private val auth = PinAuth()
-    private val journal = RestoreJournal(dir)
+    /** Renames into these targets fail, and with [fullDisk] a rollback cannot write. */
+    @Volatile private var failRename: Set<String> = emptySet()
+    @Volatile private var fullDisk = false
+    private val journal = RestoreJournal(
+        dir,
+        rename = { f, t -> if (t.name in failRename) false else RestoreJournal.defaultRename(f, t) },
+        write = { f, b ->
+            if (fullDisk && f.name.endsWith(".rollback")) throw IOException("No space left on device")
+            RestoreJournal.writeSynced(f, b)
+        },
+    )
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     @Volatile private var now = 1_764_547_200_000L // 2025-12-01T00:00:00Z
     @Volatile private var restarts = 0
@@ -130,12 +140,15 @@ class BackupRoutesTest {
 
     /** The PIN's own route, as ConfigServer has it, sharing the lock. [whileLocked] lets a test hold it mid-save. */
     @Volatile private var pinWhileLocked: suspend () -> Unit = {}
+    @Volatile private var loginBeforeLock: suspend () -> Unit = {}
     private val pinRoutes = PinRoutes(
         auth = auth,
         pin = { secrets.current().pin },
         setPin = { p -> secrets.update { it.copy(pin = p) } },
         authLock = authLock,
+        restorePending = journal::pending,
         whileLocked = { pinWhileLocked() },
+        beforeAuthLock = { loginBeforeLock() },
     )
 
     private val passphrase = "correct horse battery"
@@ -815,5 +828,92 @@ class BackupRoutesTest {
         // The same check, signed in, goes through.
         assertEquals(200, apply(token, auth.issue()).status)
         assertTrue(journal.pending())
+    }
+
+    private fun cancel(session: String? = null) = ask("POST", "/api/backup/cancel", "{}".toByteArray(), token = session)
+
+    @Test
+    fun `a restore still waiting can be cancelled, and the page can write again`() {
+        setUpTv(pin = "1234")
+        inFront = false
+        val session = auth.issue()
+        val before = liveFiles()
+        val done = applied(apply(summary(inspect(backupOf(sampleBackup), token = session)).token, session))
+        assertEquals(409, inspect(backupOf(sampleBackup), token = session).status)
+        // Signed out: no.
+        assertEquals(401, cancel().status)
+        assertTrue(journal.pending())
+        val a = cancel(session)
+        assertEquals(a.text, 200, a.status)
+        assertFalse(journal.pending())
+        assertEquals(before, liveFiles())
+        assertEquals("pending", result(done.restoreId))
+        // Writes and checks work again.
+        assertEquals(200, inspect(backupOf(sampleBackup), token = session).status)
+        assertEquals(404, cancel(session).status)
+    }
+
+    @Test
+    fun `a restore under way cannot be cancelled`() {
+        setUpTv(pin = null)
+        inFront = false
+        apply(summary(inspect(backupOf(sampleBackup))).token)
+        // The TV began putting it in place (phase forward) and lost power.
+        val crashing = RestoreJournal(dir, step = { if (it == "verified") throw IllegalStateException("power cut") })
+        runCatching { crashing.complete() }
+        val a = cancel()
+        assertEquals(409, a.status)
+        assertTrue(error(a), error(a).contains("already started"))
+        assertTrue(journal.pending())
+    }
+
+    @Test
+    fun `a restore the TV cannot finish is reported, and changes stay refused`() {
+        setUpTv(pin = null)
+        val done = applied(apply(summary(inspect(backupOf(sampleBackup))).token))
+        // The next start: secrets.json cannot go in place, and the disk is too full to roll back.
+        failRename = setOf("secrets.json"); fullDisk = true
+        val outcome = journal.complete()!!
+        assertFalse(outcome.done)
+        assertEquals("stuck", result(done.restoreId))
+        assertEquals(409, inspect(backupOf(sampleBackup)).status)
+        assertEquals(409, cancel().status)
+        // The start after that, with room again: it ends, with the old files.
+        failRename = emptySet(); fullDisk = false
+        assertFalse(journal.complete()!!.ok)
+        assertEquals("failed", result(done.restoreId))
+    }
+
+    @Test
+    fun `a PIN save that waited while a restore was staged is refused`() {
+        setUpTv(pin = null)
+        // Between the gate letting the save in and the save taking the lock, "Replace" staged a restore.
+        pinWhileLocked = { if (!journal.pending()) journal.stage("r-meanwhile", mapOf("settings.json" to "{}".toByteArray())) }
+        val a = ask("PUT", "/api/auth/pin", """{"pin":"2468"}""".toByteArray())
+        assertEquals(a.text, 409, a.status)
+        assertEquals(null, secrets.current().pin)
+    }
+
+    @Test
+    fun `signing in while the PIN is being changed checks the new PIN`() {
+        setUpTv(pin = "1234")
+        val owner = auth.issue()
+        val held = CountDownLatch(1); val release = CountDownLatch(1); val loginWaits = CountDownLatch(1)
+        pinWhileLocked = { held.countDown(); release.await(10, TimeUnit.SECONDS) }
+        loginBeforeLock = { loginWaits.countDown() }
+        var changed: Answer? = null
+        val t1 = thread { changed = ask("PUT", "/api/auth/pin", """{"pin":"5678"}""".toByteArray(), token = owner) }
+        assertTrue(held.await(10, TimeUnit.SECONDS))
+        // Someone signs in with the old PIN while it is being changed.
+        var login: Answer? = null
+        val t2 = thread { login = ask("POST", "/api/auth/login", """{"pin":"1234"}""".toByteArray()) }
+        assertTrue(loginWaits.await(10, TimeUnit.SECONDS))
+        Thread.sleep(100)
+        release.countDown()
+        t1.join(10_000); t2.join(10_000)
+        assertEquals(200, changed!!.status)
+        assertEquals("5678", secrets.current().pin)
+        // The old PIN no longer opens the page: no session outlives the change.
+        assertEquals(login!!.text, 401, login!!.status)
     }
 }

@@ -51,6 +51,7 @@ class PinGateTest {
                 get("/api/channels/{id}") { call.respondText("channel") }
                 get("/preview/{token}/{name}") { call.respondText("preview") }
                 post("/api/auth/logout") { call.respondText("out") }
+                post("/api/backup/cancel") { call.respondText("cancelled") }
                 post("/preview/{token}") { call.respondText("not api") }
             }
         }.start(wait = false)
@@ -140,6 +141,9 @@ class PinGateTest {
         assertEquals(200, status("POST", "/api/auth/login"))
         assertEquals(200, status("POST", "/api/auth/logout", session))
         assertEquals(200, status("POST", "/preview/abc"))
+        // Cancelling the waiting restore is how it is lifted; it still needs the session.
+        assertEquals(200, status("POST", "/api/backup/cancel", session))
+        assertEquals(401, status("POST", "/api/backup/cancel"))
         // Signed out is still signed out.
         assertEquals(401, status("POST", "/api/backup/export"))
         restoring = false

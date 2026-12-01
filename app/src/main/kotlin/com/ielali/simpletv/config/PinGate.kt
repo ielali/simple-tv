@@ -48,7 +48,8 @@ fun Route.restoreGate(restorePending: () -> Boolean) {
         if (call.request.httpMethod == HttpMethod.Get || !restorePending()) return@intercept
         val routed = (call as? RoutingApplicationCall)?.route?.let(PinGate::pathOf) ?: call.request.path()
         if (!routed.startsWith("/api/") && !call.request.path().startsWith("/api/")) return@intercept
-        if (routed == "/api/auth/login" || routed == "/api/auth/logout") return@intercept
+        // Signing in and out change nothing kept; cancelling is how the household lifts this.
+        if (routed == "/api/auth/login" || routed == "/api/auth/logout" || routed == "/api/backup/cancel") return@intercept
         call.respond(HttpStatusCode.Conflict, ConfigServer.ErrorBody(RESTORE_WAITING, "restoring"))
         finish()
     }
