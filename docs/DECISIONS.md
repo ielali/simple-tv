@@ -1317,6 +1317,10 @@ Applying an import (replace everything, after a summary, #4 Q4) is slice 4's job
   others. Not adopted: multipart (Ktor's reader buffers parts before a cap can apply).
 - **One at a time.** One export and one check run at once (409 otherwise): each holds up to a whole
   backup in memory and runs PBKDF2 on a 1 GB dongle.
+- **One lock for the PIN** (`authLock`): saving, changing or removing the PIN, export (from its
+  sign-in check through reading the files) and an import's commit all take it, and each checks the
+  sign-in again inside it. A first PIN saved while an unsigned export or import waits therefore
+  keeps it out, and a PIN saved by one phone cannot be overwritten unsigned by another.
 - **Passphrase at export: at most 256 characters**, below the format's 1,024. At import the
   passphrase travels percent-encoded in a header, 12 bytes for a 4-byte character, and CIO refuses
   header lines over 8 KiB; 256 such characters (3 KB) fit with room to spare. Import still takes
@@ -1334,25 +1338,36 @@ Applying an import (replace everything, after a summary, #4 Q4) is slice 4's job
   of a normal save (the lineup's numbering, `SettingsMerge.sanitize`, a PIN of 4 to 6 digits or none,
   a subscription's trimmed name and address) and is staged as Telly writes it, not as it came. A
   guard pause is not restored. Keys a newer Telly added to a file are dropped (same format only).
-- **Applied at the next start, by restarting.** Apply writes the cleaned files into
-  `restore-pending/` (each synced), then renames a marker listing them into place, and restarts
-  Telly. `SimpleTvApp.onCreate` runs `RestoreJournal.complete()` before any store is created: each
-  staged file is renamed over its target, then the marker and the staging go. A crash while staging
-  leaves no marker, and the staging is thrown away; a crash between renames leaves the marker, and
-  the next start finishes. No running code can write old state back over the import (the player's
-  resume points, a queued guard pause, a catalog or YouTube token refresh were all able to before),
-  and every page session ends with the process. Caches stay as they are and refresh as usual.
-  - **The restart.** With Telly's screen in front, its task is restarted from the activity
-    (`Intent.makeRestartActivityTask`, a foreground start allowed in both flavours), then the process
-    exits. Otherwise (the YouTube app in front, the TV asleep) an alarm a second later wakes Telly's
-    own unexported `RestartReceiver`, which starts the process and with it the page and, in
-    sideload, the guard; what was in front stays in front. The alarm is exact where Android allows
-    it without a permission (below 12); from 12 it is inexact, which Android delivers a few seconds late on a TV that is awake (later in deep sleep, when nobody is watching). The page's answer leaves
-    before the exit (800 ms); the page then waits for the TV and reloads, asking for the PIN if
-    there is one.
-  - Not adopted: reloading each store in place (first tried in this slice). It could not be made
-    reliable: anything running could write old state back after the import, and a failure between
-    files left half a restore.
+- **Applied at the next start** (`RestoreJournal`). Apply writes the cleaned files into
+  `restore-pending/` and a copy of every file they replace into `restore-previous/` (each synced),
+  then renames into place a marker with a random restore id, the files, which of them existed
+  before, and a phase. `SimpleTvApp.onCreate` completes it before any store is created:
+  1. `staged`: every staged file must be there at its full size; if one is not, nothing has changed,
+     and the failure is recorded.
+  2. `forward`: each staged file is renamed over its target; a file no longer staged was moved before
+     an interruption. A failed rename turns the phase to `rollback`.
+  3. `rollback`: each target gets its previous copy back, or is deleted if it did not exist.
+  The phase is written before each step's work, so a crash anywhere resumes and ends with all of the
+  backup or all of the old files. The marker goes only after success or a finished rollback; the
+  outcome goes to `restore-result.json` (id, ok, reason, time). A staged restore is never replaced by
+  another. No running code can write old state back over it (the player's resume points, a queued
+  guard pause, a catalog or YouTube token refresh were all able to with the in-place reload first
+  tried here), and caches stay as they are and refresh as usual.
+  - **When it takes effect.** With Telly's screen in front, "Replace" restarts its task
+    (`Intent.makeRestartActivityTask` from the activity, a foreground start allowed in both flavours,
+    800 ms after the answer) and the page polls the open `GET /api/backup/result?id=` until it
+    says `ok` or `failed` ("The restore failed; the TV kept its previous settings"), then reloads.
+    Otherwise (the YouTube app in front, the TV asleep) nothing is restarted: the page stays up and
+    says the restore takes effect when Telly is next opened, which restarts it the moment its screen
+    resumes (its own button; in sideload the guard or the home button; a reboot completes it at
+    start too). Restarting in the background was tried and dropped: it took the page offline, and a
+    restarted TvController would reselect a channel while YouTube played the old one.
+  - **Nothing is written meanwhile.** While a restore is staged every `/api` write route, export,
+    inspect and apply answer 409 "A restore is waiting for Telly to restart on the TV"
+    (`restoreGate`); reads, signing in and out still work, and `/api/status` says it waits. What a
+    page wrote then would be overwritten by the restore, silently.
+  - Not adopted: reloading each store in place (first tried in this slice): anything running could
+    write old state back after the import, and a failure between files left half a restore.
 - **Declined:** encrypting the page's traffic for the upload. Plain HTTP on the home network is the
   page's trust model (ADR-015): the PIN and the subscription forms already travel the same way, and
   the backup itself is sealed.
