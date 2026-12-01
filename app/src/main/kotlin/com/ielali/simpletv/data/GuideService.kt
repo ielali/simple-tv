@@ -5,13 +5,13 @@ import android.util.Log
 import android.util.Xml
 import com.ielali.simpletv.data.db.GuideImport
 import com.ielali.simpletv.data.db.TellyDatabase
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -106,13 +106,18 @@ class GuideService(
         scope.launch(Dispatchers.IO) {
             runCatching {
                 dao.channels().groupBy { it.source }.forEach { (s, list) -> guideChannels[s] = list }
-                // Short guides fetched before this start: shown until they are fetched again.
-                dao.programmesByChannel(SHORT).forEach { (k, list) -> short.putIfAbsent(k.removePrefix(SHORT), 0L to list) }
+                // Short guides fetched before this start, from the same server, account and stream:
+                // shown until they are fetched again.
+                val lineup = channels.current().channels.associateBy { it.id }
+                dao.programmesByChannel(SHORT).forEach { (k, list) ->
+                    val id = k.removePrefix(SHORT).substringBeforeLast('|')
+                    val ch = lineup[id] ?: return@forEach
+                    if (k == shortKeyFor(ch)) short.putIfAbsent(id, 0L to list)
+                }
                 rebuildIndex()
-                reloadLineup()
             }.onFailure { Log.w(TAG, "Guide load failed: ${FetchErrors.redact(it.toString())}") }
-            // My channels changed: load the programmes their matches need.
-            channels.channels.drop(1).collect { runCatching { reloadLineup() } }
+            // Now, and whenever My channels change: load the programmes their matches need.
+            channels.channels.collect { runCatching { reloadLineup() } }
         }
     }
 
@@ -165,27 +170,43 @@ class GuideService(
 
     fun status(id: String): SourceStatus? = statuses.current().sources[id]
 
-    /** Free guides and links: at most twice a day, or when asked. */
+    /**
+     * Free guides and links: at most twice a day, or when asked. Never throws: it runs from the page
+     * and the scheduler in the app's scope, and a full disk must not take the TV down (A2).
+     */
     suspend fun refresh(force: Boolean = false) = refreshLock.withLock {
         refreshing = true
         try {
             val srcs = sources()
-            // Forget sources no longer chosen.
-            val gone = (statuses.current().sources.keys + guideChannels.keys).filter { k -> srcs.none { it.id == k } }
-            for (k in gone) { dao.clearSource(k); guideChannels.remove(k) }
-            if (gone.isNotEmpty()) statuses.replace(statuses.current().let { f -> f.copy(sources = f.sources - gone.toSet()) })
+            // Forget sources no longer chosen, at once: their titles leave the banner before any download.
+            val gone = (statuses.current().sources.keys + guideChannels.keys).filter { k -> srcs.none { it.id == k } }.toSet()
+            if (gone.isNotEmpty()) {
+                gone.forEach(guideChannels::remove)
+                rebuildIndex()
+                reloadLineup()
+                for (k in gone) dao.clearSource(k)
+                saveStatuses { it - gone }
+            }
             for (s in srcs) {
                 val old = status(s.id)
                 if (!force && old != null && old.ok && clock() - old.fetchedAt < 12 * HOUR) continue
                 val st = withContext(Dispatchers.IO) { download(s, old) }
-                statuses.replace(statuses.current().let { f -> f.copy(sources = f.sources + (s.id to st)) })
+                saveStatuses { it + (s.id to st) }
             }
             dao.prune(before = clock() - HOUR)
-            rebuildIndex()
-            reloadLineup()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Guide refresh failed: ${FetchErrors.redact(e.toString())}")
         } finally {
             refreshing = false
+            runCatching { rebuildIndex(); reloadLineup() }
         }
+    }
+
+    private suspend fun saveStatuses(change: (Map<String, SourceStatus>) -> Map<String, SourceStatus>) {
+        runCatching { statuses.replace(statuses.current().let { f -> f.copy(sources = change(f.sources)) }) }
+            .onFailure { Log.w(TAG, "Guide status not saved: ${FetchErrors.redact(it.toString())}") }
     }
 
     /** Lineup channels by guide id and tidied name, for a guide kept for My channels only. */
@@ -237,12 +258,14 @@ class GuideService(
             openStream(conn).use { input ->
                 val parser = Xml.newPullParser()
                 parser.setInput(input, null)
+                val (from, to) = GuidePlan.window(now)
                 XmltvReader.read(
-                    AndroidXmlPull(parser), now - HOUR, now + WINDOW_AHEAD,
-                    keep = { id -> !limited || id in keepIds },
+                    AndroidXmlPull(parser), from, to,
+                    // Asked of every programme, kept or skipped: the limits and cancellation are checked as it reads.
+                    keep = { id -> sink.check(); !limited || id in keepIds },
                     onChannel = { id, n ->
                         seen += GuideChannel(s.id + "|" + id, id, n, s.id)
-                        if (limited && (id.lowercase() in ids || id in pinned || n.any { GuideMatch.normalise(it) in names })) keepIds += id
+                        if (limited && GuidePlan.keepLimited(id, n, ids, names, pinned)) keepIds += id
                     },
                     onProgramme = { id, p -> sink.programme(s.id + "|" + id, p) },
                     onIcon = { id, url -> icons[id] = url },
@@ -320,16 +343,18 @@ class GuideService(
     fun nowNext(ch: Channel): NowNext? {
         if (ch.type != SourceType.STREAM) return null
         val m = match(ch)
-        val at = clock()
-        if (m.how == "provider") short[ch.id]?.let { (_, list) -> if (list.isNotEmpty()) return NowNext.of(list, at, m.source) }
-        val k = m.key ?: return null
-        val list = lineupProgrammes[k]?.takeIf { it.isNotEmpty() } ?: return NowNext(source = m.source)
-        return NowNext.of(list, at, m.source)
+        val providerName = ch.providerId?.let(providers::find)?.name
+        return GuidePlan.nowNext(
+            m.how, m.key, m.source, short[ch.id]?.second, providerName?.let { "$it's guide" },
+            m.key?.let { lineupProgrammes[it] }, clock(),
+        )
     }
 
     /** Fetch the provider's now/next for [ch] when what the TV has is old or has run out. */
     suspend fun touch(ch: Channel) {
-        if (ch.type != SourceType.STREAM || overrides[ch.id] != null) return
+        if (ch.type != SourceType.STREAM) return
+        // Matched by hand: the provider's guide is only wanted while that guide channel has nothing (Q3).
+        overrides[ch.id]?.let { k -> if (k.isEmpty() || !lineupProgrammes[k].isNullOrEmpty()) return }
         val provider = ch.providerId?.let(providers::find) ?: return
         val streamId = XtreamGuide.streamId(ch.sourceId, ch.url) ?: return
         if (provider.kind != ProviderKind.XTREAM) return
@@ -348,8 +373,15 @@ class GuideService(
         } ?: return
         short[ch.id] = at to list
         // Kept with the rest of the guide, so it is on screen straight away after a restart.
-        runCatching { dao.replaceChannel(SHORT + ch.id, list) }
+        runCatching { dao.replaceChannel(shortKeyFor(ch) ?: return@runCatching, list, GuidePlan.shortPrefix(ch.id)) }
         _version.value++
+    }
+
+    /** Where [ch]'s short guide is kept: named by the server, account and stream it comes from. */
+    private fun shortKeyFor(ch: Channel): String? {
+        val provider = ch.providerId?.let(providers::find) ?: return null
+        val streamId = XtreamGuide.streamId(ch.sourceId, ch.url) ?: return null
+        return GuidePlan.shortKey(ch.id, GuidePlan.shortFrom(provider.url, provider.username, streamId))
     }
 
     /** "Automatic" (null), "no guide" (""), or a guide channel key. */
@@ -402,9 +434,7 @@ class GuideService(
         const val TAG = "GuideService"
         const val MINUTE = 60_000L
         const val HOUR = 60 * MINUTE
-        /** Programmes kept ahead: a day (ADR-038). */
-        const val WINDOW_AHEAD = 24 * HOUR
-        /** Key prefix of the provider's short guide for one lineup channel. */
+        /** Key prefix of the provider's short guides (GuidePlan.shortKey). */
         const val SHORT = "short|"
     }
 }

@@ -1,0 +1,44 @@
+package com.ielali.simpletv.data
+
+/** The guide's rules that GuideService follows (ADR-038), pure so they are tested as the TV uses them. */
+object GuidePlan {
+    const val HOUR = 3_600_000L
+
+    /** Programmes kept: from an hour ago (what is on now started then) to a day ahead. */
+    fun window(now: Long): Pair<Long, Long> = (now - HOUR) to (now + 24 * HOUR)
+
+    /**
+     * In a guide kept for My channels only: is guide channel [id] (named [names]) one My channels can
+     * use? By guide id, by tidied name, or picked by hand ([pinned] ids of this guide).
+     */
+    fun keepLimited(id: String, names: List<String>, lineupIds: Set<String>, lineupNames: Set<String>, pinned: Set<String>): Boolean =
+        id.lowercase() in lineupIds || id in pinned || names.any { GuideMatch.normalise(it) in lineupNames }
+
+    /** Key of the provider's short guide for lineup channel [channelId]; [from] names where it came from. */
+    fun shortKey(channelId: String, from: String): String = "short|$channelId|$from"
+
+    /** The part of [shortKey] that is the same for every fetch of [channelId]. */
+    fun shortPrefix(channelId: String): String = "short|$channelId|"
+
+    /**
+     * Where a short guide comes from: the provider's address, account and stream. A cached one is
+     * only shown for the same, so a subscription moved to another server never shows the old titles.
+     */
+    fun shortFrom(url: String, username: String?, streamId: String): String =
+        "$url|${username.orEmpty()}|$streamId".hashCode().toUInt().toString(16)
+
+    /**
+     * Now and next for a lineup channel whose match is [how] ("provider", "override", "id", "name",
+     * "off" or "none") with guide channel [key], named [source]. [short] is the provider's short guide
+     * for it, [list] the matched guide channel's programmes. As before M2, with one addition: a channel
+     * matched by hand whose guide has nothing yet (the first refresh after the update) uses the
+     * provider's short guide meanwhile, named [shortSource] (plan Q3).
+     */
+    fun nowNext(how: String, key: String?, source: String?, short: List<Programme>?, shortSource: String?, list: List<Programme>?, at: Long): NowNext? {
+        if (how == "provider" && !short.isNullOrEmpty()) return NowNext.of(short, at, source)
+        if (key == null) return null
+        if (how == "override" && list.isNullOrEmpty() && !short.isNullOrEmpty()) return NowNext.of(short, at, shortSource)
+        if (list.isNullOrEmpty()) return NowNext(source = source)
+        return NowNext.of(list, at, source)
+    }
+}

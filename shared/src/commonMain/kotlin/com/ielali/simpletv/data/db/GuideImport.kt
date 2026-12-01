@@ -1,21 +1,25 @@
 package com.ielali.simpletv.data.db
 
-import androidx.room.immediateTransaction
-import androidx.room.useWriterConnection
 import com.ielali.simpletv.data.GuideChannel
 import com.ielali.simpletv.data.Programme
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 /**
- * Writes one guide source into the database as it is read (ADR-038), in a single transaction: the
- * TV keeps showing the previous guide until the new one is complete, and a failed or abandoned
- * download leaves it untouched.
+ * Writes one guide source into the database as it is read (ADR-038). Programmes go in under a
+ * staging key in small batches, each its own short write, so a download that takes minutes never
+ * holds the database's writer (catalog saves, episodes, deletions go ahead meanwhile). When the
+ * guide is complete one short transaction swaps it in; until then the TV shows the previous guide,
+ * and a failed, cancelled or abandoned download leaves it untouched.
  *
  * A guide bigger than the TV should keep ([Limits]) is abandoned and read again for My channels
  * only (plan Q2), which [replaceOrLimit] reports so the page can say why.
  */
 class GuideImport(private val db: TellyDatabase, private val clock: () -> Long) {
 
-    /** 1.5 million programmes is about 300 MB of database; 3 minutes of reading ties up the writer. */
+    /** 1.5 million programmes is about 300 MB of database; 3 minutes is how long a full read may take. */
     data class Limits(val maxProgrammes: Int = 1_500_000, val maxMillis: Long = 180_000)
 
     class TooBig(message: String) : Exception(message)
@@ -29,33 +33,39 @@ class GuideImport(private val db: TellyDatabase, private val clock: () -> Long) 
     interface Sink {
         suspend fun channel(c: GuideChannel)
         suspend fun programme(key: String, p: Programme)
+
+        /** Stops the read when it is over the limits or cancelled; call it while skipping, too. */
+        suspend fun check()
     }
 
     /** Replaces [source] with what [read] produces, all or nothing. */
     suspend fun replace(source: String, limits: Limits, read: suspend (Sink) -> Unit): Counts {
         val dao = db.guide()
-        return db.useWriterConnection { transactor ->
-            transactor.immediateTransaction {
-                dao.clearSource(source)
-                val sink = BatchSink(dao, limits, clock())
-                read(sink)
-                sink.flush()
-                if (sink.channels.isEmpty()) throw Empty()
-                dao.addChannels(sink.channels)
-                Counts(sink.channels, sink.count)
-            }
+        val staged = STAGE + source
+        dao.clearSource(staged) // what an earlier, interrupted read left
+        try {
+            val sink = BatchSink(dao, limits, clock())
+            read(sink)
+            sink.flush()
+            if (sink.channels.isEmpty()) throw Empty()
+            dao.swapIn(source, staged, sink.channels)
+            return Counts(sink.channels, sink.count)
+        } catch (e: Throwable) {
+            withContext(NonCancellable) { runCatching { dao.clearSource(staged) } }
+            throw e
         }
     }
 
     /**
      * Replaces [source] with everything [read] produces; when that is over [limits], reads it again
-     * with `limited = true`, when the reader keeps only My channels' programmes.
+     * with `limited = true`, when the reader keeps only My channels' programmes. That second read
+     * keeps the programme limit but not the time limit: a slow guide still gives My channels theirs.
      */
     suspend fun replaceOrLimit(source: String, limits: Limits, read: suspend (sink: Sink, limited: Boolean) -> Unit): Counts =
         try {
             replace(source, limits) { read(it, false) }
         } catch (e: TooBig) {
-            replace(source, limits) { read(it, true) }.copy(limited = true)
+            replace(source, limits.copy(maxMillis = Long.MAX_VALUE)) { read(it, true) }.copy(limited = true)
         }
 
     private inner class BatchSink(private val dao: GuideDao, private val limits: Limits, private val started: Long) : Sink {
@@ -63,15 +73,21 @@ class GuideImport(private val db: TellyDatabase, private val clock: () -> Long) 
         var count = 0
         private val batch = ArrayList<Pair<String, Programme>>(BATCH)
 
-        override suspend fun channel(c: GuideChannel) { channels += c }
+        override suspend fun channel(c: GuideChannel) {
+            check()
+            channels += c
+        }
 
         override suspend fun programme(key: String, p: Programme) {
+            check()
             if (++count > limits.maxProgrammes) throw TooBig("more than ${limits.maxProgrammes} programmes")
-            batch += key to p
-            if (batch.size >= BATCH) {
-                flush()
-                if (clock() - started > limits.maxMillis) throw TooBig("took more than ${limits.maxMillis / 1000} s")
-            }
+            batch += (STAGE + key) to p
+            if (batch.size >= BATCH) flush()
+        }
+
+        override suspend fun check() {
+            currentCoroutineContext().ensureActive()
+            if (clock() - started > limits.maxMillis) throw TooBig("took more than ${limits.maxMillis / 1000} s")
         }
 
         suspend fun flush() {
@@ -81,5 +97,9 @@ class GuideImport(private val db: TellyDatabase, private val clock: () -> Long) 
         }
     }
 
-    private companion object { const val BATCH = 2_000 }
+    private companion object {
+        const val BATCH = 2_000
+        /** Staged programmes' keys start with this, so no now/next query sees them. */
+        const val STAGE = "~"
+    }
 }

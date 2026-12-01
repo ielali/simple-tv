@@ -2,6 +2,7 @@ package com.ielali.simpletv.data.db
 
 import com.ielali.simpletv.data.AndroidXmlPull
 import com.ielali.simpletv.data.GuideChannel
+import com.ielali.simpletv.data.GuidePlan
 import com.ielali.simpletv.data.XmltvReader
 import com.ielali.simpletv.data.XmltvTime
 import kotlinx.coroutines.test.runTest
@@ -37,7 +38,7 @@ class GuideImportXmltvTest {
             val icons = HashMap<String, String>()
             val seen = ArrayList<GuideChannel>()
             XmltvReader.read(
-                AndroidXmlPull(KXmlParser().apply { setInput(StringReader(xml)) }), now - 3_600_000, now + 24 * 3_600_000,
+                AndroidXmlPull(KXmlParser().apply { setInput(StringReader(xml)) }), GuidePlan.window(now).first, GuidePlan.window(now).second,
                 keep = { true },
                 onChannel = { id, names -> seen += GuideChannel("free|$id", id, names, "free") },
                 onProgramme = { id, p -> sink.programme("free|$id", p) },

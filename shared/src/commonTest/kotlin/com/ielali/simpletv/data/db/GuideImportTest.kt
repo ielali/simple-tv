@@ -94,8 +94,42 @@ class GuideImportTest {
     fun `a channel's short guide is replaced on its own and read back by prefix`() = runTest {
         dao.replaceChannel("short|ch1", listOf(p(0), p(10)))
         dao.replaceChannel("short|ch2", listOf(p(0)))
+        dao.replaceChannel("short|ch10", listOf(p(5)))
         dao.replaceChannel("short|ch1", listOf(p(20, "New")))
-        assertEquals(mapOf("short|ch1" to listOf(p(20, "New")), "short|ch2" to listOf(p(0))), dao.programmesByChannel("short|"))
+        assertEquals(mapOf("short|ch1" to listOf(p(20, "New")), "short|ch10" to listOf(p(5)), "short|ch2" to listOf(p(0))), dao.programmesByChannel("short|"))
+        // A short guide from elsewhere replaces every earlier one of its channel, and only those.
+        dao.replaceChannel("short|ch1|b", listOf(p(30)), replacing = "short|ch1|")
+        dao.replaceChannel("short|ch1|c", listOf(p(40)), replacing = "short|ch1|")
+        assertEquals(setOf("short|ch1", "short|ch10", "short|ch2", "short|ch1|c"), dao.programmesByChannel("short|").keys)
         assertEquals(listOf(p(20, "New")), dao.programmes("short|ch1"))
+    }
+
+    @Test
+    fun `the time limit holds without a full batch and while skipping`() = runTest {
+        val limits = GuideImport.Limits(maxMillis = 1_000)
+        val counts = import.replaceOrLimit("free", limits) { sink, limited ->
+            sink.channel(ch("free", "a"))
+            sink.programme("free|a", p(0))
+            // A slow stretch of programmes the reader skips: only check() is called.
+            repeat(5) { now += 300; sink.check() }
+            if (!limited) sink.programme("free|a", p(10))
+        }
+        assertTrue(counts.limited)
+        assertEquals(1, dao.programmeCount())
+    }
+
+    @Test
+    fun `while a guide is read the old one shows and other writes go ahead`() = runTest {
+        import.replace("free", GuideImport.Limits(), guide("free", 1, 3))
+        import.replace("free", GuideImport.Limits()) { sink ->
+            sink.channel(ch("free", "c0"))
+            for (i in 0 until 5000) sink.programme("free|c0", p(i * 10L, "New"))
+            // Thousands of new rows are written, yet the old guide is what the TV reads.
+            assertEquals("P0", dao.now("free|c0", 5)?.title)
+            // Another writer is not kept waiting (this would never return if the read held the writer).
+            dao.replaceChannel("short|x|1", listOf(p(0)))
+        }
+        assertEquals("New", dao.now("free|c0", 5)?.title)
+        assertEquals(5001, dao.programmeCount())
     }
 }
