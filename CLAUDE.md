@@ -150,7 +150,10 @@ app/src/main/kotlin/com/ielali/simpletv/
                           under one lock; BackedUpFile (a household file read for an export), AtomicWrite
   data/RestoreJournal.kt  An imported backup staged with the files it replaces and a phased marker, put in
                           place (or rolled back) at the next start before any store opens its file;
-                          crash-safe at every step; the outcome in restore-result.json (ADR-037)
+                          crash-safe at every step, directories synced (DirSync); cancel while staged;
+                          the outcome in restore-result.json (ADR-037)
+  boot/RestoreRestarter.kt Pure: restarts Telly's task for a staged restore only while its screen is in front
+  boot/AndroidDirSync.kt  DirSync on Android: Os.fsync on the directory
   data/SettingsRepository.kt settings.json persistence
   data/M3uParser.kt       IPTV playlist import
   config/ConfigServer.kt  Ktor CIO server on :8080 (:8081 debug): web UI, PIN sign-in, status, settings, guard
@@ -168,9 +171,11 @@ app/src/main/kotlin/com/ielali/simpletv/
   config/PinGate.kt       The sign-in gate on the routing tree: judges the matched route, so encoded or
                           doubled-slash spellings of /api routes meet it too (no-store, session once a PIN is set);
                           restoreGate: 409 on every /api write while a restore waits
-  config/PinRoutes.kt     Setting, changing or removing the PIN, under the lock export and import share
+  config/PinRoutes.kt     Signing in, and setting, changing or removing the PIN, under the lock export and
+                          import share
   config/BackupRoutes.kt  Export, inspect and apply of the backup file (ADR-037): PIN-only export,
-                          capped upload, one check at a time, counts-only summary, staged restore, result by id
+                          capped upload, one check at a time, counts-only summary, staged restore, result
+                          by id, cancel
   config/BackupContents.kt Pure: a backup's files read and cleaned with each store's rules; summary counts
   data/Catalog*.kt        Cached catalogs, refresh service and schedule, queries, lineup flags
   data/PlaylistQueue.kt   Film/series queue rules (pure); data/QueuePlayback.kt plays and resumes

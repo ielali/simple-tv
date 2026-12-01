@@ -1317,10 +1317,13 @@ Applying an import (replace everything, after a summary, #4 Q4) is slice 4's job
   others. Not adopted: multipart (Ktor's reader buffers parts before a cap can apply).
 - **One at a time.** One export and one check run at once (409 otherwise): each holds up to a whole
   backup in memory and runs PBKDF2 on a 1 GB dongle.
-- **One lock for the PIN** (`authLock`): saving, changing or removing the PIN, export (from its
-  sign-in check through reading the files) and an import's commit all take it, and each checks the
-  sign-in again inside it. A first PIN saved while an unsigned export or import waits therefore
-  keeps it out, and a PIN saved by one phone cannot be overwritten unsigned by another.
+- **One lock for the PIN** (`authLock`): signing in (the PIN read and the session issued), saving,
+  changing or removing the PIN, export (from its sign-in check through reading the files), an
+  import's commit and cancelling a restore all take it, and each checks the sign-in again inside it.
+  A first PIN saved while an unsigned export or import waits therefore keeps it out, a PIN saved by
+  one phone cannot be overwritten unsigned by another, and a sign-in with a PIN being changed is
+  judged against the new one. Inside the lock, a PIN change or an export also refuses (409) if a
+  restore was staged since the gate let it in.
 - **Passphrase at export: at most 256 characters**, below the format's 1,024. At import the
   passphrase travels percent-encoded in a header, 12 bytes for a 4-byte character, and CIO refuses
   header lines over 8 KiB; 256 such characters (3 KB) fit with room to spare. Import still takes
@@ -1339,33 +1342,52 @@ Applying an import (replace everything, after a summary, #4 Q4) is slice 4's job
   a subscription's trimmed name and address) and is staged as Telly writes it, not as it came. A
   guard pause is not restored. Keys a newer Telly added to a file are dropped (same format only).
 - **Applied at the next start** (`RestoreJournal`). Apply writes the cleaned files into
-  `restore-pending/` and a copy of every file they replace into `restore-previous/` (each synced),
-  then renames into place a marker with a random restore id, the files, which of them existed
-  before, and a phase. `SimpleTvApp.onCreate` completes it before any store is created:
-  1. `staged`: every staged file must be there at its full size; if one is not, nothing has changed,
-     and the failure is recorded.
+  `restore-pending/` and a copy of every file they replace into `restore-previous/` (each synced,
+  then each directory), then renames into place a marker with a random restore id, the files, which
+  existed before and the sizes of both, and a phase. `SimpleTvApp.onCreate` completes it before any
+  store is created:
+  1. `staged`: every staged file and every copy must be there at its recorded size; if one is not,
+     nothing has changed, and the failure is recorded.
   2. `forward`: each staged file is renamed over its target; a file no longer staged was moved before
      an interruption. A failed rename turns the phase to `rollback`.
   3. `rollback`: each target gets its previous copy back, or is deleted if it did not exist.
   The phase is written before each step's work, so a crash anywhere resumes and ends with all of the
-  backup or all of the old files. The marker goes only after success or a finished rollback; the
-  outcome goes to `restore-result.json` (id, ok, reason, time). A staged restore is never replaced by
-  another. No running code can write old state back over it (the player's resume points, a queued
-  guard pause, a catalog or YouTube token refresh were all able to with the in-place reload first
-  tried here), and caches stay as they are and refresh as usual.
-  - **When it takes effect.** With Telly's screen in front, "Replace" restarts its task
-    (`Intent.makeRestartActivityTask` from the activity, a foreground start allowed in both flavours,
-    800 ms after the answer) and the page polls the open `GET /api/backup/result?id=` until it
-    says `ok` or `failed` ("The restore failed; the TV kept its previous settings"), then reloads.
-    Otherwise (the YouTube app in front, the TV asleep) nothing is restarted: the page stays up and
-    says the restore takes effect when Telly is next opened, which restarts it the moment its screen
-    resumes (its own button; in sideload the guard or the home button; a reboot completes it at
-    start too). Restarting in the background was tried and dropped: it took the page offline, and a
-    restarted TvController would reselect a channel while YouTube played the old one.
+  backup or all of the old files. A staged restore is never replaced by another. No running code can
+  write old state back over it (the player's resume points, a queued guard pause, a catalog or
+  YouTube token refresh were all able to with the in-place reload first tried here), and caches stay
+  as they are and refresh as usual.
+  - **Durability.** A rename or delete survives a power cut only once its directory is synced, so the
+    journal syncs (`DirSync`; `Os.fsync` on the directory on Android, `boot/AndroidDirSync`) the
+    staging and the copies before the marker, the files directory after each marker change and each
+    file put in place or back, and the marker's removal before the copies are deleted. A file system
+    that refuses a directory sync is left to the kernel's writeback.
+  - **The outcome** goes to `restore-result.json` (id, ok, reason, time), and only then does the
+    marker go. That file is advisory: if it cannot be written, the restore still finishes and this
+    process reports the outcome from memory.
+  - **A restore that cannot finish** (a full disk during a rollback) keeps its marker and is tried
+    again at every start. Meanwhile Telly still starts (the TV is never blank), does not restart
+    itself into a loop, keeps refusing changes, and the page shows "The TV could not finish
+    restoring: free up space or restart the TV" (`/api/backup/result` says `stuck`, `/api/status`
+    `restoreStuck`).
+  - **When it takes effect.** Only while Telly's screen is in front (`RestoreRestarter`): "Replace"
+    then restarts its task (`Intent.makeRestartActivityTask` from the activity, a foreground start
+    allowed in both flavours) 800 ms after the answer, checking right before the restart and right
+    before ending the process that the restore is still staged and the screen still resumed; if not,
+    nothing more happens and the restore waits. The page polls the open
+    `GET /api/backup/result?id=` until it says `ok`, `failed` ("The restore failed; the TV kept its
+    previous settings") or `stuck`, then reloads. Otherwise (the YouTube app in front, the TV asleep)
+    nothing is restarted: the page stays up, the Backup card says the restore takes effect when Telly
+    is next opened and keeps polling for that restore's id, and the restart happens the moment
+    Telly's screen resumes (its own button; in sideload the guard or the home button; a reboot
+    completes it at start too). Restarting in the background was tried and dropped: it took the page
+    offline, and a restarted TvController would reselect a channel while YouTube played the old one.
+  - **Cancel.** While the restore is still in phase `staged` (nothing touched), "Cancel the restore"
+    (`POST /api/backup/cancel`, session or no PIN, under the lock) throws it away and lifts the 409;
+    once completion has started it is refused (409) and finishes at the next start.
   - **Nothing is written meanwhile.** While a restore is staged every `/api` write route, export,
     inspect and apply answer 409 "A restore is waiting for Telly to restart on the TV"
-    (`restoreGate`); reads, signing in and out still work, and `/api/status` says it waits. What a
-    page wrote then would be overwritten by the restore, silently.
+    (`restoreGate`); reads, signing in and out and cancelling still work, and `/api/status` says it
+    waits. What a page wrote then would be overwritten by the restore, silently.
   - Not adopted: reloading each store in place (first tried in this slice): anything running could
     write old state back after the import, and a failure between files left half a restore.
 - **Declined:** encrypting the page's traffic for the upload. Plain HTTP on the home network is the
