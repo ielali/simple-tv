@@ -13,8 +13,11 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Read only: this job runs the build and the tests. Publishing is its own job, the only one that writes.
     permissions:
-      contents: write # publish the rolling "latest" release
+      contents: read
+    outputs:
+      verified: ${{ steps.verify.outputs.verified }}
     env:
       # The release certificate (public), which every signed release APK must carry and nothing else.
       RELEASE_CERT_SHA256: "E4:10:46:09:B6:0A:38:DB:5A:C4:4D:93:8F:52:35:40:12:26:5D:13:86:CC:7D:C1:9B:46:6E:05:DF:C2:59:68"
@@ -77,11 +80,13 @@ jobs:
         run: ./gradlew --no-daemon --no-configuration-cache assembleSideloadRelease assemblePlayRelease
 
       - name: Release APKs carry the release key
+        id: verify
         if: env.HAS_RELEASE_KEY == 'true'
         run: |
           bash tools/test/release-signature.sh app/build/outputs/apk/sideload/release/app-sideload-release.apk "$RELEASE_CERT_SHA256"
           bash tools/test/release-signature.sh app/build/outputs/apk/play/release/app-play-release.apk "$RELEASE_CERT_SHA256"
           echo "RELEASE_VERIFIED=true" >> "$GITHUB_ENV"
+          echo "verified=true" >> "$GITHUB_OUTPUT"
 
       # Debug and release, signed or not: the guard only in sideload, <queries> only in debug.
       - name: The guard is in the sideload APKs only
@@ -135,19 +140,41 @@ jobs:
           path: app/build/outputs/apk/play/release/app-play-release.apk
           retention-days: 14
 
-      # Artifacts expire after 14 days; a release does not. Each main build replaces the "latest"
-      # pre-release so there is always one stable link to the newest APKs, signed with the release key.
+  # Artifacts expire after 14 days; a release does not. Each main build replaces the "latest"
+  # pre-release so there is always one stable link to the newest APKs, signed with the release key.
+  # Its own job so that only these few steps hold a token that can write to the repository: it
+  # publishes exactly the APKs the build job signed, checked and uploaded.
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # publish the rolling "latest" release
+    steps:
+      - name: Signed, verified releases only
+        if: needs.build.outputs.verified != 'true'
+        run: |
+          echo "::error::main publishes signed, verified releases only; the RELEASE_* secrets are missing or the check did not pass"
+          exit 1
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: simple-tv-release-apk
+          path: sideload
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: telly-play-release-apk
+          path: play
+
       - name: Publish rolling "latest" release
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          if [ "${HAS_RELEASE_KEY:-}" != "true" ] || [ "${RELEASE_VERIFIED:-}" != "true" ]; then
-            echo "::error::main publishes signed, verified releases only; the RELEASE_* secrets are missing or the check did not pass"
-            exit 1
-          fi
-          cp app/build/outputs/apk/sideload/release/app-sideload-release.apk simple-tv.apk
-          cp app/build/outputs/apk/play/release/app-play-release.apk telly-play.apk
+          cp sideload/app-sideload-release.apk simple-tv.apk
+          cp play/app-play-release.apk telly-play.apk
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest simple-tv.apk telly-play.apk \
             --target "$GITHUB_SHA" \
