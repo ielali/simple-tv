@@ -275,10 +275,11 @@ docs/                                   Feasibility, architecture, decisions, ba
 ./gradlew testSideloadDebugUnitTest testPlayDebugUnitTest # JVM unit tests, both flavours (run before every commit)
 ./gradlew :shared:iosSimulatorArm64Test # the shared core's tests on the iOS simulator (macOS)
 ./gradlew assembleSideloadDebug assemblePlayDebug # debug APKs (com.ielali.simpletv.debug) -> app/build/outputs/apk/<flavour>/debug/
-./gradlew assembleSideloadRelease assemblePlayRelease # release APKs, unsigned unless RELEASE_* are set (CI)
+./gradlew assembleSideloadRelease assemblePlayRelease # release APKs, unsigned unless RELEASE_* are set (CI);
+                                                      # signing locally needs --no-configuration-cache
 ./gradlew lintSideloadDebug lintPlayDebug         # Android lint
 bash tools/test/tv-admin.test.sh # admin script against a fake adb
-bash tools/test/flavour-manifests.sh # after assembling: the guard is in sideload only
+bash tools/test/flavour-manifests.sh # after assembling debug and release: guard in sideload only
 bash tools/test/release-signature.test.sh # the release signature and move APK checks, with throwaway keys
 adb connect <tv-ip>:5555 && adb install -r app/build/outputs/apk/sideload/debug/app-sideload-debug.apk
 adb shell am start -n com.ielali.simpletv.debug/com.ielali.simpletv.MainActivity # page on :8081

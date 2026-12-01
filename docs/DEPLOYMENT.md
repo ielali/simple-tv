@@ -70,8 +70,14 @@ release APKs, and checks each carries the release certificate and not the debug 
 The owner keeps an offline copy of the keystore and passwords in a password manager; nothing else
 holds them, and they are never committed. Losing the key means no more updates over existing
 installs: every TV would have to move as below. Without the secrets (a laptop, a fork's pull
-request), release builds are simply unsigned; to sign one locally, set the same four variables, with
-`RELEASE_KEYSTORE_FILE` the keystore's path instead of `RELEASE_KEYSTORE_B64`.
+request), release builds are simply unsigned. To sign one locally, set the same four variables, with
+`RELEASE_KEYSTORE_FILE` the keystore's path instead of `RELEASE_KEYSTORE_B64`, and turn the
+configuration cache off for that build, or Gradle keeps the passwords it read in its cache on disk:
+
+```bash
+RELEASE_KEYSTORE_FILE=/path/to/release.p12 RELEASE_STORE_PASSWORD=... RELEASE_KEY_ALIAS=... \
+  RELEASE_KEY_PASSWORD=... ./gradlew --no-configuration-cache assembleSideloadRelease assemblePlayRelease
+```
 
 ### Moving a TV from a debug-signed install
 
@@ -80,9 +86,20 @@ Builds before M1 were all debug builds signed with the shared debug key, but ins
 signature mismatch (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`), and uninstalling deletes the channels,
 subscriptions and PIN. Neither can a new debug build, which is now `com.ielali.simpletv.debug`.
 
-The one-off **move** build (`./gradlew assembleSideloadMove`, CI artifact `simple-tv-move-apk`) is
-that old package, signed with the shared debug key, labelled Telly and on port 8080, so it updates
-such a TV in place and keeps its data. It exists only to export. Move such a TV once:
+The one-off **move** build is that old package, signed with the shared debug key, labelled Telly and
+on port 8080, so it updates such a TV in place and keeps its data. It exists only to export.
+
+Use the CI artifact `simple-tv-move-apk` (any recent run): its version code is the run number, so it
+is newer than what the TV has. A local `./gradlew assembleSideloadMove` gets version code 1, and
+`adb install -r` refuses it over a CI build as a downgrade. To build one locally, read the TV's
+version code and build above it:
+
+```bash
+adb shell dumpsys package com.ielali.simpletv | grep versionCode   # e.g. versionCode=212
+GITHUB_RUN_NUMBER=213 ./gradlew assembleSideloadMove   # app/build/outputs/apk/sideload/move/
+```
+
+Move such a TV once:
 
 1. `adb install -r app-sideload-move.apk` over the current app (keeps everything).
 2. **Export** a backup from the config page (the Backup card, added in M1's export and import slice).
