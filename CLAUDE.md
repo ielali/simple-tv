@@ -106,7 +106,13 @@ shared/                   Kotlin Multiplatform core for Android, iOS and tvOS (A
                           tv/RemoteKey (Telly's key names), tv/ScreenKeys (which keys the TV
                           screen keeps), data/Portable (stand-ins for JVM calls), data/UriParts (java.net.URI
                           on Android, PortableUriParser on Apple) and data/XmlPull (the guide's
-                          pull parser: AndroidXmlPull wraps Android's; none on Apple yet)
+                          pull parser: AndroidXmlPull wraps Android's; none on Apple yet),
+                          data/GuidePlan (the guide's window, limited-guide rule, now/next choice).
+                          data/db/ is the cache database (ADR-038, Room with the bundled SQLite):
+                          TellyDatabase and its tables (schema in shared/schemas/, rebuilt not
+                          migrated), CatalogDao, CatalogStore (the page's and film channels' catalog
+                          questions, same answers as CatalogQuery), CatalogFilter, GuideDao and
+                          GuideImport (a guide streamed in, staged, swapped in whole)
 app/src/main/kotlin/com/ielali/simpletv/
   SimpleTvApp.kt          Application: owns ChannelRepository and starts ConfigServer
   MainActivity.kt         Fullscreen activity; dispatchKeyEvent names each remote key (RemoteKeys)
@@ -177,12 +183,14 @@ app/src/main/kotlin/com/ielali/simpletv/
                           capped upload, one check at a time, counts-only summary, staged restore, result
                           by id, cancel
   config/BackupContents.kt Pure: a backup's files read and cleaned with each store's rules; summary counts
-  data/Catalog*.kt        Cached catalogs, refresh service and schedule, queries, lineup flags
+  data/Catalog*.kt        Catalogs in the cache database (CatalogRepository), refresh service and schedule;
+                          CatalogMove reads the pre-M2 JSON catalogs in once at the first start
   data/PlaylistQueue.kt   Film/series queue rules (pure); data/QueuePlayback.kt plays and resumes
   data/SecretsStore.kt    Page PIN, YouTube key and TMDB key, never returned by the API
   data/FilmMeta.kt        Film details model and RatingRules (pure); TmdbApi/TmdbClient parse TMDB
   data/Guide.kt           TV guide (pure): XMLTV reader and times, Xtream short guide, matching, now/next
-  data/GuideService.kt    Fetches, trims and caches guides; now/next per lineup channel; manual matches
+  data/GuideService.kt    Streams guides into the cache database for every channel (a day ahead), My
+                          channels' now/next, provider short guides, manual matches (ADR-020, ADR-038)
   data/YouTubeSuggestions.kt Device-flow sign-in state, subscriptions and live-now cache (ADR-021)
   youtube/YouTubeAccount.kt Pure client for Google's device flow and the YouTube calls suggestions use
   data/MetadataService.kt Caches details per subscription, checks film channels' ratings in the background
