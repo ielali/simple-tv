@@ -130,7 +130,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             hint = values[15] as TvHint?,
             ytProblem = values[16] != null && values[16] == current?.id,
             queueEmpty = values[17] as QueueEmpty?,
-            guardPausedUntil = (values[6] as com.ielali.simpletv.data.AppSettings).let { if (it.guardEnabled) it.guardPausedUntil else 0L },
+            guardPausedUntil = com.ielali.simpletv.guard.GuardPause.shownUntil(values[6] as com.ielali.simpletv.data.AppSettings, simpleTv.guard.available),
             showClock = (values[6] as com.ielali.simpletv.data.AppSettings).showClock,
             clockSize = (values[6] as com.ielali.simpletv.data.AppSettings).clockSize,
         )

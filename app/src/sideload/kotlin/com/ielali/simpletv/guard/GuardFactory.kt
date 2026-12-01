@@ -19,19 +19,21 @@ class HomeGuard(private val context: Context) : Guard {
     val pickerReference = PickerReferenceStore(context)
 
     override val available = true
-    override fun isServiceEnabled() = GuardSetup.isServiceEnabled(context)
-    override fun canSelfManage() = GuardSetup.canSelfManage(context)
+    fun isServiceEnabled() = GuardSetup.isServiceEnabled(context)
+    fun canSelfManage() = GuardSetup.canSelfManage(context)
     override fun apply(enabled: Boolean) = GuardSetup.apply(context, enabled)
     override fun ensureEnabledIfWanted(wanted: Boolean) = GuardSetup.ensureEnabledIfWanted(context, wanted)
 
-    override fun picker() = PickerStatus(
+    /** YouTube's "Who's watching?" screen: what the guard knows of it. */
+    fun picker() = PickerStatus(
         lastActionAt = YouTubeScreenLog.snapshot.lastActionAt,
         lastAction = YouTubeScreenLog.snapshot.lastAction,
         learnedAt = pickerReference.current().savedAt,
         supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
     )
 
-    override suspend fun rememberPicker(): RememberResult {
+    /** Remembers the screen on the TV now as YouTube's account screen. */
+    suspend fun rememberPicker(): RememberResult {
         val service = GuardBridge.service
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return RememberResult.NEEDS_ANDROID_13
         if (service == null) return RememberResult.NOT_RUNNING
@@ -46,12 +48,25 @@ class HomeGuard(private val context: Context) : Guard {
         }
     }
 
-    override suspend fun forgetPicker() { pickerReference.clear() }
+    suspend fun forgetPicker() { pickerReference.clear() }
 
-    override fun youtubeScreen(): JsonElement = json.encodeToJsonElement(YouTubeScreenLog.Snapshot.serializer(), YouTubeScreenLog.snapshot)
+    /** What the guard last saw on YouTube's screen (/api/debug/youtube-screen). */
+    fun youtubeScreen(): JsonElement = json.encodeToJsonElement(YouTubeScreenLog.Snapshot.serializer(), YouTubeScreenLog.snapshot)
 
     private companion object {
         /** As the config server writes its answers. */
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
     }
 }
+
+data class PickerStatus(
+    /** Last automatic choice on YouTube's account screen; 0 if it never happened. */
+    val lastActionAt: Long = 0L,
+    val lastAction: String = "",
+    /** When the account screen's look was remembered; 0 if never. */
+    val learnedAt: Long = 0L,
+    /** Recognising it needs screenshots (Android 11) and pressing OK (Android 13). */
+    val supported: Boolean = false,
+)
+
+enum class RememberResult { SAVED, NEEDS_ANDROID_13, NOT_RUNNING, NO_CAPTURE, BLANK }

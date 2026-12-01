@@ -14,7 +14,6 @@ import com.ielali.simpletv.data.ProviderLoader
 import com.ielali.simpletv.data.SettingsMerge
 import com.ielali.simpletv.data.playsOnSimpleTv
 import com.ielali.simpletv.guard.KeyLog
-import com.ielali.simpletv.guard.RememberResult
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
@@ -154,49 +153,9 @@ class ConfigServer(
     @Serializable
     data class ImportResult(val added: Int, val total: Int)
 
-    @Serializable
-    data class PauseRequest(val minutes: Int = 15)
-
     private val guard get() = app.guard
 
-    private fun guardStatus() =
-        GuardViews.status(guard, settingsRepo.current(), System.currentTimeMillis()) { android.view.KeyEvent.keyCodeToString(it) }
-
     private fun keyRows() = GuardViews.keyRows(KeyLog.shared.entries(), settingsRepo.current(), guard.available)
-
-    /** Pausing the guard and teaching it YouTube's account screen; sideload build only. */
-    private fun Route.guardRoutes() {
-        post("/api/guard/pause") {
-            val minutes = call.receive<PauseRequest>().minutes.coerceIn(1, 240)
-            val until = System.currentTimeMillis() + minutes * 60_000L
-            settingsRepo.replace(settingsRepo.current().copy(guardPausedUntil = until))
-            call.respond(guardStatus())
-        }
-        post("/api/guard/resume") {
-            settingsRepo.replace(settingsRepo.current().copy(guardPausedUntil = 0L))
-            call.respond(guardStatus())
-        }
-        get("/api/debug/youtube-screen") { call.respond(guard.youtubeScreen() ?: JsonObject(emptyMap())) }
-        post("/api/guard/youtube-picker/remember") {
-            when (guard.rememberPicker()) {
-                RememberResult.SAVED -> call.respond(guardStatus())
-                RememberResult.NEEDS_ANDROID_13 ->
-                    call.respond(HttpStatusCode.Conflict, ErrorBody("This needs Android 13 or newer on the TV."))
-                RememberResult.NOT_RUNNING, RememberResult.NO_GUARD ->
-                    call.respond(HttpStatusCode.Conflict, ErrorBody("The home guard is not running on the TV. Turn it on first."))
-                RememberResult.NO_CAPTURE ->
-                    call.respond(HttpStatusCode.BadGateway, ErrorBody("The TV did not allow a screen capture. Try again in a moment."))
-                RememberResult.BLANK -> call.respond(
-                    HttpStatusCode.Conflict,
-                    ErrorBody("The TV screen looks blank. Press this while YouTube's account screen is showing."),
-                )
-            }
-        }
-        delete("/api/guard/youtube-picker") {
-            guard.forgetPicker()
-            call.respond(guardStatus())
-        }
-    }
 
     private fun tokenOf(header: String?): String? =
         header?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }?.substring(7)?.trim()
@@ -271,9 +230,9 @@ class ConfigServer(
                     }
                     call.respond(saved)
                 }
-                get("/api/guard") { call.respond(guardStatus()) }
-                // The play build has no guard (ADR-033, S7): only /api/guard answers there, with available: false.
-                if (guard.available) guardRoutes()
+                // The guard's routes are the flavour's (ADR-033, S7): all of them in sideload, only
+                // GET /api/guard, saying it is not available, in play.
+                with(GuardRoutes) { install(GuardRouteContext(guard, settingsRepo::current, settingsRepo::replace)) }
                 get("/api/keys") { call.respond(keyRows()) }
                 // "Erase Simple TV" (ADR-024): signs out of YouTube, deletes everything Simple TV keeps on the
                 // box, then restarts the app so nothing in memory writes it back. The PIN guards this route.
