@@ -16,9 +16,6 @@ jobs:
     permissions:
       contents: write # publish the rolling "latest" release
     env:
-      # Whether this run can sign releases: the same rule as app/build.gradle.kts, all four values
-      # present. Never on a fork's pull request, which gets no secrets.
-      HAS_RELEASE_KEY: ${{ secrets.RELEASE_KEYSTORE_B64 != '' && secrets.RELEASE_STORE_PASSWORD != '' && secrets.RELEASE_KEY_ALIAS != '' && secrets.RELEASE_KEY_PASSWORD != '' }}
       # The release certificate (public), which every signed release APK must carry and nothing else.
       RELEASE_CERT_SHA256: "E4:10:46:09:B6:0A:38:DB:5A:C4:4D:93:8F:52:35:40:12:26:5D:13:86:CC:7D:C1:9B:46:6E:05:DF:C2:59:68"
     steps:
@@ -36,16 +33,29 @@ jobs:
 
       # Two flavours (ADR-033): sideload carries the home guard, play leaves it out.
       - name: Unit tests
-        run: ./gradlew --no-daemon testSideloadDebugUnitTest testPlayDebugUnitTest
+        run: ./gradlew --no-daemon testSideloadDebugUnitTest testPlayDebugUnitTest testSideloadMoveUnitTest
 
       - name: Build debug APKs
         run: ./gradlew --no-daemon assembleSideloadDebug assemblePlayDebug
 
-      - name: The guard is in the sideload APK only
-        run: bash tools/test/flavour-manifests.sh
-
       - name: Release signature check test
         run: bash tools/test/release-signature.test.sh
+
+      # Whether this run can sign releases: the same rule as app/build.gradle.kts, all four values
+      # non-blank. Never on a fork's pull request, which gets no secrets. Prints only true or false.
+      - name: Is there a release key
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          has=true
+          for value in "$RELEASE_KEYSTORE_B64" "$RELEASE_STORE_PASSWORD" "$RELEASE_KEY_ALIAS" "$RELEASE_KEY_PASSWORD"; do
+            [ -n "${value//[[:space:]]/}" ] || has=false
+          done
+          echo "HAS_RELEASE_KEY=$has" >> "$GITHUB_ENV"
+          echo "release key: $has"
 
       # The keystore exists only on this runner, for this job; its passwords stay in the secrets and
       # reach Gradle through the environment alone. Without the secrets the release APKs are unsigned.
@@ -72,6 +82,10 @@ jobs:
           bash tools/test/release-signature.sh app/build/outputs/apk/sideload/release/app-sideload-release.apk "$RELEASE_CERT_SHA256"
           bash tools/test/release-signature.sh app/build/outputs/apk/play/release/app-play-release.apk "$RELEASE_CERT_SHA256"
           echo "RELEASE_VERIFIED=true" >> "$GITHUB_ENV"
+
+      # Debug and release, signed or not: the guard only in sideload, <queries> only in debug.
+      - name: The guard is in the sideload APKs only
+        run: bash tools/test/flavour-manifests.sh
 
       # One-off, for TVs still on a pre-M1 debug-signed com.ielali.simpletv (docs/DEPLOYMENT.md):
       # an artifact only, never published.
@@ -128,7 +142,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$HAS_RELEASE_KEY" != "true" ] || [ "${RELEASE_VERIFIED:-}" != "true" ]; then
+          if [ "${HAS_RELEASE_KEY:-}" != "true" ] || [ "${RELEASE_VERIFIED:-}" != "true" ]; then
             echo "::error::main publishes signed, verified releases only; the RELEASE_* secrets are missing or the check did not pass"
             exit 1
           fi
