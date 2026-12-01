@@ -513,7 +513,9 @@ class BackupRoutesTest {
             }
             val head = runCatching { s.getInputStream().bufferedReader().readLine() }.getOrNull()
             // Some systems reset the connection before the answer is read; readCapped's own test holds the cap.
-            if (head != null) assertTrue(head, head.startsWith("HTTP/1.1 413"))
+            // Stopping the read cancels the chunked body, and CIO's decoder may then answer its own
+            // "HTTP/1.0 400" before the route's 413 goes out. Either way the upload is refused.
+            if (head != null) assertTrue("head=[$head]", Regex("""HTTP/1\.[01] (413|400) .*""").matches(head))
         }
         // Still answering afterwards, and free for the next check once that one has let go. The
         // server may answer 413 before its handler has finished: wait for it rather than guess.
