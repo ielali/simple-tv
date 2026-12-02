@@ -1139,6 +1139,11 @@ change cannot touch them. The dependency is added in its own commit with M3.
 
 Consequences: one more library to keep current. Leanback fragments and XML layouts stay out.
 
+M3 added `tv-material` 1.0.1, not 1.1.0: 1.1.0 needs Compose 1.10, which would move every Compose
+module, Simple mode's included, off the BOM's 1.7.6. Full mode's screens use its theme, `Text` and
+`Icon`; focus is drawn from each screen's controller in `:shared` (ADR-035), not tv-material's focus
+system, so the TV, tvOS and touch screens share one model of where focus is.
+
 ## ADR-035 Ready for Apple platforms: a shared Kotlin core
 
 Context: Apple TV and iPhone/iPad apps will follow the Android TV app. About 5,300 lines of the
@@ -1277,7 +1282,17 @@ Decision:
 
 Consequences: the handover's open questions (its section 8: what BACK does on Home, whether number
 keys tune from every screen, the one-time code and now-playing API, the guide's paging) are decided
-in the milestone that builds each screen and recorded here. Sizes are drawn, not yet seen on a TV:
+in the milestone that builds each screen and recorded here.
+
+Decided in M3 (#6):
+- **BACK at the top level**: from a tab's content, BACK goes to the tab row; on any other tab it goes
+  to Live TV; on Live TV's tab it leaves Telly for the TV's home, as an ordinary app does (F5).
+  `ShellController` holds it.
+- **Number keys** tune My channels from every Full mode screen except where typing happens (Search,
+  the PIN pad, typing fields); the channel then plays full screen with the banner.
+- **The one-time code and its API**: see ADR-033's M3 notes. "What is playing" reporting waits for M7.
+- **TV mode on the TV**: Settings' TV mode opens the board's dialog on the current mode; Simple
+  needs a second OK, and no PIN, since Simple mode only takes away (S6). Sizes are drawn, not yet seen on a TV:
 each screen is checked at 1080p on the Kogan. The Arabic strings are a draft.
 
 ## ADR-037 Backup file format

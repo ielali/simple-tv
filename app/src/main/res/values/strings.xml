@@ -30,9 +30,6 @@
     <string name="checking_films">Checking the films…</string>
     <string name="no_films">Nothing to play on this channel yet</string>
     <string name="settings_escape">To use the TV’s own settings, hold BACK for 5 seconds.</string>
-    <string name="full_soon_title">Telly is in Full mode</string>
-    <string name="full_soon_body">Live TV, the guide, films and series arrive with the next updates. To go back to Simple mode, open the setup page:</string>
-    <string name="full_no_network">The TV is not connected to the home network.</string>
     <!-- Simple mode: leaving it with the PIN (S6), and the one-time sign-in code (ADR-033, ADR-036) -->
     <string name="simple_pin_enter">Enter the PIN</string>
     <string name="simple_pin_hint">Number keys, then OK. Press BACK to return to TV.</string>
@@ -51,4 +48,26 @@
     <string name="full_code_body">Enter this code on the Telly web page to reset your PIN.</string>
     <string name="full_code_expires">Expires in %1$s</string>
     <string name="full_code_never">Your PIN is never shown on this screen.</string>
+    <!-- Full mode's shell (M3, ADR-036) -->
+    <string name="tab_live">Live TV</string>
+    <string name="tab_guide">Guide</string>
+    <string name="tab_films">Films</string>
+    <string name="tab_series">Series</string>
+    <string name="tab_search">Search</string>
+    <string name="tab_settings">Settings</string>
+    <string name="settings_tv_mode">TV mode</string>
+    <string name="mode_full">Full</string>
+    <string name="mode_simple">Simple</string>
+    <string name="mode_current">Current</string>
+    <string name="mode_full_desc">Live TV, guide, films, series and search for the whole household</string>
+    <string name="mode_simple_desc">One channel at a time, large print, My channels only</string>
+    <string name="mode_note">You can switch back from the Telly web page.</string>
+    <string name="mode_confirm">Press OK again to switch this TV to Simple mode.</string>
+    <string name="hint_ok">OK</string>
+    <string name="hint_back">BACK</string>
+    <string name="hint_choose">Choose</string>
+    <string name="hint_close">Close</string>
+    <string name="full_tab_soon">This part of Telly arrives in a later update.</string>
+    <string name="mode_failed">The TV could not switch. Press OK to try again.</string>
+    <string name="telly_mark" translatable="false">Telly</string>
 </resources>

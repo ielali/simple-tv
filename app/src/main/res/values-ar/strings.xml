@@ -31,9 +31,6 @@
     <string name="checking_films">جارٍ فحص الأفلام…</string>
     <string name="no_films">لا يوجد ما يُعرض على هذه القناة بعد</string>
     <string name="settings_escape">لاستخدام إعدادات التلفاز نفسه، اضغط مطوّلًا على زر الرجوع لمدة 5 ثوانٍ.</string>
-    <string name="full_soon_title">Telly في الوضع الكامل</string>
-    <string name="full_soon_body">البث المباشر ودليل البرامج والأفلام والمسلسلات تصل مع التحديثات القادمة. للعودة إلى الوضع البسيط، افتح صفحة الإعداد:</string>
-    <string name="full_no_network">التلفاز غير متصل بشبكة المنزل.</string>
     <string name="simple_pin_enter">أدخل رمز PIN</string>
     <string name="simple_pin_hint">أزرار الأرقام ثم موافق. اضغط رجوع للعودة إلى التلفاز.</string>
     <string name="simple_pin_wrong">الرمز خاطئ</string>
@@ -55,4 +52,25 @@
     <string name="full_code_body">أدخل هذا الرمز في صفحة Telly على الويب لإعادة ضبط الرمز.</string>
     <string name="full_code_expires">ينتهي خلال %1$s</string>
     <string name="full_code_never">لا يظهر رمز PIN على هذه الشاشة أبداً.</string>
+    <!-- Full mode's shell (M3, ADR-036) -->
+    <string name="tab_live">التلفاز المباشر</string>
+    <string name="tab_guide">الدليل</string>
+    <string name="tab_films">الأفلام</string>
+    <string name="tab_series">المسلسلات</string>
+    <string name="tab_search">البحث</string>
+    <string name="tab_settings">الإعدادات</string>
+    <string name="settings_tv_mode">وضع التلفاز</string>
+    <string name="mode_full">كامل</string>
+    <string name="mode_simple">بسيط</string>
+    <string name="mode_current">الحالي</string>
+    <string name="mode_full_desc">التلفاز المباشر والدليل والأفلام والمسلسلات والبحث لكل أفراد البيت</string>
+    <string name="mode_simple_desc">قناة واحدة في كل مرة، بخط كبير، وقنواتي فقط</string>
+    <string name="mode_note">يمكنك الرجوع من صفحة Telly على الويب.</string>
+    <string name="mode_confirm">اضغط موافق مرة أخرى لتحويل هذا التلفاز إلى الوضع البسيط.</string>
+    <string name="hint_ok">موافق</string>
+    <string name="hint_back">رجوع</string>
+    <string name="hint_choose">اختيار</string>
+    <string name="hint_close">إغلاق</string>
+    <string name="full_tab_soon">يصل هذا الجزء من Telly في تحديث لاحق.</string>
+    <string name="mode_failed">لم يتمكن التلفاز من التبديل. اضغط موافق للمحاولة مرة أخرى.</string>
 </resources>

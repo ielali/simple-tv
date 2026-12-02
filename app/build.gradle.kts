@@ -135,6 +135,8 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
+    // Full mode's screens only (ADR-034); Simple mode's stay on plain Compose and Material3.
+    implementation(libs.tv.material)
     implementation(libs.compose.ui.tooling.preview)
     debugImplementation(libs.compose.ui.tooling)
     implementation(libs.core.ktx)
