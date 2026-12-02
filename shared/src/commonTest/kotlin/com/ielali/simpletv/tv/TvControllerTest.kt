@@ -106,6 +106,17 @@ class TvControllerTest {
     }
 
     @Test
+    fun `closing the list while Telly's screen is held does not open the YouTube app`() = runTest {
+        val r = rig(last = 2)
+        r.controller.onAppVisible(true)
+        r.launcher.opened.clear()
+        r.controller.openList()
+        r.controller.holdsScreen = { true }
+        r.controller.closeList()
+        assertTrue(r.launcher.opened.isEmpty())
+    }
+
+    @Test
     fun `resuming does nothing for a channel that plays on Telly's screen`() = runTest {
         val r = rig(last = 1)
         r.controller.onAppVisible(true)

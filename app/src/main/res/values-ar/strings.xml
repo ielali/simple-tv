@@ -50,4 +50,5 @@
     <string name="code_title">رمز الدخول</string>
     <string name="code_hint">اكتبه في صفحة الإعداد</string>
     <string name="code_left">بقي %1$s</string>
+    <string name="code_done">تم</string>
 </resources>

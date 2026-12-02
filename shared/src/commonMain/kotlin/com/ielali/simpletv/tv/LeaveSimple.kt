@@ -61,9 +61,15 @@ class LeaveSimple(
         }
     }
 
-    fun onMenuUp() {
+    /**
+     * MENU let go. [heldMs] is how long the remote says it was held (the key events' own times): a
+     * 5 s hold whose key-down reached Telly late still counts, on remotes that send no repeats.
+     */
+    fun onMenuUp(heldMs: Long? = null) {
+        val waiting = holdJob?.isActive == true
         holdJob?.cancel()
         holdJob = null
+        if (waiting && heldMs != null && heldMs >= holdMs && !isOpen && pinSet()) open()
     }
 
     /** A key while the band may be open; true when the band took it (every key does while it is open). */
@@ -104,7 +110,9 @@ class LeaveSimple(
         scope.launch {
             try {
                 when (val v = verify(attempt)) {
-                    PinVerdict.Ok -> { close(); onUnlock() }
+                    // The switch first: the band closing lets a YouTube channel go back to its app, which
+                    // must not happen while the TV is still in Simple mode.
+                    PinVerdict.Ok -> { onUnlock(); close() }
                     is PinVerdict.Wrong -> if (isOpen) _band.value = LeaveBand(digits = 0, triesLeft = v.triesLeft)
                     is PinVerdict.Locked -> if (isOpen) _band.value = LeaveBand(digits = 0, lockedUntil = v.until)
                     PinVerdict.NoPin -> close()

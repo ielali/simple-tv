@@ -202,7 +202,7 @@ class TvController(
         listJob?.cancel()
         _listIndex.value = null
         val ch = _current.value
-        if (_appVisible.value && ch != null && usesExternalPlayer(ch)) openExternal(ch)
+        if (_appVisible.value && ch != null && usesExternalPlayer(ch) && !holdsScreen()) openExternal(ch)
     }
 
     /**

@@ -2906,6 +2906,8 @@ screens.settings = (() => {
     if (stale(seq)) return;
     state.status = st; state.settings = se;
     paint();
+    // Signed in with the TV's code: the new-PIN form is far down the page, so take the household to it.
+    if (changeNote) { const pi = $('#pinIn'); if (pi) { pi.closest('section').scrollIntoView({ block: 'center' }); pi.focus(); } }
     loadGuideCard(); loadYtAccount();
     const [guard, keys, qr] = await Promise.all([GET('/api/guard').catch(() => null), GET('/api/keys').catch(() => []), state.qr ? state.qr : GET('/api/qr').catch(() => null), loadRatings(true)]);
     if (stale(seq)) return;

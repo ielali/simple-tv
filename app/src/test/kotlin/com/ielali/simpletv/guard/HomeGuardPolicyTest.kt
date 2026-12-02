@@ -12,10 +12,12 @@ class HomeGuardPolicyTest {
 
     @Test
     fun `a MENU hold is watched only over YouTube with the guard on`() {
-        assertTrue(HomeGuardPolicy.watchesMenuHold(GuardKeys.MENU, on, externalFront = true))
-        assertFalse(HomeGuardPolicy.watchesMenuHold(GuardKeys.MENU, on, externalFront = false))
-        assertFalse(HomeGuardPolicy.watchesMenuHold(GuardKeys.MENU, on.copy(enabled = false), externalFront = true))
-        assertFalse(HomeGuardPolicy.watchesMenuHold(GuardKeys.SETTINGS, on, externalFront = true))
+        assertTrue(HomeGuardPolicy.watchesMenuHold(GuardKeys.MENU, on, externalFront = true, now = now))
+        assertFalse(HomeGuardPolicy.watchesMenuHold(GuardKeys.MENU, on, externalFront = false, now = now))
+        assertFalse(HomeGuardPolicy.watchesMenuHold(GuardKeys.MENU, on.copy(enabled = false), externalFront = true, now = now))
+        assertFalse(HomeGuardPolicy.watchesMenuHold(GuardKeys.SETTINGS, on, externalFront = true, now = now))
+        // Not while the guard is paused: MENU is YouTube's then.
+        assertFalse(HomeGuardPolicy.watchesMenuHold(GuardKeys.MENU, on.copy(pausedUntil = now + 60_000), externalFront = true, now = now))
         // A short press still does nothing there.
         assertEquals(KeyAction.SWALLOW, HomeGuardPolicy.onKeyDuringExternal(GuardKeys.MENU, on, now, digitsPending = false))
     }

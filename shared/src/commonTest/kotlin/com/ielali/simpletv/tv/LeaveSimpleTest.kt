@@ -14,7 +14,7 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class LeaveSimpleTest {
 
-    private class Rig(val leave: LeaveSimple, val tried: MutableList<String>, var unlocked: Int = 0)
+    private class Rig(val leave: LeaveSimple, val tried: MutableList<String>, var unlocked: Int = 0, var openAtUnlock: Boolean? = null)
 
     /** The PIN is 1234; [verdicts] overrides the answer for the next tries. */
     private fun TestScope.rig(
@@ -33,7 +33,7 @@ class LeaveSimpleTest {
                 tried += entered
                 verdicts.removeFirstOrNull() ?: if (entered == "1234") PinVerdict.Ok else PinVerdict.Wrong(4)
             },
-            onUnlock = { r.unlocked++ },
+            onUnlock = { r.unlocked++; r.openAtUnlock = r.leave.isOpen },
         )
         r = Rig(leave, tried)
         return r
@@ -71,6 +71,25 @@ class LeaveSimpleTest {
     }
 
     @Test
+    fun `a hold the remote timed at 5 seconds counts even if Telly saw it shorter`() = runTest {
+        val r = rig()
+        r.leave.onMenuDown()
+        advanceTimeBy(4_850)
+        r.leave.onMenuUp(heldMs = 5_100)
+        assertEquals(LeaveBand(digits = 0), r.leave.band.value)
+    }
+
+    @Test
+    fun `a short hold the remote timed stays short`() = runTest {
+        val r = rig()
+        r.leave.onMenuDown()
+        advanceTimeBy(1_000)
+        r.leave.onMenuUp(heldMs = 1_000)
+        advanceTimeBy(10_000)
+        assertNull(r.leave.band.value)
+    }
+
+    @Test
     fun `with no PIN the hold does nothing`() = runTest {
         val r = rig(pinSet = false)
         r.leave.onMenuDown()
@@ -89,6 +108,8 @@ class LeaveSimpleTest {
         assertEquals(listOf("1234"), r.tried)
         assertEquals(1, r.unlocked)
         assertNull(r.leave.band.value)
+        // The mode switch runs before the band closes (a YouTube channel must not reopen first).
+        assertEquals(true, r.openAtUnlock)
     }
 
     @Test

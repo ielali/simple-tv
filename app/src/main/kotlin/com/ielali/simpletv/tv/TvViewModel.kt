@@ -152,6 +152,10 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             simpleTv.leave.band.collect { b -> if (b != null) { settingsVisible.value = false; controller.closeList() } }
         }
+        // A sign-in code replaces the channel list, which would otherwise time out under it and reopen YouTube.
+        viewModelScope.launch {
+            simpleTv.pinAuth.code.collect { c -> if (c != null) controller.closeList() }
+        }
         // Streams and film/series channels play on this screen; YouTube uses the WebView or the YouTube app.
         viewModelScope.launch {
             // Only Simple mode plays on this screen for now: in Full mode the channel waits, silent.
@@ -497,8 +501,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** MENU let go: a hold shorter than 5 s opens nothing. */
-    fun onKeyUp(key: RemoteKey?) {
-        if (key == RemoteKey.MENU) simpleTv.leave.onMenuUp()
+    fun onKeyUp(key: RemoteKey?, heldMs: Long) {
+        if (key == RemoteKey.MENU) simpleTv.leave.onMenuUp(heldMs)
     }
 
     private fun codeShowing() = simpleTv.pinAuth.code.value?.let { it.expiresAt > System.currentTimeMillis() } == true

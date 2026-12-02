@@ -345,10 +345,14 @@ class HomeGuardService : AccessibilityService() {
         }
         val firstDown = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
         // A MENU hold over YouTube: Telly comes forward with the leave-PIN band when it reaches 5 s.
-        if (HomeGuardPolicy.watchesMenuHold(code, config(), tv.isExternalFront())) {
-            val leave = (application as SimpleTvApp).leave
-            if (event.action == KeyEvent.ACTION_DOWN) leave.onMenuDown() else if (event.action == KeyEvent.ACTION_UP) leave.onMenuUp()
+        val leave = (application as SimpleTvApp).leave
+        if (HomeGuardPolicy.watchesMenuHold(code, config(), tv.isExternalFront(), now)) {
+            if (event.action == KeyEvent.ACTION_DOWN) leave.onMenuDown()
+            else if (event.action == KeyEvent.ACTION_UP) leave.onMenuUp(event.eventTime - event.downTime)
         }
+        // While the leave-PIN band is up every key is the band's, on Telly's screen: no shortcut runs,
+        // and nothing typed is kept in the key log (it would be the PIN).
+        if (leave.isOpen) return false
         if (firstDown) {
             KeyLog.shared.record(
                 KeyLogEntry(System.currentTimeMillis(), code, KeyEvent.keyCodeToString(code), "guard", action.name)

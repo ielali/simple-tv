@@ -131,6 +131,14 @@ fun CodeBand(code: PinAuth.OneTimeCode, solid: Boolean = false) {
                 Spacer(Modifier.width(20.dp))
                 Text(stringResource(R.string.code_left, minutesSeconds(left)), color = BandFg, fontSize = 32.sp)
             }
+            // Full mode's board has a Done button, focused: OK (or BACK) closes the code there.
+            if (solid) {
+                Spacer(Modifier.height(20.dp))
+                Text(
+                    stringResource(R.string.code_done), color = SolidBg, fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.background(BandFg, RoundedCornerShape(999.dp)).padding(horizontal = 32.dp, vertical = 12.dp),
+                )
+            }
         }
     }
 }
