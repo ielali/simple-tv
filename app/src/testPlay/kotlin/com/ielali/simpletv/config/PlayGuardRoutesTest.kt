@@ -30,7 +30,7 @@ class PlayGuardRoutesTest {
 
     @Before
     fun start() {
-        val ctx = GuardRouteContext(NoGuard, { settings }, { settings = it; it })
+        val ctx = GuardRouteContext(NoGuard, { settings }, { change -> settings = change(settings); settings })
         engine = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }) }
             routing { with(GuardRoutes) { install(ctx) } }

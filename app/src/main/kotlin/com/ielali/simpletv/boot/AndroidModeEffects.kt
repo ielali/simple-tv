@@ -9,6 +9,7 @@ import com.ielali.simpletv.data.ModeEffects
 import com.ielali.simpletv.data.SettingsRepository
 import com.ielali.simpletv.data.TvMode
 import com.ielali.simpletv.guard.Guard
+import com.ielali.simpletv.guard.applyForMode
 
 /**
  * A mode switch's steps on Android (ADR-033). The home screen offer is the `HomeEntry` activity alias:
@@ -22,6 +23,8 @@ class AndroidModeEffects(
     private val serverOn: () -> Boolean,
     private val bringForward: () -> Unit,
 ) : ModeEffects {
+
+    override fun current(): AppSettings = settings.current()
 
     override suspend fun save(mode: TvMode): AppSettings = settings.update { it.copy(mode = mode) }
 
@@ -37,7 +40,7 @@ class AndroidModeEffects(
         true
     }.getOrElse { Log.w(TAG, "Could not change the home screen offer", it); false }
 
-    override fun applyGuard(wanted: Boolean): Boolean = guard.apply(wanted)
+    override fun applyGuard(wanted: Boolean): Boolean = guard.applyForMode(wanted)
 
     override fun ensureGuard(wanted: Boolean) = guard.ensureEnabledIfWanted(wanted)
 

@@ -65,6 +65,7 @@ class TvModeTest {
         val saveFails: Boolean = false,
     ) : ModeEffects {
         val steps = mutableListOf<String>()
+        override fun current() = settings
         override suspend fun save(mode: TvMode): AppSettings {
             steps += "save $mode"
             if (saveFails) throw IllegalStateException("disk full")
@@ -72,6 +73,7 @@ class TvModeTest {
             return settings
         }
         override fun serverOn(): Boolean { steps += "server on"; return "server" !in failing }
+
         override fun offerHome(offered: Boolean): Boolean { steps += "home $offered"; return "home" !in failing }
         override fun applyGuard(wanted: Boolean): Boolean { steps += "guard $wanted"; return "guard" !in failing }
         override fun ensureGuard(wanted: Boolean) { steps += "ensure $wanted" }
@@ -118,6 +120,24 @@ class TvModeTest {
         assertTrue(r.saved)
         assertFalse(r.homeOk)
         assertTrue(r.guardOk)
+    }
+
+    @Test
+    fun `a page server that does not start is reported`() = runTest {
+        val fx = FakeEffects(AppSettings(mode = TvMode.FULL), failing = setOf("server"))
+        val r = ModeSwitcher(fx).switchTo(TvMode.SIMPLE, fx.settings)
+        assertTrue(r.saved && r.homeOk && r.guardOk)
+        assertFalse(r.serverOk)
+    }
+
+    @Test
+    fun `the guard follows the page's choice only in Simple mode`() = runTest {
+        val simple = FakeEffects(AppSettings(guardEnabled = true))
+        ModeSwitcher(simple).syncGuard()
+        val full = FakeEffects(AppSettings(mode = TvMode.FULL, guardEnabled = true))
+        ModeSwitcher(full).syncGuard()
+        assertEquals(listOf("guard true"), simple.steps)
+        assertEquals(listOf("guard false"), full.steps)
     }
 
     @Test

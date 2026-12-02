@@ -33,4 +33,5 @@
     <string name="settings_escape">To use the TV’s own settings, hold BACK for 5 seconds.</string>
     <string name="full_soon_title">Telly is in Full mode</string>
     <string name="full_soon_body">Live TV, the guide, films and series arrive with the next updates. To go back to Simple mode, open the setup page:</string>
+    <string name="full_no_network">The TV is not connected to the home network.</string>
 </resources>

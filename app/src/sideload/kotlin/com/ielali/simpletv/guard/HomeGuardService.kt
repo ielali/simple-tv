@@ -125,7 +125,7 @@ class HomeGuardService : AccessibilityService() {
         val app = application as SimpleTvApp
         Log.i(TAG, "BACK held: pausing the guard for 15 minutes and opening Wi-Fi settings")
         app.appScope.launch {
-            app.settings.replace(app.settings.current().copy(guardPausedUntil = System.currentTimeMillis() + 15 * 60_000L))
+            app.settings.update { it.copy(guardPausedUntil = System.currentTimeMillis() + 15 * 60_000L) }
         }
         val wifi = Intent(android.provider.Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { startActivity(wifi) }.onFailure {

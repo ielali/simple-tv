@@ -43,6 +43,9 @@ object ModeRules {
 
 /** The platform's side of a mode switch. Each step reports whether it worked; none throws but [save]. */
 interface ModeEffects {
+    /** The settings as saved now. */
+    fun current(): AppSettings
+
     /** Writes the mode to settings.json and returns the saved settings. */
     suspend fun save(mode: TvMode): AppSettings
 
@@ -52,7 +55,7 @@ interface ModeEffects {
     /** Offers Telly as a home screen, or stops offering it (F5). */
     fun offerHome(offered: Boolean): Boolean
 
-    /** Switches the home guard to [wanted]; true when Android now matches. */
+    /** Switches the home guard to [wanted]; true when Android now matches, or when there is no guard. */
     fun applyGuard(wanted: Boolean): Boolean
 
     /** At start: turns a wanted guard back on, leaves an unwanted one as it is. */
@@ -101,6 +104,12 @@ class ModeSwitcher(private val effects: ModeEffects) {
             }
         }
     }
+
+    /**
+     * After the household turns the guard on or off on the page: the guard follows the saved choice
+     * and mode, under the same lock as a switch, so the two cannot leave it in the other's state.
+     */
+    suspend fun syncGuard(): Boolean = lock.withLock { effects.applyGuard(ModeRules.guardWanted(effects.current())) }
 
     /**
      * At start: the home screen and the guard follow the saved mode, whatever put it there (a switch

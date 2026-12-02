@@ -534,8 +534,7 @@ class ContentRoutes(private val app: SimpleTvApp) {
         get("/api/guide") { call.respond(guideView()) }
         put("/api/guide/sources") {
             val req = call.receive<GuideSources>()
-            val merged = com.ielali.simpletv.data.SettingsMerge.sanitize(app.settings.current().copy(guideSources = req.sources))
-            app.settings.replace(merged)
+            app.settings.update { com.ielali.simpletv.data.SettingsMerge.sanitize(it.copy(guideSources = req.sources)) }
             app.appScope.launch { app.guide.refresh(force = true) }
             call.respond(guideView())
         }

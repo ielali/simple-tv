@@ -21,6 +21,12 @@ interface Guard {
     fun ensureEnabledIfWanted(wanted: Boolean)
 }
 
+/**
+ * A mode switch's guard step: done when Android matches [wanted], and also when this build has no
+ * guard (play), since there is nothing to switch and the page should not ask for a restart.
+ */
+fun Guard.applyForMode(wanted: Boolean): Boolean = !available || apply(wanted)
+
 object GuardPause {
     /**
      * Until when the TV says "Telly is paused" (0 = not paused). Only a guard that exists and is

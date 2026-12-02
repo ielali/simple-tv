@@ -70,7 +70,7 @@ object GuardRoutes {
         val guard = ctx.guard.unwrapped() as HomeGuard
         val settingsRepo = object {
             fun current() = ctx.settings()
-            suspend fun replace(s: AppSettings) = ctx.saveSettings(s)
+            suspend fun update(change: (AppSettings) -> AppSettings) = ctx.updateSettings(change)
         }
         fun guardStatus() = status(
             settingsRepo.current(), ctx.clock(), guard.isServiceEnabled(), guard.canSelfManage(), guard.picker(),
@@ -80,11 +80,11 @@ object GuardRoutes {
         post("/api/guard/pause") {
             val minutes = call.receive<PauseRequest>().minutes.coerceIn(1, 240)
             val until = ctx.clock() + minutes * 60_000L
-            settingsRepo.replace(settingsRepo.current().copy(guardPausedUntil = until))
+            settingsRepo.update { it.copy(guardPausedUntil = until) }
             call.respond(guardStatus())
         }
         post("/api/guard/resume") {
-            settingsRepo.replace(settingsRepo.current().copy(guardPausedUntil = 0L))
+            settingsRepo.update { it.copy(guardPausedUntil = 0L) }
             call.respond(guardStatus())
         }
         get("/api/debug/youtube-screen") { call.respond(guard.youtubeScreen()) }

@@ -35,6 +35,8 @@ class MainActivity : ComponentActivity() {
 
     private val vm: TvViewModel by viewModels()
 
+    private fun app() = application as SimpleTvApp
+
     /** The TV language from the config page applies to this screen without touching the system language. */
     override fun attachBaseContext(newBase: Context) {
         val language = (newBase.applicationContext as SimpleTvApp).settings.current().language
@@ -52,10 +54,17 @@ class MainActivity : ComponentActivity() {
         val app = application as SimpleTvApp
         val mode = app.settings.settings.map { it.mode }.distinctUntilChanged()
             .stateIn(lifecycleScope, SharingStarted.Eagerly, app.settings.current().mode)
+        // Only Simple mode's screen counts as visible to the channel controller: in Full mode it must not
+        // reopen a YouTube channel in the YouTube app over Full mode's screen.
+        lifecycleScope.launch {
+            mode.drop(1).collect { m ->
+                if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) vm.controller.onAppVisible(m == TvMode.SIMPLE)
+            }
+        }
         setContent {
             val tvMode by mode.collectAsStateWithLifecycle()
             if (tvMode == TvMode.FULL) {
-                FullModeScreen(NetworkAddress.configUrl(app.page))
+                FullModeScreen(NetworkAddress.lanIp()?.let(app.page::url))
             } else {
                 val state by vm.uiState.collectAsStateWithLifecycle()
                 PlayerScreen(state = state, vm = vm)
@@ -94,7 +103,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        vm.controller.onAppVisible(true)
+        vm.controller.onAppVisible(app().settings.current().mode == TvMode.SIMPLE)
     }
 
     override fun onStop() {

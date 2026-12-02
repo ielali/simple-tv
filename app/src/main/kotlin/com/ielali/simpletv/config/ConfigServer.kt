@@ -138,7 +138,10 @@ class ConfigServer(
 
     /** The TV's mode; after a switch, whether the home screen and the guard followed it. */
     @Serializable
-    data class ModeView(val mode: String, val guardAvailable: Boolean, val homeOk: Boolean = true, val guardOk: Boolean = true)
+    data class ModeView(
+        val mode: String, val guardAvailable: Boolean,
+        val homeOk: Boolean = true, val guardOk: Boolean = true, val serverOk: Boolean = true,
+    )
 
     @Serializable
     data class Status(
@@ -254,10 +257,12 @@ class ConfigServer(
                 }
                 get("/api/settings") { call.respond(settingsRepo.current()) }
                 put("/api/settings") {
-                    val before = settingsRepo.current()
-                    val saved = settingsRepo.replace(SettingsMerge.merge(before, call.receive<JsonObject>()))
+                    val patch = call.receive<JsonObject>()
+                    // One locked step: a mode switch meanwhile keeps its mode (SettingsMerge never takes one).
+                    var before = settingsRepo.current()
+                    val saved = settingsRepo.update { now -> before = now; SettingsMerge.merge(now, patch) }
                     // In Full mode the choice is kept for the next switch to Simple, and the guard stays off (F5).
-                    if (saved.guardEnabled != before.guardEnabled) guard.apply(ModeRules.guardWanted(saved))
+                    if (saved.guardEnabled != before.guardEnabled) app.modes.syncGuard()
                     if (saved.hideAdult != before.hideAdult || saved.ratingCountry != before.ratingCountry) {
                         app.appScope.launch { app.meta.checkChannels() }
                     }
@@ -277,11 +282,11 @@ class ConfigServer(
                         call.respond(HttpStatusCode.InternalServerError, ErrorBody("The TV could not save the mode. Try again."))
                         return@put
                     }
-                    call.respond(ModeView(r.mode.name, guard.available, homeOk = r.homeOk, guardOk = r.guardOk))
+                    call.respond(ModeView(r.mode.name, guard.available, homeOk = r.homeOk, guardOk = r.guardOk, serverOk = r.serverOk))
                 }
                 // The guard's routes are the flavour's (ADR-033, S7): all of them in sideload, only
                 // GET /api/guard, saying it is not available, in play.
-                with(GuardRoutes) { install(GuardRouteContext(guard, settingsRepo::current, settingsRepo::replace)) }
+                with(GuardRoutes) { install(GuardRouteContext(guard, settingsRepo::current, settingsRepo::update)) }
                 get("/api/keys") { call.respond(keyRows()) }
                 // "Erase Simple TV" (ADR-024): signs out of YouTube, deletes everything Simple TV keeps on the
                 // box, then restarts the app so nothing in memory writes it back. The PIN guards this route.

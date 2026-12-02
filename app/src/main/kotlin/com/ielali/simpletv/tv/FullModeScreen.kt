@@ -25,7 +25,7 @@ import com.ielali.simpletv.R
  * plays and no key is Telly's; BACK leaves for Google TV's home, as an ordinary app does (F5).
  */
 @Composable
-fun FullModeScreen(configUrl: String) {
+fun FullModeScreen(configUrl: String?) {
     Column(
         Modifier.fillMaxSize().background(Color(0xFF0B1220)).padding(48.dp),
         verticalArrangement = Arrangement.Center,
@@ -36,9 +36,9 @@ fun FullModeScreen(configUrl: String) {
             stringResource(R.string.full_soon_body), color = Color(0xFFAAB4C6), fontSize = 22.sp, textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 24.dp).widthIn(max = 720.dp),
         )
-        // An address reads left to right in every language.
+        // An address reads left to right in every language. Without one, the TV is not on the network.
         Text(
-            configUrl, color = Color(0xFFF2F4F8), fontSize = 28.sp, fontWeight = FontWeight.Bold,
+            configUrl ?: stringResource(R.string.full_no_network), color = Color(0xFFF2F4F8), fontSize = 28.sp, fontWeight = FontWeight.Bold,
             style = TextStyle(textDirection = TextDirection.Ltr), modifier = Modifier.padding(top = 16.dp),
         )
     }
