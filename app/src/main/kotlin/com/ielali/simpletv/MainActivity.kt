@@ -16,10 +16,11 @@ import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.util.UnstableApi
 import com.ielali.simpletv.guard.KeyLog
 import com.ielali.simpletv.guard.KeyLogEntry
-import com.ielali.simpletv.config.NetworkAddress
 import com.ielali.simpletv.data.TvMode
 import com.ielali.simpletv.tv.ForgotPinDialog
-import com.ielali.simpletv.tv.FullModeScreen
+import com.ielali.simpletv.full.FullShell
+import com.ielali.simpletv.full.ShellViewModel
+import com.ielali.simpletv.tv.ShellAction
 import com.ielali.simpletv.tv.LocaleSupport
 import com.ielali.simpletv.tv.PlayerScreen
 import com.ielali.simpletv.tv.RemoteKey
@@ -38,6 +39,14 @@ class MainActivity : ComponentActivity() {
     private val vm: TvViewModel by viewModels()
 
     private fun app() = application as SimpleTvApp
+
+    /** Full mode's shell (M3): the tab row, Settings and the TV mode dialog. */
+    private val shellVm: ShellViewModel by viewModels()
+
+    /** Keys whose press Full mode's shell took, so their release is not passed on either. */
+    private val shellKeys = HashSet<Int>()
+
+    private fun rightToLeft() = resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
 
     /** The TV language from the config page applies to this screen without touching the system language. */
     override fun attachBaseContext(newBase: Context) {
@@ -67,7 +76,8 @@ class MainActivity : ComponentActivity() {
             val tvMode by mode.collectAsStateWithLifecycle()
             if (tvMode == TvMode.FULL) {
                 val code by app.pinAuth.code.collectAsStateWithLifecycle()
-                FullModeScreen(NetworkAddress.lanIp()?.let(app.page::url))
+                val shellState by shellVm.shell.state.collectAsStateWithLifecycle()
+                FullShell(shellState)
                 code?.let { ForgotPinDialog(it) }
             } else {
                 val state by vm.uiState.collectAsStateWithLifecycle()
@@ -86,16 +96,16 @@ class MainActivity : ComponentActivity() {
     /** Every remote key comes through here first so nothing in the view tree can steal focus. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // Telly's own name for the key (RemoteKeys); the code still finds a caregiver's button.
-        // Full mode's screens come in later slices; until then every key is the system's (F5).
         val key = RemoteKeys.of(event.keyCode)
         if (app().settings.current().mode == TvMode.FULL) {
-            // The sign-in code's Done: OK or BACK closes it and Full mode's screen stays.
+            // The sign-in code's dialog keeps every named key; its Done (OK) or BACK closes it, and Full
+            // mode's screen stays.
             val code = app().pinAuth.code.value
-            if (code != null && code.expiresAt > System.currentTimeMillis() && (key == RemoteKey.OK || key == RemoteKey.BACK)) {
-                if (event.action == KeyEvent.ACTION_UP) app().pinAuth.dismissCode()
+            if (code != null && code.expiresAt > System.currentTimeMillis() && key != null) {
+                if (event.action == KeyEvent.ACTION_UP && (key == RemoteKey.OK || key == RemoteKey.BACK)) app().pinAuth.dismissCode()
                 return true
             }
-            return super.dispatchKeyEvent(event)
+            return fullKey(key, event)
         }
         // Nothing typed into the leave-PIN band reaches the key log: it would be the PIN.
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && !app().leave.isOpen) {
@@ -112,6 +122,22 @@ class MainActivity : ComponentActivity() {
             if (event.repeatCount == 0) vm.onKeyDown(key, event.keyCode) else vm.onKeyRepeat(key)
         } else if (event.action == KeyEvent.ACTION_UP) {
             vm.onKeyUp(key, event.eventTime - event.downTime)
+        }
+        return true
+    }
+
+    /** Full mode: every key the shell has a use for is its; the rest (volume, power...) are the system's. */
+    private fun fullKey(key: RemoteKey?, event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_UP) return shellKeys.remove(event.keyCode) || super.dispatchKeyEvent(event)
+        if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
+        val r = shellVm.shell.onKey(key, rightToLeft())
+        if (!r.handled) return super.dispatchKeyEvent(event)
+        shellKeys += event.keyCode
+        when (r.action) {
+            // BACK on Live TV's tab: back to the TV's home, as an ordinary app (F5, Q1).
+            ShellAction.EXIT -> moveTaskToBack(true)
+            ShellAction.SWITCH_TO_SIMPLE -> lifecycleScope.launch { app().modes.switchTo(TvMode.SIMPLE) }
+            null -> Unit
         }
         return true
     }
