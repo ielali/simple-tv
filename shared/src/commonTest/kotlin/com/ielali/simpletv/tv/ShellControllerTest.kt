@@ -59,7 +59,7 @@ class ShellControllerTest {
     }
 
     @Test
-    fun `down into Settings, up or BACK back to the tab row`() {
+    fun `down into Settings and up or BACK back to the tab row`() {
         val c = shell()
         repeat(5) { c.press(RemoteKey.RIGHT) }
         c.press(RemoteKey.DOWN)
@@ -198,7 +198,7 @@ class ShellControllerTest {
     }
 
     @Test
-    fun `touch actions open tabs, Settings and the modes as the remote does`() {
+    fun `touch actions open tabs and Settings and the modes as the remote does`() {
         val c = shell()
         c.selectTab(Tab.FILMS)
         assertEquals(Tab.FILMS, c.state.value.tab)
@@ -214,7 +214,7 @@ class ShellControllerTest {
     }
 
     @Test
-    fun `volume, mute and power reach the system from Settings and from the dialog (A1)`() {
+    fun `volume and mute and power reach the system from Settings and from the dialog`() {
         val c = shell()
         repeat(5) { c.press(RemoteKey.RIGHT) }
         c.press(RemoteKey.DOWN)
