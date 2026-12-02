@@ -68,4 +68,6 @@
     <string name="hint_choose">Choose</string>
     <string name="hint_close">Close</string>
     <string name="full_tab_soon">This part of Telly arrives in a later update.</string>
+    <string name="mode_failed">The TV could not switch. Press OK to try again.</string>
+    <string name="telly_mark" translatable="false">Telly</string>
 </resources>

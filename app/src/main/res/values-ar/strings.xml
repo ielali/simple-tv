@@ -72,4 +72,5 @@
     <string name="hint_choose">اختيار</string>
     <string name="hint_close">إغلاق</string>
     <string name="full_tab_soon">يصل هذا الجزء من Telly في تحديث لاحق.</string>
+    <string name="mode_failed">لم يتمكن التلفاز من التبديل. اضغط موافق للمحاولة مرة أخرى.</string>
 </resources>

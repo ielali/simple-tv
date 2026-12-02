@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -36,6 +37,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ielali.simpletv.R
@@ -178,7 +180,9 @@ fun ForgotPinDialog(code: PinAuth.OneTimeCode) {
                 stringResource(R.string.code_done), color = Ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.scale(1.06f).background(BandFg, RoundedCornerShape(999.dp)).padding(horizontal = 36.dp, vertical = 14.dp),
             )
-            Text(stringResource(R.string.full_code_never), color = Muted, fontSize = 16.sp, textAlign = TextAlign.Center)
+            Text(stringResource(R.string.full_code_never), color = Muted,
+                // 16 sp, 18 sp in Arabic (ADR-036).
+                fontSize = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 18.sp else 16.sp, textAlign = TextAlign.Center)
         }
     }
 }

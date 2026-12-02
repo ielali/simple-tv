@@ -69,6 +69,8 @@ class MainActivity : ComponentActivity() {
         // reopen a YouTube channel in the YouTube app over Full mode's screen.
         lifecycleScope.launch {
             mode.drop(1).collect { m ->
+                // Full mode opens again on Live TV, not where it was left before Simple mode.
+                if (m == TvMode.FULL) shellVm.shell.reset()
                 if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) vm.controller.onAppVisible(m == TvMode.SIMPLE)
             }
         }
@@ -77,7 +79,12 @@ class MainActivity : ComponentActivity() {
             if (tvMode == TvMode.FULL) {
                 val code by app.pinAuth.code.collectAsStateWithLifecycle()
                 val shellState by shellVm.shell.state.collectAsStateWithLifecycle()
-                FullShell(shellState)
+                FullShell(
+                    shellState,
+                    onTab = shellVm.shell::selectTab,
+                    onSettingsItem = shellVm.shell::openSettingsItem,
+                    onMode = { act(shellVm.shell.chooseMode(it).action) },
+                )
                 code?.let { ForgotPinDialog(it) }
             } else {
                 val state by vm.uiState.collectAsStateWithLifecycle()
@@ -130,16 +137,23 @@ class MainActivity : ComponentActivity() {
     private fun fullKey(key: RemoteKey?, event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_UP) return shellKeys.remove(event.keyCode) || super.dispatchKeyEvent(event)
         if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
-        val r = shellVm.shell.onKey(key, rightToLeft())
+        val r = shellVm.shell.onKey(key, rightToLeft(), repeat = event.repeatCount > 0)
         if (!r.handled) return super.dispatchKeyEvent(event)
         shellKeys += event.keyCode
-        when (r.action) {
+        act(r.action)
+        return true
+    }
+
+    /** What the shell asked for, by key or by a tap or TalkBack's activate. */
+    private fun act(action: ShellAction?) {
+        when (action) {
             // BACK on Live TV's tab: back to the TV's home, as an ordinary app (F5, Q1).
             ShellAction.EXIT -> moveTaskToBack(true)
-            ShellAction.SWITCH_TO_SIMPLE -> lifecycleScope.launch { app().modes.switchTo(TvMode.SIMPLE) }
+            ShellAction.SWITCH_TO_SIMPLE -> lifecycleScope.launch {
+                if (!app().modes.switchTo(TvMode.SIMPLE).saved) shellVm.shell.switchFailed()
+            }
             null -> Unit
         }
-        return true
     }
 
     override fun onStart() {

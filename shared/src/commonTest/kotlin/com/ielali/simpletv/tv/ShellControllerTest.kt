@@ -134,4 +134,82 @@ class ShellControllerTest {
         assertFalse(c.onKey(RemoteKey.MENU, rtl = false).handled)
         assertFalse(c.onKey(RemoteKey.digit(4), rtl = false).handled)
     }
+
+    private fun ShellController.openModeDialog() {
+        repeat(5) { onKey(RemoteKey.RIGHT, rtl = false) }
+        onKey(RemoteKey.DOWN, rtl = false); onKey(RemoteKey.OK, rtl = false)
+    }
+
+    @Test
+    fun `holding OK on Simple does not pass the confirmation`() {
+        val c = shell()
+        c.openModeDialog()
+        c.press(RemoteKey.RIGHT, RemoteKey.OK)
+        repeat(5) { assertEquals(ShellResult(true), c.onKey(RemoteKey.OK, rtl = false, repeat = true)) }
+        assertEquals(ModeDialog(focused = TvMode.SIMPLE, confirming = true), c.state.value.modeDialog)
+    }
+
+    @Test
+    fun `holding BACK steps back once`() {
+        val c = shell()
+        repeat(5) { c.press(RemoteKey.RIGHT) }
+        c.press(RemoteKey.DOWN, RemoteKey.BACK)
+        repeat(5) { assertEquals(ShellResult(true), c.onKey(RemoteKey.BACK, rtl = false, repeat = true)) }
+        assertEquals(Tab.SETTINGS, c.state.value.tab)
+        assertEquals(ShellFocus.TABS, c.state.value.focus)
+    }
+
+    @Test
+    fun `held arrows keep moving`() {
+        val c = shell()
+        repeat(3) { c.onKey(RemoteKey.RIGHT, rtl = false, repeat = true) }
+        assertEquals(Tab.SERIES, c.state.value.tab)
+    }
+
+    @Test
+    fun `in Arabic the dialog's arrows mirror`() {
+        val c = shell()
+        repeat(5) { c.press(RemoteKey.LEFT, rtl = true) }
+        c.press(RemoteKey.DOWN, RemoteKey.OK, rtl = true)
+        c.press(RemoteKey.LEFT, rtl = true)
+        assertEquals(ModeDialog(focused = TvMode.SIMPLE), c.state.value.modeDialog)
+        c.press(RemoteKey.RIGHT, rtl = true)
+        assertEquals(ModeDialog(focused = TvMode.FULL), c.state.value.modeDialog)
+    }
+
+    @Test
+    fun `reset lands on Live TV again`() {
+        val c = shell()
+        c.openModeDialog()
+        c.reset()
+        assertEquals(ShellState(), c.state.value)
+    }
+
+    @Test
+    fun `a switch that did not save brings the dialog back saying so`() {
+        val c = shell()
+        c.openModeDialog()
+        c.press(RemoteKey.RIGHT, RemoteKey.OK, RemoteKey.OK)
+        c.switchFailed()
+        assertEquals(ModeDialog(focused = TvMode.SIMPLE, failed = true), c.state.value.modeDialog)
+        // Moving off clears the message.
+        c.press(RemoteKey.LEFT)
+        assertEquals(ModeDialog(focused = TvMode.FULL), c.state.value.modeDialog)
+    }
+
+    @Test
+    fun `touch actions open tabs, Settings and the modes as the remote does`() {
+        val c = shell()
+        c.selectTab(Tab.FILMS)
+        assertEquals(Tab.FILMS, c.state.value.tab)
+        c.openSettingsItem(SettingsItem.TV_MODE)
+        assertEquals(Tab.SETTINGS, c.state.value.tab)
+        assertEquals(ModeDialog(focused = TvMode.FULL), c.state.value.modeDialog)
+        assertEquals(ShellResult(true), c.chooseMode(TvMode.SIMPLE))
+        assertEquals(ModeDialog(focused = TvMode.SIMPLE, confirming = true), c.state.value.modeDialog)
+        assertEquals(ShellResult(true, ShellAction.SWITCH_TO_SIMPLE), c.chooseMode(TvMode.SIMPLE))
+        c.openSettingsItem(SettingsItem.TV_MODE)
+        assertEquals(ShellResult(true), c.chooseMode(TvMode.FULL))
+        assertNull(c.state.value.modeDialog)
+    }
 }

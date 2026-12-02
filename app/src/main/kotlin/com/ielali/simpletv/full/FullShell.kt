@@ -1,5 +1,6 @@
 package com.ielali.simpletv.full
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -28,12 +29,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -55,6 +62,7 @@ import com.ielali.simpletv.full.theme.TellyColors
 import com.ielali.simpletv.full.theme.TellyDimens
 import com.ielali.simpletv.full.theme.TellyType
 import com.ielali.simpletv.tv.ModeDialog
+import com.ielali.simpletv.tv.SettingsItem
 import com.ielali.simpletv.tv.ShellFocus
 import com.ielali.simpletv.tv.ShellState
 import com.ielali.simpletv.tv.Tab
@@ -68,20 +76,25 @@ import java.util.Locale
  * last item, and the open tab below. It only draws [ShellState]; keys go to ShellController.
  */
 @Composable
-fun FullShell(state: ShellState) {
+fun FullShell(
+    state: ShellState,
+    onTab: (Tab) -> Unit = {},
+    onSettingsItem: (SettingsItem) -> Unit = {},
+    onMode: (TvMode) -> Unit = {},
+) {
     MaterialTheme(colorScheme = darkColorScheme(background = TellyColors.Ground, surface = TellyColors.Card)) {
         Box(Modifier.fillMaxSize().background(TellyColors.Ground)) {
             Column(Modifier.fillMaxSize().padding(vertical = TellyDimens.SafeSideV).padding(start = TellyDimens.SafeSideH)) {
-                TabRow(state)
+                TabRow(state, onTab)
                 Spacer(Modifier.height(14.dp))
                 Box(Modifier.weight(1f).fillMaxWidth().padding(end = TellyDimens.SafeSideH)) {
                     when (state.tab) {
-                        Tab.SETTINGS -> SettingsContent(state)
+                        Tab.SETTINGS -> SettingsContent(state, onSettingsItem)
                         else -> Soon()
                     }
                 }
             }
-            state.modeDialog?.let { ModeDialogView(it) }
+            state.modeDialog?.let { ModeDialogView(it, onMode) }
         }
     }
 }
@@ -111,8 +124,9 @@ private fun TellySurface(
 }
 
 @Composable
-private fun TabRow(state: ShellState) {
+private fun TabRow(state: ShellState, onTab: (Tab) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(end = TellyDimens.SafeSideH), verticalAlignment = Alignment.CenterVertically) {
+        TellyMark(Modifier.padding(end = 16.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Tab.entries.forEach { tab ->
                 val focused = state.focus == ShellFocus.TABS && state.tab == tab && state.modeDialog == null
@@ -123,7 +137,11 @@ private fun TabRow(state: ShellState) {
                     focused = focused, selected = selected,
                     modifier = Modifier.heightIn(min = TellyDimens.MinTarget)
                         .then(if (icon != null) Modifier.widthIn(min = TellyDimens.MinTarget) else Modifier)
-                        .semantics { role = Role.Tab; this.selected = selected; if (icon != null) contentDescription = label },
+                        .semantics {
+                            role = Role.Tab; this.selected = selected
+                            if (icon != null) contentDescription = label
+                            onClick(label) { onTab(tab); true }
+                        },
                 ) { ink ->
                     if (icon != null) {
                         Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(24.dp))
@@ -179,13 +197,14 @@ private fun Soon() {
 
 /** Settings (board Settings): the list of sections and the chosen one. M3 has only the TV mode. */
 @Composable
-private fun SettingsContent(state: ShellState) {
+private fun SettingsContent(state: ShellState, onSettingsItem: (SettingsItem) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
         Column(Modifier.width(260.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val focused = state.focus == ShellFocus.CONTENT && state.modeDialog == null
             TellySurface(
                 focused = focused, selected = !focused, shape = RoundedCornerShape(TellyDimens.RadiusCard),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                    .semantics { role = Role.Button; onClick { onSettingsItem(SettingsItem.TV_MODE); true } },
             ) { ink ->
                 Text(stringResource(R.string.settings_tv_mode), color = ink, fontSize = TellyType.Body, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp))
@@ -215,7 +234,7 @@ private fun Pill(text: String) {
 
 /** The TV mode dialog (board Mode): two cards, focus on the current mode, Simple confirmed with a second OK. */
 @Composable
-private fun ModeDialogView(d: ModeDialog) {
+private fun ModeDialogView(d: ModeDialog, onMode: (TvMode) -> Unit) {
     Box(Modifier.fillMaxSize().background(TellyColors.Scrim), contentAlignment = Alignment.Center) {
         Column(
             Modifier.width(700.dp).background(TellyColors.Dialog, RoundedCornerShape(TellyDimens.RadiusDialog))
@@ -224,12 +243,12 @@ private fun ModeDialogView(d: ModeDialog) {
         ) {
             Text(stringResource(R.string.settings_tv_mode), color = TellyColors.Text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                ModeCard(TvMode.FULL, d.focused == TvMode.FULL, current = true, Modifier.weight(1f))
-                ModeCard(TvMode.SIMPLE, d.focused == TvMode.SIMPLE, current = false, Modifier.weight(1f))
+                ModeCard(TvMode.FULL, d.focused == TvMode.FULL, current = true, Modifier.weight(1f), onMode)
+                ModeCard(TvMode.SIMPLE, d.focused == TvMode.SIMPLE, current = false, Modifier.weight(1f), onMode)
             }
             Text(
-                stringResource(if (d.confirming) R.string.mode_confirm else R.string.mode_note),
-                color = if (d.confirming) TellyColors.Gold else TellyColors.Muted, fontSize = 18.sp,
+                stringResource(when { d.failed -> R.string.mode_failed; d.confirming -> R.string.mode_confirm; else -> R.string.mode_note }),
+                color = when { d.failed -> TellyColors.Alert; d.confirming -> TellyColors.Gold; else -> TellyColors.Muted }, fontSize = 18.sp,
             )
         }
         Row(
@@ -243,13 +262,14 @@ private fun ModeDialogView(d: ModeDialog) {
 }
 
 @Composable
-private fun ModeCard(mode: TvMode, focused: Boolean, current: Boolean, modifier: Modifier) {
+private fun ModeCard(mode: TvMode, focused: Boolean, current: Boolean, modifier: Modifier, onMode: (TvMode) -> Unit) {
     val ink = if (focused) TellyColors.TextOnFocus else TellyColors.Text
     val muted = if (focused) TellyColors.TextOnFocusMuted else TellyColors.Muted
     Column(
         modifier.scale(if (focused) TellyDimens.FocusScale else 1f)
             .background(if (focused) TellyColors.Text else TellyColors.Card, RoundedCornerShape(20.dp))
             .then(if (focused) Modifier else Modifier.border(1.dp, TellyColors.Line, RoundedCornerShape(20.dp)))
+            .semantics { role = Role.Button; this.selected = focused; onClick { onMode(mode); true } }
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -292,5 +312,35 @@ private fun KeyHint(key: String, what: String) {
         Text(key, color = TellyColors.Text, fontSize = captionSize(), fontWeight = FontWeight.Bold,
             modifier = Modifier.background(TellyColors.Line, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp))
         Text(what, color = TellyColors.Muted, fontSize = captionSize())
+    }
+}
+
+/**
+ * The D2 mark (handover assets/telly-mark.svg, the dark-panel version), drawn rather than shipped as a
+ * picture so it stays sharp. It does not mirror in Arabic.
+ */
+@Composable
+private fun TellyMark(modifier: Modifier = Modifier) {
+    val label = stringResource(R.string.telly_mark)
+    Canvas(modifier.size(40.dp).semantics { contentDescription = label }) {
+        val u = size.width / 64f
+        fun o(x: Float, y: Float) = Offset(x * u, y * u)
+        val panel = TellyColors.Line
+        val gold = TellyColors.Gold
+        drawLine(panel, o(24f, 16f), o(11f, 5.5f), strokeWidth = 3.8f * u, cap = StrokeCap.Round)
+        drawLine(panel, o(41f, 16f), o(53f, 3.5f), strokeWidth = 3.8f * u, cap = StrokeCap.Round)
+        drawCircle(gold, 3.4f * u, o(10.5f, 5f))
+        drawCircle(gold, 3.4f * u, o(53.5f, 3f))
+        drawRoundRect(panel, o(4f, 14f), Size(56f * u, 42f * u), CornerRadius(17f * u))
+        drawCircle(gold, 3.8f * u, o(22.5f, 30f))
+        drawCircle(gold, 3.8f * u, o(41.5f, 30f))
+        val smile = Path().apply {
+            moveTo(20.5f * u, 37.5f * u); lineTo(43.5f * u, 37.5f * u)
+            quadraticTo(43.5f * u, 50.5f * u, 32f * u, 50.5f * u)
+            quadraticTo(20.5f * u, 50.5f * u, 20.5f * u, 37.5f * u); close()
+        }
+        drawPath(smile, gold)
+        drawRoundRect(panel, o(15f, 57f), Size(10f * u, 4.5f * u), CornerRadius(2.25f * u))
+        drawRoundRect(panel, o(39f, 57f), Size(10f * u, 4.5f * u), CornerRadius(2.25f * u))
     }
 }

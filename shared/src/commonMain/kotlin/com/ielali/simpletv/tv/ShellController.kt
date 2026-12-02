@@ -15,7 +15,7 @@ enum class ShellFocus { TABS, CONTENT }
 enum class SettingsItem { TV_MODE }
 
 /** The TV mode dialog (board Mode): the focused card, and whether Simple waits for a second OK. */
-data class ModeDialog(val focused: TvMode, val confirming: Boolean = false)
+data class ModeDialog(val focused: TvMode, val confirming: Boolean = false, val failed: Boolean = false)
 
 data class ShellState(
     val tab: Tab = Tab.LIVE,
@@ -42,9 +42,14 @@ class ShellController {
     private val _state = MutableStateFlow(ShellState())
     val state: StateFlow<ShellState> = _state.asStateFlow()
 
-    /** [rtl]: the TV reads right to left, so the arrows mirror along the tab row. */
-    fun onKey(key: RemoteKey?, rtl: Boolean): ShellResult {
+    /**
+     * [rtl]: the TV reads right to left, so the arrows mirror. [repeat]: the key is held and this is
+     * an auto-repeat; only the arrows act on it, so holding OK cannot pass the Simple confirmation
+     * and holding BACK cannot run all the way out of Telly.
+     */
+    fun onKey(key: RemoteKey?, rtl: Boolean, repeat: Boolean = false): ShellResult {
         val s = _state.value
+        if (repeat && key !in ARROWS) return if (key == null) NOT_HANDLED else ShellResult(onKeyDryRun(key, s))
         s.modeDialog?.let { return onDialogKey(key, it, rtl) }
         return when (s.focus) {
             ShellFocus.TABS -> onTabKey(key, s, rtl)
@@ -105,6 +110,37 @@ class ShellController {
         }
     }
 
+    /** Whether [key] is one the shell would take, without acting on it (for a held key's repeats). */
+    private fun onKeyDryRun(key: RemoteKey, s: ShellState): Boolean =
+        s.modeDialog != null || key in setOf(RemoteKey.OK, RemoteKey.BACK, RemoteKey.ESCAPE)
+
+    /** Full mode opens again (after Simple mode): on Live TV, the tab row focused, no dialog. */
+    fun reset() { _state.value = ShellState() }
+
+    /** The switch to Simple did not save: the dialog comes back on Simple, saying so. */
+    fun switchFailed() {
+        _state.value = _state.value.copy(modeDialog = ModeDialog(TvMode.SIMPLE, failed = true))
+    }
+
+    // Touch and accessibility actions (ADR-035): what a tap, or TalkBack's activate, does.
+
+    /** Opens [tab]; focus stays on the tab row, as after moving to it with the arrows. */
+    fun selectTab(tab: Tab) { if (_state.value.modeDialog == null) move(tab) }
+
+    /** Opens a Settings row: in M3, the TV mode dialog. */
+    fun openSettingsItem(item: SettingsItem) {
+        if (item == SettingsItem.TV_MODE) {
+            _state.value = ShellState(tab = Tab.SETTINGS, focus = ShellFocus.CONTENT, modeDialog = ModeDialog(TvMode.FULL))
+        }
+    }
+
+    /** A mode card chosen directly: Full closes the dialog, Simple asks for the same confirmation. */
+    fun chooseMode(mode: TvMode): ShellResult {
+        val d = _state.value.modeDialog ?: return NOT_HANDLED
+        _state.value = _state.value.copy(modeDialog = d.copy(focused = mode, confirming = mode == TvMode.SIMPLE && d.confirming, failed = false))
+        return onKey(RemoteKey.OK, rtl = false)
+    }
+
     private fun move(tab: Tab) {
         _state.value = _state.value.copy(tab = tab, focus = ShellFocus.TABS)
     }
@@ -113,6 +149,7 @@ class ShellController {
     private fun hasContent(tab: Tab) = tab == Tab.SETTINGS
 
     private companion object {
+        val ARROWS = setOf(RemoteKey.UP, RemoteKey.DOWN, RemoteKey.LEFT, RemoteKey.RIGHT)
         val HANDLED = ShellResult(true)
         val NOT_HANDLED = ShellResult(false)
     }
