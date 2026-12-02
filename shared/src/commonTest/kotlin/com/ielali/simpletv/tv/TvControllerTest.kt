@@ -72,6 +72,28 @@ class TvControllerTest {
     }
 
     @Test
+    fun `in Full mode a youtube-app channel never opens the YouTube app`() = runTest {
+        val r = rig(settings = appMode.copy(mode = com.ielali.simpletv.data.TvMode.FULL), last = 2)
+        assertFalse(r.controller.usesExternalPlayer(r.controller.current.value))
+        assertFalse(r.controller.isExternalFront())
+        r.controller.onAppVisible(true)
+        r.controller.onAppVisible(false)
+        assertTrue(r.launcher.opened.isEmpty())
+        assertEquals(0, r.launcher.broughtToFront)
+    }
+
+    @Test
+    fun `switching to Full mode closes Simple mode's channel list`() = runTest {
+        val r = rig(last = 1)
+        r.controller.onAppVisible(true)
+        r.controller.openList()
+        assertTrue(r.controller.isListOpen())
+        r.settings.value = r.settings.value.copy(mode = com.ielali.simpletv.data.TvMode.FULL)
+        runCurrent()
+        assertFalse(r.controller.isListOpen())
+    }
+
+    @Test
     fun `restores the last channel silently`() = runTest {
         val r = rig(last = 3)
         assertEquals(3, r.controller.current.value?.number)

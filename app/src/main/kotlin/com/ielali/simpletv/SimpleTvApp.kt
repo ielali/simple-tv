@@ -56,6 +56,10 @@ class SimpleTvApp : Application() {
     lateinit var guard: Guard
         private set
 
+    /** Switches between Simple and Full mode (ADR-033). */
+    lateinit var modes: com.ielali.simpletv.data.ModeSwitcher
+        private set
+
     /** The TV's channel state; app-scoped so it keeps working while the YouTube app is in front. */
     lateinit var tv: TvController
         private set
@@ -137,6 +141,15 @@ class SimpleTvApp : Application() {
     /** After "Replace" staged an import: true when Telly restarts now (its screen is in front). */
     fun restartForRestore(): Boolean = resumed?.get()?.let(restarter::request) ?: false
 
+    /**
+     * Starts the setup page's server if it is not running. Simple mode needs it (S6); until M7 adds
+     * the switch to turn it off, it is always on and this only starts it once.
+     */
+    fun ensurePageServer(): Boolean = runCatching {
+        val server = configServer ?: ConfigServer(this, page).also { configServer = it }
+        server.start()
+    }.getOrElse { Log.e("SimpleTvPage", "Could not start the page", it); false }
+
     override fun onCreate() {
         super.onCreate()
         // An import staged before this start goes in place first, before any store reads its file.
@@ -172,8 +185,13 @@ class SimpleTvApp : Application() {
         guard = YieldingGuard(GuardFactory.create(this)) {
             BootTakeover.yieldsToRelease(packageName) { pkg -> runCatching { packageManager.getPackageInfo(pkg, 0) }.isSuccess }
         }
-        guard.ensureEnabledIfWanted(settings.current().guardEnabled)
-        tv = TvController(appScope, channels.channels, settings.settings, ExternalPlayer(this), PrefsLastChannelStore(this), GuardState,
+        val external = ExternalPlayer(this)
+        modes = com.ielali.simpletv.data.ModeSwitcher(
+            com.ielali.simpletv.boot.AndroidModeEffects(this, settings, guard, serverOn = ::ensurePageServer, bringForward = external::bringAppToFront)
+        )
+        // The home screen offer and the guard follow the saved mode (a switch cut short, a restored backup).
+        modes.reconcile(settings.current())
+        tv = TvController(appScope, channels.channels, settings.settings, external, PrefsLastChannelStore(this), GuardState,
             clock = System::currentTimeMillis)
         secrets = SecretsStore(this)
         loader = ProviderLoader(HttpFetcher())
@@ -201,7 +219,7 @@ class SimpleTvApp : Application() {
         logos = com.ielali.simpletv.data.LogoService(this, appScope, channels, guide, secrets, ytSuggestions, HttpFetcher(readTimeoutMs = 15_000))
         logos.start()
         catalog.startScheduler()
-        configServer = ConfigServer(this, page).also { it.start() }
+        ensurePageServer()
         // Without the lock some Wi-Fi drivers drop multicast, and questions never arrive.
         multicastLock = runCatching {
             (getSystemService(Context.WIFI_SERVICE) as WifiManager).createMulticastLock("telly-name").apply { setReferenceCounted(false); acquire() }

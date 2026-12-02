@@ -117,6 +117,12 @@ class TvController(
         }
         scope.launch { channelList.collect { reconcile(it.sorted()) } }
         // Switching the YouTube mode on the config page re-applies the current channel.
+        // Leaving Simple mode closes its channel list, so nothing previews behind Full mode's screen.
+        scope.launch {
+            settings.map { it.mode }.distinctUntilChanged().drop(1).collect { m ->
+                if (m != com.ielali.simpletv.data.TvMode.SIMPLE) closeList()
+            }
+        }
         scope.launch {
             settings.map { it.youtubePlayback }.distinctUntilChanged().drop(1).collect {
                 _current.value?.let { ch -> switchTo(ch, launch = _appVisible.value || isExternalFront()) }
@@ -125,7 +131,9 @@ class TvController(
     }
 
     fun usesExternalPlayer(channel: Channel?): Boolean =
-        channel?.type == SourceType.YOUTUBE &&
+        // Only Simple mode hands channels to the YouTube app; Full mode never opens it by itself.
+        settings.value.mode == com.ielali.simpletv.data.TvMode.SIMPLE &&
+            channel?.type == SourceType.YOUTUBE &&
             settings.value.youtubePlayback == YouTubePlayback.YOUTUBE_APP &&
             !_externalUnavailable.value &&
             // Playlist channels always play inside Simple TV, where the remote can move through them (ADR-023).

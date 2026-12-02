@@ -16,6 +16,9 @@ import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.util.UnstableApi
 import com.ielali.simpletv.guard.KeyLog
 import com.ielali.simpletv.guard.KeyLogEntry
+import com.ielali.simpletv.config.NetworkAddress
+import com.ielali.simpletv.data.TvMode
+import com.ielali.simpletv.tv.FullModeScreen
 import com.ielali.simpletv.tv.LocaleSupport
 import com.ielali.simpletv.tv.PlayerScreen
 import com.ielali.simpletv.tv.RemoteKeys
@@ -23,12 +26,16 @@ import com.ielali.simpletv.tv.TvViewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 @UnstableApi
 class MainActivity : ComponentActivity() {
 
     private val vm: TvViewModel by viewModels()
+
+    private fun app() = application as SimpleTvApp
 
     /** The TV language from the config page applies to this screen without touching the system language. */
     override fun attachBaseContext(newBase: Context) {
@@ -44,9 +51,24 @@ class MainActivity : ComponentActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
+        val app = application as SimpleTvApp
+        val mode = app.settings.settings.map { it.mode }.distinctUntilChanged()
+            .stateIn(lifecycleScope, SharingStarted.Eagerly, app.settings.current().mode)
+        // Only Simple mode's screen counts as visible to the channel controller: in Full mode it must not
+        // reopen a YouTube channel in the YouTube app over Full mode's screen.
+        lifecycleScope.launch {
+            mode.drop(1).collect { m ->
+                if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) vm.controller.onAppVisible(m == TvMode.SIMPLE)
+            }
+        }
         setContent {
-            val state by vm.uiState.collectAsStateWithLifecycle()
-            PlayerScreen(state = state, vm = vm)
+            val tvMode by mode.collectAsStateWithLifecycle()
+            if (tvMode == TvMode.FULL) {
+                FullModeScreen(NetworkAddress.lanIp()?.let(app.page::url))
+            } else {
+                val state by vm.uiState.collectAsStateWithLifecycle()
+                PlayerScreen(state = state, vm = vm)
+            }
         }
         // Language changed on the config page: rebuild the screen in the new language. The view model,
         // and with it the playing channel, survives the recreation.
@@ -60,6 +82,8 @@ class MainActivity : ComponentActivity() {
     /** Every remote key comes through here first so nothing in the view tree can steal focus. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // Telly's own name for the key (RemoteKeys); the code still finds a caregiver's button.
+        // Full mode's screens come in later slices; until then every key is the system's (F5).
+        if ((application as SimpleTvApp).settings.current().mode == TvMode.FULL) return super.dispatchKeyEvent(event)
         val key = RemoteKeys.of(event.keyCode)
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             val handled = vm.handles(key, event.keyCode)
@@ -79,7 +103,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        vm.controller.onAppVisible(true)
+        vm.controller.onAppVisible(app().settings.current().mode == TvMode.SIMPLE)
     }
 
     override fun onStop() {

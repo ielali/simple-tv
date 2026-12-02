@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import com.ielali.simpletv.MainActivity
 import com.ielali.simpletv.SimpleTvApp
+import com.ielali.simpletv.data.ModeRules
 
 /**
  * Brings the TV up after the box boots, and after Simple TV is updated (installing stops the app, and
@@ -22,7 +23,10 @@ class BootReceiver : BroadcastReceiver() {
         if (intent.action !in ACTIONS) return
         if (!BootTakeover.shouldStart(context.packageName) { isInstalled(context, it) }) return
         val app = context.applicationContext as SimpleTvApp
-        app.guard.ensureEnabledIfWanted(app.settings.current().guardEnabled)
+        val s = app.settings.current()
+        // Full mode is an ordinary app (F5): it does not come up by itself.
+        if (!ModeRules.startsAtBoot(s.mode)) return
+        app.guard.ensureEnabledIfWanted(ModeRules.guardWanted(s))
         context.startActivity(
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )

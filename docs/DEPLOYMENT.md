@@ -228,8 +228,9 @@ build) from any browser on the same network. Save writes `channels.json` on the 
 
 ## Making it the only thing the viewer sees
 
-1. **Launcher**: the app declares the HOME category. On boxes that allow a custom launcher, press HOME
-   and choose Telly "Always". Google TV devices may not offer this.
+1. **Launcher**: in Simple mode the app offers itself as a home screen (the `HomeEntry` alias; Full
+   mode turns it off). On boxes that allow a custom launcher, press HOME and choose Telly "Always".
+   Google TV devices may not offer this.
 2. **Boot**: `BootReceiver` starts the app after boot. Android 10+ may block background activity
    starts; being the HOME app avoids that.
 3. **Soft kiosk (default)**: the home guard above. No reset, keeps the Google account.

@@ -10,6 +10,7 @@ import com.ielali.simpletv.guard.Guard
 class GuardRouteContext(
     val guard: Guard,
     val settings: () -> AppSettings,
-    val saveSettings: suspend (AppSettings) -> AppSettings,
+    /** Reads, changes and writes settings in one step, so a mode switch meanwhile is not undone. */
+    val updateSettings: suspend ((AppSettings) -> AppSettings) -> AppSettings,
     val clock: () -> Long = System::currentTimeMillis,
 )

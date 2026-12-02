@@ -12,6 +12,8 @@ import com.ielali.simpletv.data.PreviewSessions
 import com.ielali.simpletv.data.ProviderImport
 import com.ielali.simpletv.data.ProviderLoader
 import com.ielali.simpletv.data.SettingsMerge
+import com.ielali.simpletv.data.ModeRules
+import com.ielali.simpletv.data.TvMode
 import com.ielali.simpletv.data.playsOnSimpleTv
 import com.ielali.simpletv.guard.KeyLog
 import io.ktor.http.ContentType
@@ -132,6 +134,16 @@ class ConfigServer(
     data class Done(val ok: Boolean = true)
 
     @Serializable
+    data class ModeRequest(val mode: String = "")
+
+    /** The TV's mode; after a switch, whether the home screen and the guard followed it. */
+    @Serializable
+    data class ModeView(
+        val mode: String, val guardAvailable: Boolean,
+        val homeOk: Boolean = true, val guardOk: Boolean = true, val serverOk: Boolean = true,
+    )
+
+    @Serializable
     data class Status(
         val appVersion: String,
         val channelCount: Int,
@@ -224,8 +236,9 @@ class ConfigServer(
         )
     }
 
-    fun start() {
-        if (engine != null) return
+    /** Starts the page; false when it could not listen (the port is taken), so a later call tries again. */
+    fun start(): Boolean {
+        if (engine != null) return true
         engine = embeddedServer(CIO, port = page.port, host = "0.0.0.0") {
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }) }
             routing {
@@ -245,17 +258,36 @@ class ConfigServer(
                 }
                 get("/api/settings") { call.respond(settingsRepo.current()) }
                 put("/api/settings") {
-                    val before = settingsRepo.current()
-                    val saved = settingsRepo.replace(SettingsMerge.merge(before, call.receive<JsonObject>()))
-                    if (saved.guardEnabled != before.guardEnabled) guard.apply(saved.guardEnabled)
+                    val patch = call.receive<JsonObject>()
+                    // One locked step: a mode switch meanwhile keeps its mode (SettingsMerge never takes one).
+                    var before = settingsRepo.current()
+                    val saved = settingsRepo.update { now -> before = now; SettingsMerge.merge(now, patch) }
+                    // In Full mode the choice is kept for the next switch to Simple, and the guard stays off (F5).
+                    if (saved.guardEnabled != before.guardEnabled) app.modes.syncGuard()
                     if (saved.hideAdult != before.hideAdult || saved.ratingCountry != before.ratingCountry) {
                         app.appScope.launch { app.meta.checkChannels() }
                     }
                     call.respond(saved)
                 }
+                // Simple or Full (ADR-033). Only here, so the guard and the home screen always move with it.
+                get("/api/mode") { call.respond(ModeView(settingsRepo.current().mode.name, guard.available)) }
+                put("/api/mode") {
+                    val target = runCatching { call.receive<ModeRequest>().mode }.getOrNull()
+                        ?.let { name -> TvMode.entries.firstOrNull { it.name == name } }
+                    if (target == null) {
+                        call.respond(HttpStatusCode.BadRequest, ErrorBody("Choose Simple or Full."))
+                        return@put
+                    }
+                    val r = app.modes.switchTo(target)
+                    if (!r.saved) {
+                        call.respond(HttpStatusCode.InternalServerError, ErrorBody("The TV could not save the mode. Try again."))
+                        return@put
+                    }
+                    call.respond(ModeView(r.mode.name, guard.available, homeOk = r.homeOk, guardOk = r.guardOk, serverOk = r.serverOk))
+                }
                 // The guard's routes are the flavour's (ADR-033, S7): all of them in sideload, only
                 // GET /api/guard, saying it is not available, in play.
-                with(GuardRoutes) { install(GuardRouteContext(guard, settingsRepo::current, settingsRepo::replace)) }
+                with(GuardRoutes) { install(GuardRouteContext(guard, settingsRepo::current, settingsRepo::update)) }
                 get("/api/keys") { call.respond(keyRows()) }
                 // "Erase Simple TV" (ADR-024): signs out of YouTube, deletes everything Simple TV keeps on the
                 // box, then restarts the app so nothing in memory writes it back. The PIN guards this route.
@@ -312,10 +344,11 @@ class ConfigServer(
                 with(preview) { install() }
                 with(backup) { install() }
             }
-        }.also {
-            runCatching { it.start(wait = false) }
-                .onFailure { e -> Log.e(TAG, "Config server failed to start on port ${page.port}", e) }
         }
+        val started = runCatching { engine?.start(wait = false) }
+            .onFailure { e -> Log.e(TAG, "Config server failed to start on port ${page.port}", e) }
+            .isSuccess
+        if (!started) { engine = null; return false }
         // The TV always wins: a preview ends the moment the TV's player needs its subscription.
         tvWatch = app.appScope.launch {
             // Letting go of the provider closes sockets, so that part runs off the main thread. Every few
@@ -332,6 +365,7 @@ class ConfigServer(
             }
         }
         Log.i(TAG, "Config server listening on ${NetworkAddress.configUrl(page)}")
+        return true
     }
 
     private fun Route.authRoutes() {
