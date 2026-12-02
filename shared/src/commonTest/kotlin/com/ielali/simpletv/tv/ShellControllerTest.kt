@@ -212,4 +212,23 @@ class ShellControllerTest {
         assertEquals(ShellResult(true), c.chooseMode(TvMode.FULL))
         assertNull(c.state.value.modeDialog)
     }
+
+    @Test
+    fun `volume, mute and power reach the system from Settings and from the dialog (A1)`() {
+        val c = shell()
+        repeat(5) { c.press(RemoteKey.RIGHT) }
+        c.press(RemoteKey.DOWN)
+        assertFalse(c.onKey(null, rtl = false).handled)
+        c.press(RemoteKey.OK)
+        assertFalse(c.onKey(null, rtl = false).handled)
+        assertFalse(c.onKey(null, rtl = false, repeat = true).handled)
+    }
+
+    @Test
+    fun `pressing toward Simple again keeps its confirmation`() {
+        val c = shell()
+        c.openModeDialog()
+        c.press(RemoteKey.RIGHT, RemoteKey.OK, RemoteKey.RIGHT)
+        assertEquals(ModeDialog(focused = TvMode.SIMPLE, confirming = true), c.state.value.modeDialog)
+    }
 }

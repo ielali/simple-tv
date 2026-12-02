@@ -95,8 +95,9 @@ class ShellController {
         val toFull = if (rtl) RemoteKey.RIGHT else RemoteKey.LEFT
         return when (key) {
             null -> NOT_HANDLED
-            toSimple -> { _state.value = s.copy(modeDialog = ModeDialog(TvMode.SIMPLE)); HANDLED }
-            toFull -> { _state.value = s.copy(modeDialog = ModeDialog(TvMode.FULL)); HANDLED }
+            // Pressing toward the card already focused changes nothing (a Simple confirmation stays).
+            toSimple -> { if (d.focused != TvMode.SIMPLE) _state.value = s.copy(modeDialog = ModeDialog(TvMode.SIMPLE)); HANDLED }
+            toFull -> { if (d.focused != TvMode.FULL) _state.value = s.copy(modeDialog = ModeDialog(TvMode.FULL)); HANDLED }
             RemoteKey.OK -> when {
                 d.focused == TvMode.FULL -> { _state.value = s.copy(modeDialog = null); HANDLED }
                 !d.confirming -> { _state.value = s.copy(modeDialog = d.copy(confirming = true)); HANDLED }

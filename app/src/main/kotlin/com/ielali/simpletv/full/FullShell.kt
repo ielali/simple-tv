@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -104,11 +106,11 @@ fun FullShell(
  * one is slate; nothing else is drawn. No rings.
  */
 @Composable
-private fun TellySurface(
+internal fun TellySurface(
     focused: Boolean,
+    modifier: Modifier = Modifier,
     selected: Boolean = false,
     shape: RoundedCornerShape = RoundedCornerShape(999.dp),
-    modifier: Modifier = Modifier,
     content: @Composable (Color) -> Unit,
 ) {
     val fill = when {
@@ -242,9 +244,10 @@ private fun ModeDialogView(d: ModeDialog, onMode: (TvMode) -> Unit) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(stringResource(R.string.settings_tv_mode), color = TellyColors.Text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                ModeCard(TvMode.FULL, d.focused == TvMode.FULL, current = true, Modifier.weight(1f), onMode)
-                ModeCard(TvMode.SIMPLE, d.focused == TvMode.SIMPLE, current = false, Modifier.weight(1f), onMode)
+            // Both cards as tall as the taller one, as the board's row stretches them.
+            Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                ModeCard(TvMode.FULL, d.focused == TvMode.FULL, current = true, Modifier.weight(1f).fillMaxHeight(), onMode)
+                ModeCard(TvMode.SIMPLE, d.focused == TvMode.SIMPLE, current = false, Modifier.weight(1f).fillMaxHeight(), onMode)
             }
             Text(
                 stringResource(when { d.failed -> R.string.mode_failed; d.confirming -> R.string.mode_confirm; else -> R.string.mode_note }),
