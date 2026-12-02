@@ -1,0 +1,89 @@
+package com.ielali.simpletv.data.db
+
+import com.ielali.simpletv.data.Catalog
+import com.ielali.simpletv.data.CatalogItem
+import com.ielali.simpletv.data.CatalogQuery
+import com.ielali.simpletv.data.CatalogSort
+import com.ielali.simpletv.data.CatalogType
+import com.ielali.simpletv.data.Channel
+import com.ielali.simpletv.data.FilmMeta
+import com.ielali.simpletv.data.PlaylistSpec
+
+/**
+ * The page's and the film channels' catalog questions, answered from the database (ADR-038) with the
+ * same answers CatalogQuery and PlaylistQueue give for a whole catalog in memory. SQL picks the rows a
+ * question can concern; the existing Kotlin rules then run on just those, so the rules live in one place.
+ */
+class CatalogStore(private val dao: CatalogDao) {
+
+    suspend fun isLoaded(provider: String): Boolean = dao.info(provider) != null
+
+    /** As CatalogQuery.categories; null when the catalog was never loaded. */
+    suspend fun categories(provider: String, type: CatalogType): List<CatalogQuery.Category>? {
+        if (!isLoaded(provider)) return null
+        return CatalogQuery.fromCounts(dao.categories(provider, type).associate { it.grp to it.count })
+    }
+
+    /** As CatalogQuery.items over the whole catalog. */
+    suspend fun items(
+        provider: String,
+        type: CatalogType,
+        category: String?,
+        q: String?,
+        offset: Int,
+        limit: Int,
+        lineup: List<Channel>,
+        details: (CatalogItem) -> FilmMeta? = { null },
+        country: String = "",
+        minYear: Int? = null,
+        maxYear: Int? = null,
+        sort: CatalogSort.Key? = null,
+        certOrder: (CatalogItem, FilmMeta?) -> Int? = { _, _ -> null },
+    ): CatalogQuery.Page {
+        val filter = CatalogFilter(type, group = category, words = CatalogQuery.words(q))
+        val order = sqlOrder(sort)
+        if (order != null && minYear == null && maxYear == null) {
+            // Nothing to work out from film details: SQL counts, sorts and pages.
+            val (total, page) = dao.page(provider, filter, offset, limit.coerceIn(1, CatalogQuery.MAX_LIMIT), order)
+            val inLineup = CatalogQuery.lineupNumbers(lineup, provider)
+            return CatalogQuery.Page(total = total, offset = page.first, items = page.second.map { CatalogQuery.view(it, inLineup, details(it), country) })
+        }
+        // Years, scores and ratings can come from film details the TV fetched (MetadataService, kept
+        // as JSON), so those sorts and the year range still run in Kotlin over the matching rows.
+        val rows = dao.find(provider, filter)
+        return CatalogQuery.items(
+            Catalog(provider, 0, "", rows), type, category, q, offset, limit, lineup, provider,
+            details, country, minYear, maxYear, sort, certOrder,
+        )
+    }
+
+    private fun sqlOrder(sort: CatalogSort.Key?): CatalogOrder? = when (sort) {
+        null -> CatalogOrder.PROVIDER
+        CatalogSort.Key.NAME -> CatalogOrder.NAME
+        CatalogSort.Key.ADDED -> CatalogOrder.ADDED
+        else -> null
+    }
+
+    /**
+     * The films a film channel can draw from, with their addresses, as a catalog PlaylistQueue reads
+     * as it read the whole one; null when the catalog was never loaded.
+     */
+    suspend fun filmsFor(spec: PlaylistSpec, withSources: Boolean = true): Catalog? {
+        val info = dao.info(spec.providerId) ?: return null
+        val filter = if (spec.titles.isNotEmpty()) {
+            CatalogFilter(CatalogType.FILM, ids = spec.titles.toSet())
+        } else {
+            CatalogFilter(CatalogType.FILM, groups = spec.categories.toSet())
+        }
+        val items = if (withSources) dao.findPlayable(spec.providerId, filter) else dao.find(spec.providerId, filter)
+        return Catalog(info.provider, info.loadedAt, info.source, items, info.guideUrl)
+    }
+
+    /** Live channels of [provider] with one of [ids] or in one of [groups], with addresses, in the provider's order. */
+    suspend fun live(provider: String, ids: Set<String>, groups: Set<String>): List<CatalogItem> =
+        dao.findPlayable(provider, CatalogFilter(CatalogType.LIVE, groups = groups, ids = ids))
+
+    suspend fun item(provider: String, type: CatalogType, id: String): CatalogItem? = dao.item(provider, type, id)
+
+    suspend fun liveIds(provider: String): Set<String>? = if (isLoaded(provider)) dao.liveIds(provider).toHashSet() else null
+}

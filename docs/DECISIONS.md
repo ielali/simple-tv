@@ -376,6 +376,9 @@ own, read like the other XMLTV guides and matched by the streams' `epg_channel_i
 whose short guide is empty. Channels loaded through the provider's playlist get their stream id
 from the end of their address for the short guide.
 
+Update (M2, ADR-038): guides are kept in the cache database for every channel, from an hour ago to
+24 hours ahead; a guide too big for the TV keeps only My channels' programmes.
+
 ## ADR-021 YouTube suggestions from subscriptions only
 
 Context: The caregiver asked for YouTube suggestions based on watch history and the home page.
@@ -1053,7 +1056,7 @@ Decision:
   measured yet; backlog item 0 measures it on the Kogan and M2 waits for that number. The guide
   keeps every channel for the next 24 hours, replacing ADR-020's window of the lineup's channels
   for 36 hours; if a large guide is too much for the Kogan, it falls back to My channels plus the
-  category being browsed. Small files (lineup, subscriptions, settings) stay JSON.
+  category being browsed. Small files (lineup, subscriptions, settings) stay JSON. Done in M2 (ADR-038), whose fallback is My channels only.
 - **Parental**: adult categories are recognised by name and hidden by default in Full mode; the PIN
   shows them for the session, and the web page can hide or show any category. Film rating rules stay
   as they are. Simple mode plays only My channels, so it needs nothing new.
@@ -1406,3 +1409,69 @@ Applying an import (replace everything, after a summary, #4 Q4) is slice 4's job
 - **Declined:** encrypting the page's traffic for the upload. Plain HTTP on the home network is the
   page's trust model (ADR-015): the PIN and the subscription forms already travel the same way, and
   the backup itself is sealed.
+
+## ADR-038 Catalogs and the guide in SQLite
+
+Context: M2 (#5). Full mode searches and pages subscriptions of 10,000+ live channels and 70,000+
+films, and its guide needs every channel, not just My channels. The Kogan measured the JSON catalog
+in #20: 22 MB for three subscriptions, downloaded in about 1.5 minutes, and a page search over 71,215
+films in 0.5 s, because each catalog was held whole in memory. That memory, and a guide of about half
+a million programmes, do not fit a 256 MB app. The database has to work on iOS and tvOS too (ADR-035).
+
+Decision:
+- **Engine:** Room 2.8 with its bundled SQLite (`androidx.sqlite:sqlite-bundled`), in `:shared`, so
+  Android, iOS and tvOS run the same SQLite. Room 2.8.5 is the first with tvOS builds; it needs
+  Kotlin 2.2, so Kotlin moved to 2.2.21 and the Android Gradle Plugin to 8.11.1 (whose lint reads
+  Kotlin 2.2). The release APK grew from 13.4 to 18.7 MB, about 1.3 MB of SQLite per ABI.
+- **Only caches** live in the database (`TellyDatabase`, file `telly.db` in Android's no-backup
+  directory or Apple's caches directory): catalogs, episodes, guide channels and programmes. Lineup,
+  subscriptions, settings, secrets, resume points, refresh history (`catalog/status.json`), guide
+  source status (`guide/sources.json`) and manual guide matches (`guide/overrides.json`, in the
+  backup) stay JSON. The database is never in the backup (ADR-037).
+- **Schema policy:** the schema is exported to `shared/schemas/` and reviewed with each change. A new
+  version drops the database and starts again (`fallbackToDestructiveMigration`); nothing is
+  migrated, since everything in it can be downloaded again.
+- **Catalogs:** each refresh replaces a subscription's rows in one transaction. Items are keyed by
+  their position in the provider's list (one id can be listed twice), and a lookup by id takes the
+  first, as before. Stream addresses and headers are in their own table (`item_source`), which only
+  playback and adding channels read; the page's views never do.
+- **Search** keeps the page's matching (every word, anywhere in the name or category, any case,
+  Arabic included). A search key is lower-cased in Kotlin and stored, and SQL compares it with
+  `instr`: SQLite's own case rules are ASCII-only. No index serves "anywhere"; plan Q4 keeps it until
+  the Kogan shows it is slow, then FTS4 (which matches word starts only).
+- **Answers stay the same:** `CatalogStore` picks rows in SQL and runs `CatalogQuery`'s and
+  `PlaylistQueue`'s Kotlin rules on them. Unsorted lists and the name and date-added sorts count,
+  sort and page in SQL in one read transaction. Sorts that use fetched film details (year, score,
+  rating) and year ranges still read the matching rows of that request, until the details move into
+  the database (backlog, Later). Parity tests compare every category, search, sort, page and year
+  range with the in-memory code.
+- **Moving over (plan Q1):** at the first start after the update, each `catalog_*.json` and episode
+  file is read in once and deleted, so film and series channels play at once (S8). Episode files are
+  matched to the series ids the TV knows. Every start drops what is cached for subscriptions that are
+  gone, unless a restore is unfinished.
+- **The guide:** XMLTV guides are streamed into the database for every channel from an hour ago to 24
+  hours ahead (`GuidePlan.window`), replacing ADR-020's lineup channels for 36 hours. A guide is
+  written under a staging key in short batches and swapped in by one short transaction, so the TV
+  shows the previous guide until the new one is whole and the database's writer is never held for a
+  download. Sources and their order are ADR-020's.
+- **Too big (plan Q2):** a guide over 1.5 million programmes, or 3 minutes of reading, is read again
+  keeping only My channels' programmes (by guide id, name, or a manual match), and the page's guide
+  card says so. There is no setting; the Kogan's numbers tune the limits. This replaces ADR-033's
+  "My channels plus the category being browsed", which needs the guide screen (M6).
+- **Now and next for My channels** (banner, channel list, page) read programme lists held in memory,
+  loaded from the database for My channels' matched guide channels: the TV screen's state is built
+  without suspending, so it cannot query per call. `GuidePlan.nowNext` holds which list is used, as
+  before M2. SQL now/next (`GuideDao.now/next`, tested against `NowNext.of`) is for M6's guide.
+- **Provider short guides** (Xtream `get_short_epg`) are stored too, keyed by lineup channel and by
+  the server, account and stream they came from, so they show at once after a restart but never
+  after a subscription moves.
+- **After the update (plan Q3):** the old guide files are deleted and the database fills at the next
+  refresh (within 12 hours, or "Update the guide now"). Meanwhile Xtream channels, and channels
+  matched by hand, show the provider's short guide.
+- **Guide screen window (plan Q5):** the handover's "2.5 hours, paging" is M6's; M2 stores enough for
+  any window it picks.
+
+Consequences: no catalog is held in memory; a cold page or TV screen reads only what it shows. A
+guide refresh writes for as long as it downloads, in short batches. On the emulator, 5,050 films
+moved from JSON in 0.6 s and 131,300 programmes filled in 13.6 s (31 MB); the Kogan's numbers come
+from its device check.

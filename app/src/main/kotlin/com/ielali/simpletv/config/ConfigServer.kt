@@ -73,7 +73,7 @@ class ConfigServer(
         channels = { app.channels.current().channels },
         catalogChannel = { providerId, itemId ->
             app.providers.find(providerId)?.let { provider ->
-                app.catalogs.catalog(providerId)?.items?.firstOrNull { it.type == CatalogType.LIVE && it.id == itemId }
+                app.catalogs.item(providerId, CatalogType.LIVE, itemId)
                     ?.let { ProviderImport.tryOut(it, provider, "catalog:$providerId:$itemId") }
             }
         },

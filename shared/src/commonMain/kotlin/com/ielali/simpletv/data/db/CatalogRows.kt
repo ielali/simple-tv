@@ -1,0 +1,63 @@
+package com.ielali.simpletv.data.db
+
+import com.ielali.simpletv.data.CatalogItem
+import com.ielali.simpletv.data.CatalogType
+import com.ielali.simpletv.data.Episode
+import com.ielali.simpletv.data.GuideChannel
+import com.ielali.simpletv.data.Programme
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
+
+/** Between the app's models and the database's rows (pure). */
+object CatalogRows {
+    private val json = Json { ignoreUnknownKeys = true }
+    private val headersSerializer = MapSerializer(String.serializer(), String.serializer())
+    private val namesSerializer = ListSerializer(String.serializer())
+
+    /** Keeps a search word from matching across the name and the category. */
+    const val SEPARATOR = '\u0001'
+
+    /** What a search word is looked for in: the name and the category, lower-cased as CatalogQuery does. */
+    fun searchKey(name: String, group: String?): String = name.lowercase() + SEPARATOR + group.orEmpty().lowercase()
+
+    /** A search word as the database compares it with [searchKey]. */
+    fun searchWord(word: String): String = word.lowercase()
+
+    fun row(provider: String, position: Int, item: CatalogItem) = CatalogItemRow(
+        provider = provider, type = item.type, position = position, id = item.id, name = item.name,
+        search = searchKey(item.name, item.group), sortName = item.name.lowercase(), grp = item.group, logo = item.logo, year = item.year,
+        minutes = item.minutes, ext = item.ext, epgId = item.epgId, score = item.score, added = item.added,
+    )
+
+    fun source(provider: String, position: Int, item: CatalogItem) = ItemSourceRow(
+        provider = provider, type = item.type, position = position, url = item.url,
+        headers = item.headers.takeIf { it.isNotEmpty() }?.let { json.encodeToString(headersSerializer, it) },
+    )
+
+    fun headers(source: ItemSourceRow?): Map<String, String> =
+        source?.headers?.let { runCatching { json.decodeFromString(headersSerializer, it) }.getOrNull() }.orEmpty()
+
+    fun episode(provider: String, series: String, position: Int, e: Episode) =
+        EpisodeRow(provider, series, position, e.id, e.season, e.episode, e.title, e.ext, e.minutes)
+
+    fun channel(c: GuideChannel) = GuideChannelRow(c.key, c.id, c.source, json.encodeToString(namesSerializer, c.names), c.icon)
+
+    fun programme(channel: String, p: Programme) = ProgrammeRow(channel = channel, start = p.start, stop = p.stop, title = p.title, desc = p.desc, category = p.category, episode = p.episode)
+
+    internal fun names(raw: String): List<String> = runCatching { json.decodeFromString(namesSerializer, raw) }.getOrDefault(emptyList())
+}
+
+/** The item, with its address when [source] is given. */
+fun CatalogItemRow.toItem(source: ItemSourceRow?): CatalogItem = CatalogItem(
+    id = id, name = name, type = type, group = grp, logo = logo, year = year, minutes = minutes, ext = ext,
+    url = source?.url, headers = CatalogRows.headers(source), epgId = epgId, score = score, added = added,
+)
+
+fun EpisodeRow.toEpisode() = Episode(id, season, episode, title, ext, minutes)
+
+fun GuideChannelRow.toChannel() = GuideChannel(key, id, CatalogRows.names(names), source, icon)
+
+fun ProgrammeRow.toProgramme() = Programme(start, stop, title, desc, category, episode)
+

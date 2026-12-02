@@ -48,14 +48,15 @@ class CatalogService(
         val provider = providers.find(providerId) ?: return null
         if (!running.add(providerId)) return repo.status(providerId)
         try {
-            val old = repo.catalog(providerId)
+            val oldLive = repo.liveIds(providerId)
             return when (val result = withContext(Dispatchers.IO) { loader.loadCatalog(provider, clock()) }) {
                 is ProviderLoader.CatalogResult.Failed -> repo.updateStatus(providerId) {
                     it.record(RefreshRun(clock(), ok = false, message = result.message), null, null)
                 }
                 is ProviderLoader.CatalogResult.Loaded -> {
-                    val diff = CatalogDiff.live(old, result.catalog)
-                    repo.save(result.catalog)
+                    val diff = CatalogDiff.liveFrom(oldLive, result.catalog)
+                    // Deleted while it downloaded: nothing is kept for it.
+                    if (!repo.save(result.catalog) { providers.find(providerId) != null }) return null
                     val current = channels.current()
                     val repaired = LineupRepair.refresh(current.channels, provider, result.catalog)
                     if (repaired != current.channels) channels.replaceAll(current.copy(channels = repaired))
@@ -78,24 +79,24 @@ class CatalogService(
         for (p in providers.current().providers) refresh(p.id)
     }
 
-    /** The cached catalog, downloading it first if this provider was never refreshed. */
-    suspend fun ensureCatalog(providerId: String): Catalog? = repo.catalog(providerId) ?: run {
+    /** Downloads the catalog if this provider was never refreshed; true when one is on the TV. */
+    suspend fun ensureCatalog(providerId: String): Boolean = repo.isLoaded(providerId) || run {
         refresh(providerId)
-        repo.catalog(providerId)
+        repo.isLoaded(providerId)
     }
 
     suspend fun episodes(providerId: String, seriesId: String): List<Episode> {
         repo.episodes(providerId, seriesId)?.let { return it }
         val provider = providers.find(providerId) ?: return emptyList()
-        val ua = repo.catalog(providerId)?.items?.firstOrNull { it.type == CatalogType.SERIES && it.id == seriesId }?.headers?.get("User-Agent")
+        val ua = repo.item(providerId, CatalogType.SERIES, seriesId)?.headers?.get("User-Agent")
         val list = withContext(Dispatchers.IO) { loader.loadEpisodes(provider, seriesId, ua) } ?: return emptyList()
         if (list.isNotEmpty()) repo.saveEpisodes(providerId, seriesId, list)
         return list
     }
 
     suspend fun flags(lineup: List<Channel>): Map<String, String> {
-        val catalogs = lineup.mapNotNull { it.providerId }.distinct().mapNotNull { id -> repo.catalog(id)?.let { id to it } }.toMap()
-        return LineupFlags.compute(lineup, catalogs, _failed.value)
+        val liveIds = lineup.mapNotNull { it.providerId }.distinct().mapNotNull { id -> repo.liveIds(id)?.let { id to it } }.toMap()
+        return LineupFlags.computeFromIds(lineup, liveIds, _failed.value)
     }
 
     private val failedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()

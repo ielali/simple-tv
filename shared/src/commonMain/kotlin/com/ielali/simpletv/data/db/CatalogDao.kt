@@ -1,0 +1,176 @@
+package com.ielali.simpletv.data.db
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.RawQuery
+import androidx.room.RoomRawQuery
+import androidx.room.Transaction
+import com.ielali.simpletv.data.Catalog
+import com.ielali.simpletv.data.CatalogItem
+import com.ielali.simpletv.data.CatalogType
+import com.ielali.simpletv.data.Episode
+
+/** Subscriptions' catalogs and series episodes. */
+@Dao
+abstract class CatalogDao {
+
+    /**
+     * Puts [catalog] in place of everything its provider's catalog held, in one transaction, keeping
+     * the items' order. Should anything fail, the previous catalog stays whole.
+     */
+    @Transaction
+    open suspend fun replace(catalog: Catalog) {
+        val provider = catalog.providerId
+        deleteItems(provider)
+        deleteSources(provider)
+        putInfo(CatalogInfoRow(provider, catalog.loadedAt, catalog.source, catalog.guideUrl))
+        insertItems(catalog.items.mapIndexed { i, item -> CatalogRows.row(provider, i, item) })
+        insertSources(catalog.items.mapIndexed { i, item -> CatalogRows.source(provider, i, item) })
+    }
+
+    /** Removes everything kept for [provider]: its catalog, addresses and episodes. */
+    @Transaction
+    open suspend fun deleteProvider(provider: String) {
+        deleteItems(provider)
+        deleteSources(provider)
+        deleteEpisodes(provider)
+        deleteInfo(provider)
+    }
+
+    /** One item with its address, for playback; read in one transaction so both halves are from one refresh. */
+    @Transaction
+    open suspend fun item(provider: String, type: CatalogType, id: String): CatalogItem? =
+        row(provider, type, id)?.let { it.toItem(sourceAt(provider, type, it.position)) }
+
+    /** When and from where [provider]'s catalog loaded, and its own guide link. */
+    @Query("SELECT * FROM catalog_info WHERE provider = :provider")
+    abstract suspend fun info(provider: String): CatalogInfoRow?
+
+    /** Every provider with anything cached: a catalog, or episodes fetched before its catalog loaded. */
+    @Query("SELECT provider FROM catalog_info UNION SELECT provider FROM episode")
+    abstract suspend fun providers(): List<String>
+
+    @Query("SELECT COUNT(*) FROM catalog_item WHERE provider = :provider AND type = :type")
+    abstract suspend fun count(provider: String, type: CatalogType): Int
+
+    /** Item counts by category, in the order each first appears; no group and an empty group are both "" ("No category"). */
+    @Query(
+        """SELECT IFNULL(grp, '') AS grp, COUNT(*) AS count, MIN(position) AS `first` FROM catalog_item
+           WHERE provider = :provider AND type = :type GROUP BY IFNULL(grp, '') ORDER BY `first`""",
+    )
+    abstract suspend fun categories(provider: String, type: CatalogType): List<CategoryCount>
+
+    /**
+     * Items in the provider's order. [group] null is every category and "" is "No category";
+     * [word] is a [CatalogRows.searchWord], or "" for all. Rows carry no address.
+     */
+    @Query(
+        """SELECT * FROM catalog_item WHERE provider = :provider AND type = :type
+           AND (:group IS NULL OR grp = :group OR (:group = '' AND grp IS NULL))
+           AND instr(search, :word) > 0
+           ORDER BY position LIMIT :limit OFFSET :offset""",
+    )
+    abstract suspend fun page(provider: String, type: CatalogType, group: String?, word: String, offset: Int, limit: Int): List<CatalogItemRow>
+
+    /** The first item with [id], as `firstOrNull` found it in the list. */
+    @Query("SELECT * FROM catalog_item WHERE provider = :provider AND type = :type AND id = :id ORDER BY position LIMIT 1")
+    abstract suspend fun row(provider: String, type: CatalogType, id: String): CatalogItemRow?
+
+    @Query("SELECT * FROM item_source WHERE provider = :provider AND type = :type AND position = :position")
+    protected abstract suspend fun sourceAt(provider: String, type: CatalogType, position: Int): ItemSourceRow?
+
+    /** Items of [provider] that pass [filter], in the provider's order, from [offset] (at most [limit], -1 for all). */
+    open suspend fun find(
+        provider: String,
+        filter: CatalogFilter,
+        offset: Int = 0,
+        limit: Int = -1,
+        order: CatalogOrder = CatalogOrder.PROVIDER,
+    ): List<CatalogItem> =
+        rawRows(filter.query(provider, "SELECT * FROM catalog_item", "ORDER BY ${order.sql} LIMIT $limit OFFSET $offset")).map { it.toItem(null) }
+
+    /**
+     * One page and the total it comes from, read in one transaction so a refresh between the two
+     * cannot make them disagree. [offset] is kept within the total, as CatalogQuery does.
+     */
+    @Transaction
+    open suspend fun page(provider: String, filter: CatalogFilter, offset: Int, limit: Int, order: CatalogOrder): Pair<Int, Pair<Int, List<CatalogItem>>> {
+        val total = count(provider, filter)
+        val from = offset.coerceIn(0, total)
+        return total to (from to find(provider, filter, from, limit, order))
+    }
+
+    /** As [find], with each item's address, for playback and for adding channels. */
+    @Transaction
+    open suspend fun findPlayable(provider: String, filter: CatalogFilter): List<CatalogItem> =
+        rawWithSources(
+            filter.query(
+                provider,
+                "SELECT catalog_item.*, item_source.url AS src_url, item_source.headers AS src_headers FROM catalog_item " +
+                    "LEFT JOIN item_source USING (provider, type, position)",
+                "ORDER BY position",
+            ),
+        ).map { it.item.toItem(ItemSourceRow(it.item.provider, it.item.type, it.item.position, it.srcUrl, it.srcHeaders)) }
+
+    /** How many items of [provider] pass [filter]. */
+    open suspend fun count(provider: String, filter: CatalogFilter): Int =
+        rawCount(filter.query(provider, "SELECT COUNT(*) FROM catalog_item", ""))
+
+    /** The ids of [provider]'s series. */
+    @Query("SELECT id FROM catalog_item WHERE provider = :provider AND type = 'SERIES'")
+    abstract suspend fun seriesIds(provider: String): List<String>
+
+    /** The ids of [provider]'s live channels. */
+    @Query("SELECT id FROM catalog_item WHERE provider = :provider AND type = 'LIVE'")
+    abstract suspend fun liveIds(provider: String): List<String>
+
+    @RawQuery
+    protected abstract suspend fun rawRows(query: RoomRawQuery): List<CatalogItemRow>
+
+    @RawQuery
+    protected abstract suspend fun rawWithSources(query: RoomRawQuery): List<ItemWithSourceRow>
+
+    @RawQuery
+    protected abstract suspend fun rawCount(query: RoomRawQuery): Int
+
+    /** A series' episodes in the order they were stored (the provider's season and episode order). */
+    open suspend fun episodes(provider: String, series: String): List<Episode> = episodeRows(provider, series).map { it.toEpisode() }
+
+    @Transaction
+    open suspend fun putEpisodes(provider: String, series: String, episodes: List<Episode>) {
+        deleteEpisodes(provider, series)
+        insertEpisodes(episodes.mapIndexed { i, e -> CatalogRows.episode(provider, series, i, e) })
+    }
+
+    @Query("SELECT * FROM episode WHERE provider = :provider AND series = :series ORDER BY position")
+    protected abstract suspend fun episodeRows(provider: String, series: String): List<EpisodeRow>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    protected abstract suspend fun putInfo(row: CatalogInfoRow)
+
+    @Query("DELETE FROM catalog_info WHERE provider = :provider")
+    protected abstract suspend fun deleteInfo(provider: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    protected abstract suspend fun insertItems(rows: List<CatalogItemRow>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    protected abstract suspend fun insertSources(rows: List<ItemSourceRow>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    protected abstract suspend fun insertEpisodes(rows: List<EpisodeRow>)
+
+    @Query("DELETE FROM catalog_item WHERE provider = :provider")
+    protected abstract suspend fun deleteItems(provider: String)
+
+    @Query("DELETE FROM item_source WHERE provider = :provider")
+    protected abstract suspend fun deleteSources(provider: String)
+
+    @Query("DELETE FROM episode WHERE provider = :provider")
+    protected abstract suspend fun deleteEpisodes(provider: String)
+
+    @Query("DELETE FROM episode WHERE provider = :provider AND series = :series")
+    protected abstract suspend fun deleteEpisodes(provider: String, series: String)
+}

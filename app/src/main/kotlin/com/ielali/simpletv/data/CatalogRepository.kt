@@ -1,45 +1,75 @@
 package com.ielali.simpletv.data
 
 import android.content.Context
+import android.util.Log
+import com.ielali.simpletv.data.db.CatalogStore
+import com.ielali.simpletv.data.db.TellyDatabase
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.json.Json
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Each subscription's catalog on the TV: one file per provider (it can hold 10,000+ live channels and
- * thousands of films), a small status file, and cached series episodes. Files are written whole via a
- * temporary file, so a crash mid-write keeps the last good copy.
+ * Each subscription's catalog on the TV, in the cache database (ADR-038), and a small status file
+ * (`catalog/status.json`) with how its refreshes went. Nothing holds a whole catalog in memory: each
+ * question reads the rows it needs (CatalogStore).
+ *
+ * At the first start after the update, the catalogs and episodes this TV kept as JSON are read into
+ * the database once and their files deleted (CatalogMove), so film channels play straight away (S8).
+ * Every start also drops what is cached for subscriptions that are gone (after a restore, ADR-037),
+ * unless [sweepStale] says a restore is still unfinished, when the old list may yet come back.
+ * [lineupSeries] gives the series ids My channels play, to find their episode files by name.
  */
-class CatalogRepository(context: Context) {
+class CatalogRepository(
+    context: Context,
+    db: TellyDatabase,
+    scope: CoroutineScope,
+    knownProviders: () -> Set<String>,
+    lineupSeries: () -> Map<String, Set<String>>,
+    sweepStale: () -> Boolean,
+) {
 
     @Serializable
     data class Meta(val statuses: Map<String, CatalogStatus> = emptyMap(), val lastAutoRun: Long = 0L)
 
     private val dir = File(context.filesDir, "catalog").apply { mkdirs() }
-    private val json = Json { ignoreUnknownKeys = true }
-    private val cache = ConcurrentHashMap<String, Catalog>()
-    private val episodes = ConcurrentHashMap<String, List<Episode>>()
+    private val dao = db.catalog()
+    private val store = CatalogStore(dao)
     private val metaLock = Mutex()
+    /** Saving a refresh and deleting a subscription never interleave. */
+    private val writeLock = Mutex()
     private val meta = JsonStore(File(dir, "status.json"), Meta.serializer()) { Meta() }
 
-    private fun catalogFile(providerId: String) = File(dir, "catalog_${safe(providerId)}.json")
-    private fun episodesFile(providerId: String, seriesId: String) = File(dir, "episodes_${safe(providerId)}_${safe(seriesId)}.json")
-    private fun safe(s: String) = s.replace(Regex("[^A-Za-z0-9_-]"), "_")
+    /** The move from JSON and the stale-catalog sweep; every read waits for it. */
+    private val ready: Deferred<Unit> = scope.async(Dispatchers.IO) {
+        val start = System.currentTimeMillis()
+        runCatching { CatalogMove(dir, dao).run(knownProviders(), lineupSeries(), sweepStale()) }
+            .onFailure { Log.w(TAG, "Catalog move failed: ${FetchErrors.redact(it.toString())}") }
+        Log.i(TAG, "Catalogs ready in ${System.currentTimeMillis() - start} ms")
+    }
 
-    suspend fun catalog(providerId: String): Catalog? = cache[providerId] ?: withContext(Dispatchers.IO) {
-        val f = catalogFile(providerId)
-        if (!f.exists()) null else runCatching { json.decodeFromString(Catalog.serializer(), f.readText()) }.getOrNull()
-    }?.also { cache[providerId] = it }
+    /** The catalog queries, once the database is ready. */
+    suspend fun store(): CatalogStore = store.also { ready.await() }
 
-    suspend fun save(catalog: Catalog) {
-        withContext(Dispatchers.IO) { writeAtomically(catalogFile(catalog.providerId), json.encodeToString(Catalog.serializer(), catalog)) }
-        cache[catalog.providerId] = catalog
+    suspend fun isLoaded(providerId: String): Boolean = store().isLoaded(providerId)
+
+    /** One item with its address, the first with [id] as in the provider's list. */
+    suspend fun item(providerId: String, type: CatalogType, id: String): CatalogItem? = store().item(providerId, type, id)
+
+    /** An M3U playlist's own guide link. */
+    suspend fun guideUrl(providerId: String): String? = store().let { dao.info(providerId)?.guideUrl }
+
+    /** The ids of a provider's live channels; null when its catalog was never loaded. */
+    suspend fun liveIds(providerId: String): Set<String>? = store().liveIds(providerId)
+
+    /** Saves a refreshed catalog if [stillWanted] (its subscription was not deleted meanwhile); true when saved. */
+    suspend fun save(catalog: Catalog, stillWanted: () -> Boolean): Boolean {
+        ready.await()
+        return writeLock.withLock { stillWanted().also { if (it) dao.replace(catalog) } }
     }
 
     fun status(providerId: String): CatalogStatus = meta.current().statuses[providerId] ?: CatalogStatus()
@@ -55,33 +85,20 @@ class CatalogRepository(context: Context) {
 
     suspend fun setLastAutoRun(at: Long) = metaLock.withLock { meta.replace(meta.current().copy(lastAutoRun = at)) }
 
+    /** A series' cached episodes; null when none were fetched yet. */
     suspend fun episodes(providerId: String, seriesId: String): List<Episode>? =
-        episodes["$providerId/$seriesId"] ?: withContext(Dispatchers.IO) {
-            val f = episodesFile(providerId, seriesId)
-            if (!f.exists()) null else runCatching { json.decodeFromString(ListSerializer(Episode.serializer()), f.readText()) }.getOrNull()
-        }?.also { episodes["$providerId/$seriesId"] = it }
+        store().let { dao.episodes(providerId, seriesId) }.ifEmpty { null }
 
     suspend fun saveEpisodes(providerId: String, seriesId: String, list: List<Episode>) {
-        withContext(Dispatchers.IO) { writeAtomically(episodesFile(providerId, seriesId), json.encodeToString(ListSerializer(Episode.serializer()), list)) }
-        episodes["$providerId/$seriesId"] = list
+        ready.await()
+        dao.putEpisodes(providerId, seriesId, list)
     }
 
     suspend fun delete(providerId: String) {
-        cache.remove(providerId)
-        episodes.keys.removeIf { it.startsWith("$providerId/") }
-        withContext(Dispatchers.IO) {
-            catalogFile(providerId).delete()
-            dir.listFiles { f -> f.name.startsWith("episodes_${safe(providerId)}_") }?.forEach { it.delete() }
-        }
+        ready.await()
+        writeLock.withLock { dao.deleteProvider(providerId) }
         metaLock.withLock { meta.replace(meta.current().let { it.copy(statuses = it.statuses - providerId) }) }
     }
 
-    private fun writeAtomically(target: File, text: String) {
-        val tmp = File(target.parentFile, target.name + ".tmp")
-        tmp.writeText(text)
-        if (!tmp.renameTo(target)) {
-            target.delete()
-            tmp.renameTo(target)
-        }
-    }
+    private companion object { const val TAG = "CatalogRepository" }
 }
