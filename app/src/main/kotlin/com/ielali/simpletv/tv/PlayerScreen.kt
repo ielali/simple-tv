@@ -633,7 +633,7 @@ private fun SettingsOverlay(configUrl: String) {
  * opens it. Both carry the same URL so either works from across the room.
  */
 @Composable
-private fun ConfigPrompt(title: String, hint: String, configUrl: String, pin: String? = null, footer: List<String> = emptyList(), modifier: Modifier) {
+private fun ConfigPrompt(title: String, hint: String, configUrl: String, footer: List<String> = emptyList(), modifier: Modifier) {
     Row(
         modifier = modifier.padding(64.dp),
         horizontalArrangement = Arrangement.Center,
@@ -650,10 +650,6 @@ private fun ConfigPrompt(title: String, hint: String, configUrl: String, pin: St
             Text(configUrl, color = Accent, fontSize = 48.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(16.dp))
             Text(stringResource(R.string.scan_hint), color = Fg, fontSize = 32.sp)
-            if (pin != null) {
-                Spacer(Modifier.height(24.dp))
-                Text(pin, color = Fg, fontSize = 48.sp, fontWeight = FontWeight.Bold)
-            }
             if (footer.isNotEmpty()) {
                 Spacer(Modifier.height(32.dp))
                 footer.forEach { Text(it, color = Fg.copy(alpha = 0.85f), fontSize = 32.sp) }

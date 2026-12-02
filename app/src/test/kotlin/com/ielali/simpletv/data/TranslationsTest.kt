@@ -38,6 +38,14 @@ class TranslationsTest {
     }
 
     @Test
+    fun `arabic plurals are actually arabic`() {
+        val item = Regex("""<item quantity="([^"]+)">([^<]*)</item>""")
+        item.findAll(File("src/main/res/values-ar/strings.xml").readText()).forEach {
+            assertTrue("ar plural ${it.groupValues[1]} has no Arabic letters", it.groupValues[2].any { c -> c in '؀'..'ۿ' })
+        }
+    }
+
+    @Test
     fun `arabic strings are actually arabic`() {
         strings("values-ar").forEach { (name, v) ->
             assertTrue("ar/$name has no Arabic letters", v.first.any { it in '؀'..'ۿ' })

@@ -44,6 +44,8 @@ class PinGateTest {
                 get("/") { call.respondText("page") }
                 get("/api/auth") { call.respondText("auth") }
                 post("/api/auth/login") { call.respondText("login") }
+                post("/api/auth/forgot") { call.respondText("code shown") }
+                get("/api/auth/forgot") { call.respondText("not a route the page uses") }
                 get("/api/status") { call.respondText("status") }
                 post("/api/backup/export") { call.respondText("exported") }
                 put("/api/auth/pin") { call.respondText("pin set") }
@@ -148,5 +150,18 @@ class PinGateTest {
         assertEquals(401, status("POST", "/api/backup/export"))
         restoring = false
         assertEquals(200, status("POST", "/api/backup/export", session))
+    }
+
+    @Test
+    fun `forgot PIN is open without a session only as a POST and is never cached`() {
+        assertEquals(200, status("POST", "/api/auth/forgot"))
+        assertEquals(401, status("GET", "/api/auth/forgot"))
+        assertTrue(noStore("POST", "/api/auth/forgot"))
+    }
+
+    @Test
+    fun `forgot PIN still answers while a restore waits`() {
+        restoring = true
+        assertEquals(200, status("POST", "/api/auth/forgot"))
     }
 }

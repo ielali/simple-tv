@@ -140,6 +140,18 @@ class LeaveSimpleTest {
     }
 
     @Test
+    fun `once a lock runs out the digits work again in the same band`() = runTest {
+        val r = rig(verdicts = mutableListOf(PinVerdict.Locked(until = 10_000L)))
+        r.leave.onMenuDown(); advanceTimeBy(5_001); r.leave.onMenuUp()
+        r.leave.type("0000"); r.leave.onKey(RemoteKey.OK)
+        runCurrent()
+        advanceTimeBy(5_000) // past 10 s on the clock, inside the band's 20 s
+        r.leave.type("1234"); r.leave.onKey(RemoteKey.OK)
+        runCurrent()
+        assertEquals(1, r.unlocked)
+    }
+
+    @Test
     fun `a lock from the page shows as soon as the band opens`() = runTest {
         val r = rig(lockedUntil = 200_000L)
         r.leave.onMenuDown(); advanceTimeBy(5_001)

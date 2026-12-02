@@ -120,6 +120,10 @@ class PinAuth(
     @Synchronized
     fun dismissCode() { _code.value = null }
 
+    /** Clears [expired] once it runs out; a newer code (asked for at that very moment) stays. */
+    @Synchronized
+    fun expire(expired: OneTimeCode) { if (_code.value == expired) _code.value = null }
+
     /** A new session, for whoever just set the PIN (they proved nothing more is needed). */
     @Synchronized
     fun issue(): String {

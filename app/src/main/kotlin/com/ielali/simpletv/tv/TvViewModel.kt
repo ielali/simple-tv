@@ -154,7 +154,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         }
         // A sign-in code replaces the channel list, which would otherwise time out under it and reopen YouTube.
         viewModelScope.launch {
-            simpleTv.pinAuth.code.collect { c -> if (c != null) controller.closeList() }
+            simpleTv.pinAuth.code.collect { c -> if (c != null) { settingsVisible.value = false; controller.closeList() } }
         }
         // Streams and film/series channels play on this screen; YouTube uses the WebView or the YouTube app.
         viewModelScope.launch {

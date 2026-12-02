@@ -51,4 +51,8 @@
     <string name="code_hint">اكتبه في صفحة الإعداد</string>
     <string name="code_left">بقي %1$s</string>
     <string name="code_done">تم</string>
+    <string name="full_code_title">رمز لمرة واحدة</string>
+    <string name="full_code_body">أدخل هذا الرمز في صفحة Telly على الويب لإعادة ضبط الرمز.</string>
+    <string name="full_code_expires">ينتهي خلال %1$s</string>
+    <string name="full_code_never">لا يظهر رمز PIN على هذه الشاشة أبداً.</string>
 </resources>

@@ -3430,7 +3430,7 @@ screens.settings = (() => {
       pi.closest('label').onclick = () => pi.focus();
       pi.oninput = () => { pinDraft = pi.value.replace(/\D/g, '').slice(0, 6); paint(); const again = $('#pinIn'); again.focus(); again.setSelectionRange(pinDraft.length, pinDraft.length); };
       pi.onkeydown = (e) => { if (e.key === 'Enter' && pinDraft.length >= 4) $('#pinSave').click(); };
-      $('#pinCancel', el).onclick = () => { pinMode = null; pinDraft = ''; paint(); };
+      $('#pinCancel', el).onclick = () => { pinMode = null; pinDraft = ''; changeNote = false; paint(); };
       $('#pinSave', el).onclick = async () => {
         try {
           const r = await saving(() => PUT('/api/auth/pin', { pin: pinDraft }), 'PIN saved.');
@@ -3620,7 +3620,7 @@ async function showLogin() {
       <div class="keypad">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'].map((k) => k === '' ? '<span></span>' : `<button class="ibtn bd ${isLocked ? 'dis' : ''}" data-k="${k}" aria-label="${k === 'del' ? 'Delete' : 'Digit ' + k}">${k === 'del' ? '⌫' : k}</button>`).join('')}</div>
       <button class="btn pri block ${isLocked || pin.length < need() || busy ? 'dis' : ''}" id="unlock">${busy ? '<span class="spin"></span>' : ''}${mode === 'code' ? 'Sign in' : 'Unlock'}</button>
       ${mode === 'code'
-        ? '<button class="btn ghost block" id="usePin">I remember the PIN</button>'
+        ? '<button class="btn block" id="newCode">Show a new code on the TV</button><button class="btn ghost block" id="usePin">I remember the PIN</button>'
         : `<button class="btn ghost block ${isLocked ? 'dis' : ''}" id="forgot">Forgot PIN? Show a code on the TV</button>`}
     </div></div>`;
     document.title = 'Enter your PIN · Telly';
@@ -3631,6 +3631,7 @@ async function showLogin() {
     $$('[data-k]').forEach((b) => b.onclick = () => { if (b.dataset.k === 'del') pin = pin.slice(0, -1); else if (pin.length < 6) pin += b.dataset.k; if (msg && msg.k === 'err') msg = null; paint(); });
     $('#unlock').onclick = submit;
     const fg = $('#forgot'); if (fg) fg.onclick = forgot;
+    const nc = $('#newCode'); if (nc) nc.onclick = forgot;
     const up = $('#usePin'); if (up) up.onclick = () => { mode = 'pin'; pin = ''; msg = null; paint(); };
   }
   const need = () => (mode === 'code' ? 6 : 4);

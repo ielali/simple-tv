@@ -18,7 +18,7 @@ import com.ielali.simpletv.guard.KeyLog
 import com.ielali.simpletv.guard.KeyLogEntry
 import com.ielali.simpletv.config.NetworkAddress
 import com.ielali.simpletv.data.TvMode
-import com.ielali.simpletv.tv.CodeBand
+import com.ielali.simpletv.tv.ForgotPinDialog
 import com.ielali.simpletv.tv.FullModeScreen
 import com.ielali.simpletv.tv.LocaleSupport
 import com.ielali.simpletv.tv.PlayerScreen
@@ -68,7 +68,7 @@ class MainActivity : ComponentActivity() {
             if (tvMode == TvMode.FULL) {
                 val code by app.pinAuth.code.collectAsStateWithLifecycle()
                 FullModeScreen(NetworkAddress.lanIp()?.let(app.page::url))
-                code?.let { CodeBand(it, solid = true) }
+                code?.let { ForgotPinDialog(it) }
             } else {
                 val state by vm.uiState.collectAsStateWithLifecycle()
                 PlayerScreen(state = state, vm = vm)

@@ -128,4 +128,17 @@ class PinAuthTest {
         auth.reset()
         assertEquals(null, auth.code.value)
     }
+
+    @Test
+    fun `an expired code is cleared but a newer one stays`() {
+        auth.requestCode(pinSet = true)
+        val old = auth.code.value!!
+        now += 120_000
+        auth.requestCode(pinSet = true)
+        val fresh = auth.code.value!!
+        auth.expire(old)
+        assertEquals(fresh, auth.code.value)
+        auth.expire(fresh)
+        assertEquals(null, auth.code.value)
+    }
 }

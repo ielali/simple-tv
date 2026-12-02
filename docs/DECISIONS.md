@@ -1112,7 +1112,7 @@ M3 (#6) settled how the TV switches, approved with the plan:
   wrong PINs. BACK on the TV closes it early and it then stops working; a lock or a PIN change clears
   it. Signing in with it takes the page straight to choosing a new PIN.
 - Simple mode's bands are 95% near-black rather than the board's 80%: over Telly's own channel
-  cards (tuning, No signal) the card's text showed through. Full mode's code is solid (ADR-036).
+  cards (tuning, No signal) the card's text showed through. Full mode's code is the board's Forgot-PIN dialog: solid, Full mode's sizes, Done (OK or BACK).
 
 Consequences: CLAUDE.md's product rules are split into All modes, Simple mode and Full mode. Old
 rule 8 ("configuration happens off the TV") becomes A6, "configuration is possible off the TV".

@@ -229,7 +229,7 @@ class SimpleTvApp : Application() {
         // A code that runs out leaves the screen by itself.
         appScope.launch {
             pinAuth.code.collectLatest { c ->
-                if (c != null) { kotlinx.coroutines.delay((c.expiresAt - System.currentTimeMillis()).coerceAtLeast(0)); pinAuth.dismissCode() }
+                if (c != null) { kotlinx.coroutines.delay((c.expiresAt - System.currentTimeMillis()).coerceAtLeast(0)); pinAuth.expire(c) }
             }
         }
         // Over the YouTube app (Simple mode), the band or a code brings Telly's screen forward; once

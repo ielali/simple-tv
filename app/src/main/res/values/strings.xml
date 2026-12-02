@@ -47,4 +47,8 @@
     <string name="code_hint">Type it on the setup page</string>
     <string name="code_left">%1$s left</string>
     <string name="code_done">Done</string>
+    <string name="full_code_title">One-time code</string>
+    <string name="full_code_body">Enter this code on the Telly web page to reset your PIN.</string>
+    <string name="full_code_expires">Expires in %1$s</string>
+    <string name="full_code_never">Your PIN is never shown on this screen.</string>
 </resources>
