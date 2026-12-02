@@ -88,6 +88,13 @@ object HomeGuardPolicy {
         }
     }
 
+    /**
+     * Over the YouTube app, MENU still does nothing on a short press, but a 5 s hold leaves Simple mode
+     * with the PIN as on Telly's own screen (S6). Only while the guard is wanted, so only in Simple mode.
+     */
+    fun watchesMenuHold(keyCode: Int, config: GuardConfig, externalFront: Boolean, now: Long): Boolean =
+        isActive(config, now) && externalFront && keyCode == GuardKeys.MENU
+
     /** Over the YouTube hand-off these still change channel while the guard is paused. */
     private val PAUSED_CHANNEL_KEYS: Set<Int> =
         setOf(GuardKeys.CHANNEL_UP, GuardKeys.CHANNEL_DOWN) + (GuardKeys.DIGIT_0..GuardKeys.DIGIT_9) +

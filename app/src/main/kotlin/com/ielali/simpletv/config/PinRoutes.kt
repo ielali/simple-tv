@@ -30,20 +30,24 @@ class PinRoutes(
     private val whileLocked: suspend () -> Unit = {},
     /** For tests: runs just before signing in waits for the lock. */
     private val beforeAuthLock: suspend () -> Unit = {},
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     fun Route.install() {
         // The PIN is read and the session issued under the lock: a sign-in with a PIN being changed
         // is judged against the new one, and no session outlives the change.
         post("/api/auth/login") {
-            val entered = call.receive<ConfigServer.LoginRequest>().pin.trim()
+            val req = call.receive<ConfigServer.LoginRequest>()
+            // The TV's one-time code signs in once, and the page then asks for a new PIN.
+            val code = req.code.trim()
             beforeAuthLock()
-            when (val r = authLock.withLock { auth.login(entered, pin()) }) {
-                is PinAuth.LoginResult.Ok -> call.respond(ConfigServer.LoginResponse(r.token))
+            val result = authLock.withLock { if (code.isNotEmpty()) auth.loginWithCode(code, pin()) else auth.login(req.pin.trim(), pin()) }
+            when (val r = result) {
+                is PinAuth.LoginResult.Ok -> call.respond(ConfigServer.LoginResponse(r.token, changePin = code.isNotEmpty()))
                 is PinAuth.LoginResult.NoPin -> call.respond(ConfigServer.LoginResponse(""))
                 is PinAuth.LoginResult.Wrong -> call.respond(
                     HttpStatusCode.Unauthorized,
                     ConfigServer.LoginProblem(
-                        "That PIN didn't match. You have ${r.triesLeft} ${if (r.triesLeft == 1) "try" else "tries"} left.",
+                        (if (code.isNotEmpty()) "That code didn't match, or it ran out. " else "That PIN didn't match. ") + "You have ${r.triesLeft} ${if (r.triesLeft == 1) "try" else "tries"} left.",
                         "wrong", triesLeft = r.triesLeft,
                     ),
                 )
@@ -55,6 +59,19 @@ class PinRoutes(
                     ),
                 )
             }
+        }
+
+        // "Forgot PIN?" (ADR-033): the TV shows a 6-digit code for 2 minutes. Open without a session;
+        // one code at a time, so asking again cannot keep changing what is on the TV.
+        post("/api/auth/forgot") {
+            val now = clock()
+            val answer = when (val r = authLock.withLock { auth.requestCode(!pin().isNullOrEmpty()) }) {
+                is PinAuth.CodeRequest.Shown -> ConfigServer.ForgotResponse("shown", expiresInSeconds = (r.expiresAt - now + 999) / 1000)
+                is PinAuth.CodeRequest.AlreadyShowing -> ConfigServer.ForgotResponse("showing", expiresInSeconds = (r.expiresAt - now + 999) / 1000)
+                is PinAuth.CodeRequest.Locked -> ConfigServer.ForgotResponse("locked", retryAfterSeconds = r.retryAfterSeconds)
+                PinAuth.CodeRequest.NoPin -> ConfigServer.ForgotResponse("nopin")
+            }
+            call.respond(answer)
         }
 
         put("/api/auth/pin") {
@@ -75,7 +92,7 @@ class PinRoutes(
                 ConfigServer.PinResponse(pinSet = requested.isNotEmpty(), token = if (requested.isNotEmpty()) auth.issue() else null)
             }
             if (saved == null) {
-                call.respond(HttpStatusCode.Unauthorized, ConfigServer.ErrorBody("Enter the PIN shown on the TV.", "signin"))
+                call.respond(HttpStatusCode.Unauthorized, ConfigServer.ErrorBody("Sign in with the PIN first.", "signin"))
                 return@put
             }
             call.respond(saved)

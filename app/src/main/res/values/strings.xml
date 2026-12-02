@@ -6,7 +6,6 @@
     <string name="settings_title">Settings</string>
     <string name="settings_hint">Open this address on a phone or computer to change channels:</string>
     <string name="scan_hint">Or scan the code with the phone camera.</string>
-    <string name="settings_pin">Page PIN: %1$s</string>
     <string name="guide_now">Now</string>
     <string name="guide_next">Next</string>
     <string name="paused">Paused</string>
@@ -34,4 +33,22 @@
     <string name="full_soon_title">Telly is in Full mode</string>
     <string name="full_soon_body">Live TV, the guide, films and series arrive with the next updates. To go back to Simple mode, open the setup page:</string>
     <string name="full_no_network">The TV is not connected to the home network.</string>
+    <!-- Simple mode: leaving it with the PIN (S6), and the one-time sign-in code (ADR-033, ADR-036) -->
+    <string name="simple_pin_enter">Enter the PIN</string>
+    <string name="simple_pin_hint">Number keys, then OK. Press BACK to return to TV.</string>
+    <string name="simple_pin_wrong">Wrong PIN</string>
+    <plurals name="simple_pin_tries">
+        <item quantity="one">%1$d try left. Press BACK to return to TV.</item>
+        <item quantity="other">%1$d tries left. Press BACK to return to TV.</item>
+    </plurals>
+    <string name="simple_pin_locked">Locked</string>
+    <string name="simple_pin_retry">Try again in %1$s. Press BACK to return to TV.</string>
+    <string name="code_title">Sign-in code</string>
+    <string name="code_hint">Type it on the setup page</string>
+    <string name="code_left">%1$s left</string>
+    <string name="code_done">Done</string>
+    <string name="full_code_title">One-time code</string>
+    <string name="full_code_body">Enter this code on the Telly web page to reset your PIN.</string>
+    <string name="full_code_expires">Expires in %1$s</string>
+    <string name="full_code_never">Your PIN is never shown on this screen.</string>
 </resources>

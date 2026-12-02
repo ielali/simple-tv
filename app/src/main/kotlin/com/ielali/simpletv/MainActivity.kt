@@ -18,9 +18,11 @@ import com.ielali.simpletv.guard.KeyLog
 import com.ielali.simpletv.guard.KeyLogEntry
 import com.ielali.simpletv.config.NetworkAddress
 import com.ielali.simpletv.data.TvMode
+import com.ielali.simpletv.tv.ForgotPinDialog
 import com.ielali.simpletv.tv.FullModeScreen
 import com.ielali.simpletv.tv.LocaleSupport
 import com.ielali.simpletv.tv.PlayerScreen
+import com.ielali.simpletv.tv.RemoteKey
 import com.ielali.simpletv.tv.RemoteKeys
 import com.ielali.simpletv.tv.TvViewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -64,7 +66,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             val tvMode by mode.collectAsStateWithLifecycle()
             if (tvMode == TvMode.FULL) {
+                val code by app.pinAuth.code.collectAsStateWithLifecycle()
                 FullModeScreen(NetworkAddress.lanIp()?.let(app.page::url))
+                code?.let { ForgotPinDialog(it) }
             } else {
                 val state by vm.uiState.collectAsStateWithLifecycle()
                 PlayerScreen(state = state, vm = vm)
@@ -83,9 +87,18 @@ class MainActivity : ComponentActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // Telly's own name for the key (RemoteKeys); the code still finds a caregiver's button.
         // Full mode's screens come in later slices; until then every key is the system's (F5).
-        if ((application as SimpleTvApp).settings.current().mode == TvMode.FULL) return super.dispatchKeyEvent(event)
         val key = RemoteKeys.of(event.keyCode)
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+        if (app().settings.current().mode == TvMode.FULL) {
+            // The sign-in code's Done: OK or BACK closes it and Full mode's screen stays.
+            val code = app().pinAuth.code.value
+            if (code != null && code.expiresAt > System.currentTimeMillis() && (key == RemoteKey.OK || key == RemoteKey.BACK)) {
+                if (event.action == KeyEvent.ACTION_UP) app().pinAuth.dismissCode()
+                return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
+        // Nothing typed into the leave-PIN band reaches the key log: it would be the PIN.
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && !app().leave.isOpen) {
             val handled = vm.handles(key, event.keyCode)
             KeyLog.shared.record(
                 KeyLogEntry(
@@ -97,6 +110,8 @@ class MainActivity : ComponentActivity() {
         if (!vm.handles(key, event.keyCode)) return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN) {
             if (event.repeatCount == 0) vm.onKeyDown(key, event.keyCode) else vm.onKeyRepeat(key)
+        } else if (event.action == KeyEvent.ACTION_UP) {
+            vm.onKeyUp(key, event.eventTime - event.downTime)
         }
         return true
     }

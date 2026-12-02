@@ -67,7 +67,8 @@ class ConfigServer(
     private val settingsRepo get() = app.settings
     private var engine: ApplicationEngine? = null
 
-    private val auth = PinAuth()
+    /** The TV's PIN rules, shared with the leave-PIN band so both count the same tries (ADR-033). */
+    private val auth get() = app.pinAuth
     private val content = ContentRoutes(app)
 
     /** The preview player in the page's channel list and in a subscription's own list (ADR-029). */
@@ -174,10 +175,14 @@ class ConfigServer(
     data class AuthState(val pinSet: Boolean, val signedIn: Boolean, val lockedUntil: Long, val now: Long)
 
     @Serializable
-    data class LoginRequest(val pin: String = "")
+    data class LoginRequest(val pin: String = "", val code: String = "")
 
     @Serializable
-    data class LoginResponse(val token: String)
+    data class LoginResponse(val token: String, val changePin: Boolean = false)
+
+    /** "Forgot PIN?": whether the TV is showing a code, and for how long. */
+    @Serializable
+    data class ForgotResponse(val state: String, val expiresInSeconds: Long? = null, val retryAfterSeconds: Long? = null)
 
     @Serializable
     data class LoginProblem(val error: String, val code: String, val triesLeft: Int? = null, val retryAfterSeconds: Long? = null)

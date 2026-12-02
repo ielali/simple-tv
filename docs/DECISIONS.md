@@ -1100,6 +1100,19 @@ M3 (#6) settled how the TV switches, approved with the plan:
   press Home, which Simple mode then answers.
 - In Full mode Telly does not start at boot (F5), and the channel does not play behind Full mode's
   screen.
+- The TV never shows the PIN (A8). Holding MENU for 5 s opens the leave-PIN band (`LeaveSimple`),
+  timed from the first key-down until key-up, so remotes that send repeats and remotes that do not
+  both work; a remote whose long MENU press goes to the system cannot use it (checked on the
+  Kogan). Tries on the TV count against the page's lock (`PinAuth.check`, one `PinAuth` for both).
+  Over the YouTube app the guard watches the same hold and Telly comes forward with the band; while
+  the band or a code is up, a YouTube-app channel waits, and goes back to the YouTube app after.
+- "Forgot PIN?": `POST /api/auth/forgot`, open without a session, shows a 6-digit code on the TV for
+  2 minutes; a second request while one shows keeps it, so the page cannot keep changing the TV's
+  screen. The page signs in with it once (`{"code"}` on the login route), and wrong codes count as
+  wrong PINs. BACK on the TV closes it early and it then stops working; a lock or a PIN change clears
+  it. Signing in with it takes the page straight to choosing a new PIN.
+- Simple mode's bands are 95% near-black rather than the board's 80%: over Telly's own channel
+  cards (tuning, No signal) the card's text showed through. Full mode's code is the board's Forgot-PIN dialog: solid, Full mode's sizes, Done (OK or BACK).
 
 Consequences: CLAUDE.md's product rules are split into All modes, Simple mode and Full mode. Old
 rule 8 ("configuration happens off the TV") becomes A6, "configuration is possible off the TV".

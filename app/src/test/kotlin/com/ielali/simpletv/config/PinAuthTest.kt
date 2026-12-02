@@ -62,4 +62,83 @@ class PinAuthTest {
         auth.revoke(t)
         assertFalse(auth.isValid(t))
     }
+
+    @Test
+    fun `the TV's check counts tries like the page but opens no session`() {
+        assertEquals(PinAuth.LoginResult.Ok(""), auth.check("1234", "1234"))
+        repeat(4) { auth.check("0000", "1234") }
+        // The page's next wrong try is the fifth: the TV's tries counted.
+        assertTrue(auth.login("0000", "1234") is PinAuth.LoginResult.Locked)
+        assertTrue(auth.check("1234", "1234") is PinAuth.LoginResult.Locked)
+        assertFalse(auth.isValid(""))
+    }
+
+    @Test
+    fun `a one-time code shows for two minutes and signs in once`() {
+        val shown = auth.requestCode(pinSet = true) as PinAuth.CodeRequest.Shown
+        assertEquals(120_000L, shown.expiresAt)
+        val code = auth.code.value!!.code
+        assertEquals(6, code.length)
+        assertTrue(code.all { it in '0'..'9' })
+        val r = auth.loginWithCode(code, "1234") as PinAuth.LoginResult.Ok
+        assertTrue(auth.isValid(r.token))
+        assertEquals(null, auth.code.value)
+        assertTrue(auth.loginWithCode(code, "1234") is PinAuth.LoginResult.Wrong)
+    }
+
+    @Test
+    fun `a code stops working after two minutes`() {
+        auth.requestCode(pinSet = true)
+        val code = auth.code.value!!.code
+        now += 120_000
+        assertTrue(auth.loginWithCode(code, "1234") is PinAuth.LoginResult.Wrong)
+    }
+
+    @Test
+    fun `asking again while a code shows keeps it`() {
+        auth.requestCode(pinSet = true)
+        val first = auth.code.value
+        now += 30_000
+        assertEquals(PinAuth.CodeRequest.AlreadyShowing(120_000L), auth.requestCode(pinSet = true))
+        assertEquals(first, auth.code.value)
+        now += 90_000
+        assertTrue(auth.requestCode(pinSet = true) is PinAuth.CodeRequest.Shown)
+    }
+
+    @Test
+    fun `wrong codes count toward the lock and the lock clears the code`() {
+        auth.requestCode(pinSet = true)
+        val code = auth.code.value!!.code
+        val wrong = if (code == "000000") "111111" else "000000"
+        repeat(4) { assertTrue(auth.loginWithCode(wrong, "1234") is PinAuth.LoginResult.Wrong) }
+        assertTrue(auth.loginWithCode(wrong, "1234") is PinAuth.LoginResult.Locked)
+        assertEquals(null, auth.code.value)
+        assertTrue(auth.loginWithCode(code, "1234") is PinAuth.LoginResult.Locked)
+        assertTrue(auth.requestCode(pinSet = true) is PinAuth.CodeRequest.Locked)
+    }
+
+    @Test
+    fun `no code without a PIN and none after BACK or a PIN change`() {
+        assertEquals(PinAuth.CodeRequest.NoPin, auth.requestCode(pinSet = false))
+        auth.requestCode(pinSet = true)
+        val code = auth.code.value!!.code
+        auth.dismissCode()
+        assertTrue(auth.loginWithCode(code, "1234") is PinAuth.LoginResult.Wrong)
+        auth.requestCode(pinSet = true)
+        auth.reset()
+        assertEquals(null, auth.code.value)
+    }
+
+    @Test
+    fun `an expired code is cleared but a newer one stays`() {
+        auth.requestCode(pinSet = true)
+        val old = auth.code.value!!
+        now += 120_000
+        auth.requestCode(pinSet = true)
+        val fresh = auth.code.value!!
+        auth.expire(old)
+        assertEquals(fresh, auth.code.value)
+        auth.expire(fresh)
+        assertEquals(null, auth.code.value)
+    }
 }
