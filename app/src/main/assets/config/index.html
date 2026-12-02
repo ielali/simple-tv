@@ -3022,6 +3022,35 @@ screens.settings = (() => {
   }
   /** The play build has no home guard (ADR-033): /api/guard says available: false. */
   const noGuard = () => !!state.guard && state.guard.available === false;
+  /* --- Mode (ADR-033): the TV moves its guard and home screen with it, so it has its own route. --- */
+  const MODES = [
+    ['SIMPLE', 'Simple mode', 'One channel at a time, a big number, no menus. The remote changes channel and nothing else. It plays My channels only.'],
+    ['FULL', 'Full mode', 'Live TV, a guide, films, series and search, all with the remote. For a household that wants to browse.'],
+  ];
+  const modeNow = () => (S().mode === 'FULL' ? 'FULL' : 'SIMPLE');
+  function modeCard() {
+    const m = modeNow(), name = m === 'FULL' ? 'Full' : 'Simple';
+    return `<section class="card col g12" id="modeCard">
+      <div class="f g12"><h2 class="sec grow" id="modeH">This TV is in ${name} mode</h2><span class="pill ok"><span class="dot"></span>${name}</span></div>
+      <div class="col g8" role="radiogroup" aria-labelledby="modeH">${MODES.map(([k, t, d]) => `<button class="opt ${m === k ? 'on' : ''}" data-mode="${k}" role="radio" aria-checked="${m === k}"><span class="radio"></span><div><div style="font-weight:600">${t}</div><div class="muted">${d}</div></div></button>`).join('')}</div>
+      <p class="hint">Your channels, subscriptions and PIN stay the same in both modes.${m === 'FULL' ? ' Full mode\u2019s screens are still being built: for now the TV shows how to come back here.' : ''}</p>
+    </section>`;
+  }
+  async function switchMode(to) {
+    if (to === modeNow()) return;
+    const full = to === 'FULL';
+    const ok = await dialog(full
+      ? { title: 'Switch this TV to Full mode?', text: 'Everyone using the remote will see Live TV, the guide, films, series and search. The home guard turns off, and the Home button goes to Google TV.', ok: 'Switch to Full mode' }
+      : { title: 'Switch this TV to Simple mode?', text: 'The TV will show one channel at a time with a big number. Menus, the guide, films and search go away on the TV. Leaving Simple mode later needs this page.', ok: 'Switch to Simple mode' });
+    if (!ok) return;
+    try {
+      const r = await saving(() => PUT('/api/mode', { mode: to }), full ? 'The TV is in Full mode.' : 'The TV is in Simple mode. If it isn\u2019t showing your channel yet, press Home on the remote.');
+      state.settings = await GET('/api/settings');
+      if (!r.homeOk || !r.guardOk) toast(r.guardOk ? 'The TV switched, but could not change its Home button. Restart the TV to finish.' : 'The TV switched, but the home guard did not follow. Restart the TV to finish.', null, 8000);
+      if (r.guardAvailable) { state.guard = await GET('/api/guard').catch(() => state.guard); if (state.guard) state.guard.fetchedAt = Date.now(); }
+      paint();
+    } catch (e) { paint(); }
+  }
   function guardCard() {
     const g = state.guard;
     if (noGuard()) return '';
@@ -3033,9 +3062,10 @@ screens.settings = (() => {
     return `<section class="card col g12">
       <div class="f g12"><h2 class="sec grow">Home guard</h2><span class="pill ${pc}"><span class="dot"></span>${word}</span></div>
       <p class="muted">Keeps the TV on Telly. The Home button comes back here, and the assistant and app buttons do nothing.</p>
+      ${modeNow() === 'FULL' ? '<p class="hint">Off while the TV is in Full mode. Your choice here applies when it is back in Simple mode.</p>' : ''}
       ${g.guardEnabled && !g.serviceEnabled ? `<p class="hint err">${g.canSelfManage ? 'The TV switched the guard off. Restart the TV, or turn the guard off and on again here.' : 'It needs a one-time setup from a computer (tools/tv-admin.sh guard-on).'}</p>` : ''}
       ${paused ? `<div class="f fw g12 card" style="padding:12px"><div class="grow" style="min-width:160px"><div style="font-weight:600" id="pauseLeft">Paused. ${mm} min ${String(ss).padStart(2, '0')} s left</div><div class="cap">You can use the TV's own settings, like Wi-Fi, until then.</div></div><button class="btn pri" id="gResume">Resume now</button></div>` : ''}
-      <div class="f fw g8">${g.guardEnabled && !paused ? '<button class="btn" id="gPause">Pause for 15 minutes</button>' : ''}<button class="btn" id="gToggle">${g.guardEnabled ? 'Turn off' : 'Turn on'}</button></div>
+      <div class="f fw g8">${g.guardEnabled && !paused && modeNow() !== 'FULL' ? '<button class="btn" id="gPause">Pause for 15 minutes</button>' : ''}<button class="btn" id="gToggle">${g.guardEnabled ? 'Turn off' : 'Turn on'}</button></div>
       <details><summary>${ico('right', 18)}YouTube account screen</summary><div class="col g8">
         <p class="muted">When YouTube asks who is watching, Telly can choose the first account. Show that screen on the TV, then press Remember.</p>
         <p class="cap">${!g.youtubePickerSupported ? 'Needs Android 13 or newer on the TV.' : g.youtubePickerLearnedAt ? `Remembered ${esc(whenPast(Date.now() - (g.now - g.youtubePickerLearnedAt)))}.${g.youtubePickerAt ? ' Last chose the first account ' + esc(whenPast(Date.now() - (g.now - g.youtubePickerAt))) + '.' : ''}` : 'Not remembered yet.'}</p>
@@ -3267,6 +3297,7 @@ screens.settings = (() => {
     el.innerHTML = `<div class="g2">
       <div class="col g24">
         <h2 class="grp">Viewing</h2>
+        ${modeCard()}
         <section class="card col g12"><h2 class="sec">TV language</h2>
           <div class="seg full" role="radiogroup">${[['', 'Same as the TV'], ['en', 'English'], ['ar', 'العربية']].map(([k, l]) => `<button data-lang="${k}" class="${lang === k ? 'on' : ''}" role="radio" aria-checked="${lang === k}" ${k === 'ar' ? 'lang="ar" dir="rtl"' : ''}>${l}</button>`).join('')}</div>
           <p class="hint">Changes the words on the TV screen, like the channel banner. This page stays in English.</p></section>
@@ -3394,6 +3425,7 @@ screens.settings = (() => {
       };
     }
     const so = $('#signOut', el); if (so) so.onclick = async () => { try { await POST('/api/auth/logout'); } catch (e) { /* ignore */ } state.token = null; store.sset('stv.token', null); showLogin(); };
+    el.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => switchMode(b.dataset.mode); });
     const g = state.guard;
     const gp = $('#gPause', el); if (gp) gp.onclick = async () => { try { state.guard = await saving(() => POST('/api/guard/pause', { minutes: 15 }), 'Paused for 15 minutes.'); state.guard.fetchedAt = Date.now(); paint(); } catch (e) { /* toast */ } };
     const gr = $('#gResume', el); if (gr) gr.onclick = async () => { try { state.guard = await saving(() => POST('/api/guard/resume'), 'The guard is on again.'); state.guard.fetchedAt = Date.now(); paint(); } catch (e) { /* toast */ } };

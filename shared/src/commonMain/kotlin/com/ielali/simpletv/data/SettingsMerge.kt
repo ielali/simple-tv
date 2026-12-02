@@ -14,7 +14,8 @@ object SettingsMerge {
 
     fun merge(current: AppSettings, patch: JsonObject): AppSettings {
         val base = json.encodeToJsonElement(AppSettings.serializer(), current).jsonObject
-        val merged = JsonObject(base + patch.filterKeys { it in base })
+        // The mode changes only through ModeSwitcher, which also moves the guard and the home screen.
+        val merged = JsonObject(base + patch.filterKeys { it in base && it != "mode" })
         return sanitize(json.decodeFromJsonElement(AppSettings.serializer(), merged))
     }
 

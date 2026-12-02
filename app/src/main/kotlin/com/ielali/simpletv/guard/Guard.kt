@@ -28,5 +28,5 @@ object GuardPause {
      * from a sideload install).
      */
     fun shownUntil(s: AppSettings, guardAvailable: Boolean): Long =
-        if (guardAvailable && s.guardEnabled) s.guardPausedUntil else 0L
+        if (guardAvailable && com.ielali.simpletv.data.ModeRules.guardWanted(s)) s.guardPausedUntil else 0L
 }

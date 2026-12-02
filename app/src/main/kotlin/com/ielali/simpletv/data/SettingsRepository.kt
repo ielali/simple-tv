@@ -13,4 +13,7 @@ class SettingsRepository(context: Context) {
     /** settings.json in a backup (ADR-037). */
     val backup: BackedUpFile = store.backup("settings.json")
     suspend fun replace(settings: AppSettings): AppSettings = store.replace(settings)
+
+    /** Reads, changes and writes as one step, so a change made meanwhile is not undone. */
+    suspend fun update(change: (AppSettings) -> AppSettings): AppSettings = store.update(change)
 }

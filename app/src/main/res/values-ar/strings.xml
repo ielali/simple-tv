@@ -32,4 +32,6 @@
     <string name="checking_films">جارٍ فحص الأفلام…</string>
     <string name="no_films">لا يوجد ما يُعرض على هذه القناة بعد</string>
     <string name="settings_escape">لاستخدام إعدادات التلفاز نفسه، اضغط مطوّلًا على زر الرجوع لمدة 5 ثوانٍ.</string>
+    <string name="full_soon_title">Telly في الوضع الكامل</string>
+    <string name="full_soon_body">البث المباشر ودليل البرامج والأفلام والمسلسلات تصل مع التحديثات القادمة. للعودة إلى الوضع البسيط، افتح صفحة الإعداد:</string>
 </resources>

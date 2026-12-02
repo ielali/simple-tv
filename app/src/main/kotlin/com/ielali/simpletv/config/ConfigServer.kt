@@ -12,6 +12,8 @@ import com.ielali.simpletv.data.PreviewSessions
 import com.ielali.simpletv.data.ProviderImport
 import com.ielali.simpletv.data.ProviderLoader
 import com.ielali.simpletv.data.SettingsMerge
+import com.ielali.simpletv.data.ModeRules
+import com.ielali.simpletv.data.TvMode
 import com.ielali.simpletv.data.playsOnSimpleTv
 import com.ielali.simpletv.guard.KeyLog
 import io.ktor.http.ContentType
@@ -132,6 +134,13 @@ class ConfigServer(
     data class Done(val ok: Boolean = true)
 
     @Serializable
+    data class ModeRequest(val mode: String = "")
+
+    /** The TV's mode; after a switch, whether the home screen and the guard followed it. */
+    @Serializable
+    data class ModeView(val mode: String, val guardAvailable: Boolean, val homeOk: Boolean = true, val guardOk: Boolean = true)
+
+    @Serializable
     data class Status(
         val appVersion: String,
         val channelCount: Int,
@@ -247,11 +256,28 @@ class ConfigServer(
                 put("/api/settings") {
                     val before = settingsRepo.current()
                     val saved = settingsRepo.replace(SettingsMerge.merge(before, call.receive<JsonObject>()))
-                    if (saved.guardEnabled != before.guardEnabled) guard.apply(saved.guardEnabled)
+                    // In Full mode the choice is kept for the next switch to Simple, and the guard stays off (F5).
+                    if (saved.guardEnabled != before.guardEnabled) guard.apply(ModeRules.guardWanted(saved))
                     if (saved.hideAdult != before.hideAdult || saved.ratingCountry != before.ratingCountry) {
                         app.appScope.launch { app.meta.checkChannels() }
                     }
                     call.respond(saved)
+                }
+                // Simple or Full (ADR-033). Only here, so the guard and the home screen always move with it.
+                get("/api/mode") { call.respond(ModeView(settingsRepo.current().mode.name, guard.available)) }
+                put("/api/mode") {
+                    val target = runCatching { call.receive<ModeRequest>().mode }.getOrNull()
+                        ?.let { name -> TvMode.entries.firstOrNull { it.name == name } }
+                    if (target == null) {
+                        call.respond(HttpStatusCode.BadRequest, ErrorBody("Choose Simple or Full."))
+                        return@put
+                    }
+                    val r = app.modes.switchTo(target, settingsRepo.current())
+                    if (!r.saved) {
+                        call.respond(HttpStatusCode.InternalServerError, ErrorBody("The TV could not save the mode. Try again."))
+                        return@put
+                    }
+                    call.respond(ModeView(r.mode.name, guard.available, homeOk = r.homeOk, guardOk = r.guardOk))
                 }
                 // The guard's routes are the flavour's (ADR-033, S7): all of them in sideload, only
                 // GET /api/guard, saying it is not available, in play.

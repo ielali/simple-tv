@@ -174,7 +174,8 @@ class HomeGuardService : AccessibilityService() {
     private fun config(): GuardConfig {
         val s = (application as SimpleTvApp).settings.current()
         return GuardConfig(
-            enabled = s.guardEnabled,
+            // Never in Full mode, even if Android still has the service on (F5).
+            enabled = com.ielali.simpletv.data.ModeRules.guardWanted(s),
             pausedUntil = s.guardPausedUntil,
             extraBlockedKeys = s.guardBlockedKeys.toSet(),
             allowedExternalPackages = GuardState.allowedExternalPackages,

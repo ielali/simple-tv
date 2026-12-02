@@ -1080,6 +1080,27 @@ M1 (#4) settled the open points, approved with the plan:
   merge. It is applied at Telly's next start, not in place (ADR-037).
 - The `play` build's Simple mode gets nothing extra in M1: it relies on Telly being the home app.
 
+M3 (#6) settled how the TV switches, approved with the plan:
+- The mode is `mode` in settings.json, `SIMPLE` when absent, so every earlier install stays Simple
+  (S8). A value Telly does not know reads as Simple rather than failing the file, which would reset
+  every setting. New installs also open in Simple until M7's first run asks.
+- The mode changes only through `PUT /api/mode` (and, from slice 2, the TV), never through the
+  settings route, so the guard and the home screen always move with it (`ModeSwitcher`). The mode is
+  saved first; a step that fails leaves the TV in the new mode and the next start puts it right
+  (`reconcile`). To Full: the guard goes off, then Telly stops offering itself as a home screen. To
+  Simple: the page's server comes on, the home offer returns, the guard goes back to the household's
+  choice (kept while in Full), and Telly asks to come to the front.
+- The home screen offer moved from `MainActivity` to the `HomeEntry` activity alias, which the switch
+  turns off in Full mode. Only Telly's own component changes; the stock home is never touched (A5).
+  On a box where someone had chosen Telly as the home app "Always", that choice pointed at
+  `MainActivity` and Android asks once more after this update; Google TV devices, the Kogan included,
+  never offered the choice, and their home stays Google's.
+- Coming to the front from the background needs an exemption: the guard gives one in the sideload
+  build. Without it (the play build, or the guard turned off) Android refuses, so the page says to
+  press Home, which Simple mode then answers.
+- In Full mode Telly does not start at boot (F5), and the channel does not play behind Full mode's
+  screen.
+
 Consequences: CLAUDE.md's product rules are split into All modes, Simple mode and Full mode. Old
 rule 8 ("configuration happens off the TV") becomes A6, "configuration is possible off the TV".
 On-screen keyboards are allowed in Full mode only, always with a QR code to type on a phone

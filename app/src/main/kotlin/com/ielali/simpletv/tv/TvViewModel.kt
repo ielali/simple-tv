@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -147,7 +148,10 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     init {
         // Streams and film/series channels play on this screen; YouTube uses the WebView or the YouTube app.
         viewModelScope.launch {
-            controller.current.collectLatest { ch ->
+            // Only Simple mode plays on this screen for now: in Full mode the channel waits, silent.
+            combine(controller.current, simpleTv.settings.settings.map { it.mode }.distinctUntilChanged()) { ch, mode ->
+                ch.takeIf { mode == com.ielali.simpletv.data.TvMode.SIMPLE }
+            }.collectLatest { ch ->
                 saveQueueProgress()
                 ch?.let { c -> viewModelScope.launch { runCatching { simpleTv.guide.touch(c) } } }
                 // OK on a live channel already playing in the list's preview window: no new tuning.

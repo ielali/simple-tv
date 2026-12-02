@@ -1,0 +1,113 @@
+package com.ielali.simpletv.data
+
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+
+/**
+ * The TV's mode (ADR-033). Simple is the original product and what every existing install opens in
+ * (S8); Full is the household player.
+ */
+@Serializable(with = TvModeSerializer::class)
+enum class TvMode { SIMPLE, FULL }
+
+/**
+ * Reads a mode it does not know (a newer Telly's, a damaged file) as Simple. A plain enum would fail
+ * the whole settings file, and settings.json would fall back to every default.
+ */
+object TvModeSerializer : KSerializer<TvMode> {
+    override val descriptor = PrimitiveSerialDescriptor("com.ielali.simpletv.data.TvMode", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: TvMode) = encoder.encodeString(value.name)
+    override fun deserialize(decoder: Decoder): TvMode {
+        val name = runCatching { decoder.decodeString() }.getOrNull()
+        return TvMode.entries.firstOrNull { it.name == name } ?: TvMode.SIMPLE
+    }
+}
+
+/** What each mode means for the rest of the TV (S6, S7, F5). */
+object ModeRules {
+    /** The home guard runs only in Simple mode, and only when the household wants it (S7, F5). */
+    fun guardWanted(s: AppSettings): Boolean = s.mode == TvMode.SIMPLE && s.guardEnabled
+
+    /** Telly offers itself as the home screen only in Simple mode (F5). */
+    fun offersHome(mode: TvMode): Boolean = mode == TvMode.SIMPLE
+
+    /** Only Simple mode brings Telly up at boot: in Full mode it is an ordinary app (F5). */
+    fun startsAtBoot(mode: TvMode): Boolean = mode == TvMode.SIMPLE
+}
+
+/** The platform's side of a mode switch. Each step reports whether it worked; none throws but [save]. */
+interface ModeEffects {
+    /** Writes the mode to settings.json and returns the saved settings. */
+    suspend fun save(mode: TvMode): AppSettings
+
+    /** Turns the setup page's server on (S6). Until M7 can turn it off, it is always on. */
+    fun serverOn(): Boolean
+
+    /** Offers Telly as a home screen, or stops offering it (F5). */
+    fun offerHome(offered: Boolean): Boolean
+
+    /** Switches the home guard to [wanted]; true when Android now matches. */
+    fun applyGuard(wanted: Boolean): Boolean
+
+    /** At start: turns a wanted guard back on, leaves an unwanted one as it is. */
+    fun ensureGuard(wanted: Boolean)
+
+    /** Puts Telly's screen in front of whatever app is showing. */
+    fun bringForward()
+}
+
+/** How a switch went. [mode] is the mode the TV is in afterwards. */
+data class ModeResult(
+    val mode: TvMode,
+    val saved: Boolean,
+    val homeOk: Boolean = false,
+    val guardOk: Boolean = false,
+    val serverOk: Boolean = false,
+)
+
+/**
+ * Switches the TV between modes, one switch at a time (ADR-033).
+ *
+ * The mode is saved first, so a step that fails leaves the TV in the new mode with that step to put
+ * right at the next start ([reconcile]), never half in the old one. To Full: the guard goes off, then
+ * Telly stops offering itself as the home screen. To Simple: the page's server comes on (it is how
+ * Simple mode is set up), Telly offers itself as the home screen again, the guard goes back to the
+ * household's choice, and Telly comes to the front so the viewer sees their channel.
+ */
+class ModeSwitcher(private val effects: ModeEffects) {
+    private val lock = Mutex()
+
+    suspend fun switchTo(target: TvMode, current: AppSettings): ModeResult = lock.withLock {
+        val saved = runCatching { effects.save(target) }.getOrNull()
+            ?: return@withLock ModeResult(current.mode, saved = false)
+        when (target) {
+            TvMode.FULL -> {
+                val guardOk = effects.applyGuard(false)
+                val homeOk = effects.offerHome(false)
+                ModeResult(TvMode.FULL, saved = true, homeOk = homeOk, guardOk = guardOk, serverOk = true)
+            }
+            TvMode.SIMPLE -> {
+                val serverOk = effects.serverOn()
+                val homeOk = effects.offerHome(true)
+                val guardOk = effects.applyGuard(ModeRules.guardWanted(saved))
+                if (current.mode != TvMode.SIMPLE) effects.bringForward()
+                ModeResult(TvMode.SIMPLE, saved = true, homeOk = homeOk, guardOk = guardOk, serverOk = serverOk)
+            }
+        }
+    }
+
+    /**
+     * At start: the home screen and the guard follow the saved mode, whatever put it there (a switch
+     * cut short, a restored backup). Simple mode only repairs a wanted guard, as before M3 (S8).
+     */
+    fun reconcile(s: AppSettings) {
+        effects.offerHome(ModeRules.offersHome(s.mode))
+        if (s.mode == TvMode.SIMPLE) effects.ensureGuard(s.guardEnabled) else effects.applyGuard(false)
+    }
+}
