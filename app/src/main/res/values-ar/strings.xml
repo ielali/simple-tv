@@ -7,7 +7,6 @@
     <string name="settings_title">الإعدادات</string>
     <string name="settings_hint">افتح هذا العنوان على هاتف أو حاسوب لتغيير القنوات:</string>
     <string name="scan_hint">أو امسح الرمز بكاميرا الهاتف.</string>
-    <string name="settings_pin">رمز الصفحة: %1$s</string>
     <string name="guide_now">الآن</string>
     <string name="guide_next">التالي</string>
     <string name="paused">متوقف مؤقتًا</string>
@@ -35,4 +34,20 @@
     <string name="full_soon_title">Telly في الوضع الكامل</string>
     <string name="full_soon_body">البث المباشر ودليل البرامج والأفلام والمسلسلات تصل مع التحديثات القادمة. للعودة إلى الوضع البسيط، افتح صفحة الإعداد:</string>
     <string name="full_no_network">التلفاز غير متصل بشبكة المنزل.</string>
+    <string name="simple_pin_enter">أدخل رمز PIN</string>
+    <string name="simple_pin_hint">أزرار الأرقام ثم موافق. اضغط رجوع للعودة إلى التلفاز.</string>
+    <string name="simple_pin_wrong">الرمز خاطئ</string>
+    <plurals name="simple_pin_tries">
+        <item quantity="zero">لم تبقَ محاولات. اضغط رجوع للعودة إلى التلفاز.</item>
+        <item quantity="one">بقيت محاولة واحدة. اضغط رجوع للعودة إلى التلفاز.</item>
+        <item quantity="two">بقيت محاولتان. اضغط رجوع للعودة إلى التلفاز.</item>
+        <item quantity="few">بقيت %1$d محاولات. اضغط رجوع للعودة إلى التلفاز.</item>
+        <item quantity="many">بقيت %1$d محاولة. اضغط رجوع للعودة إلى التلفاز.</item>
+        <item quantity="other">بقيت %1$d محاولة. اضغط رجوع للعودة إلى التلفاز.</item>
+    </plurals>
+    <string name="simple_pin_locked">مقفل</string>
+    <string name="simple_pin_retry">حاول مجدداً بعد %1$s. اضغط رجوع للعودة إلى التلفاز.</string>
+    <string name="code_title">رمز الدخول</string>
+    <string name="code_hint">اكتبه في صفحة الإعداد</string>
+    <string name="code_left">بقي %1$s</string>
 </resources>

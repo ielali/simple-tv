@@ -10,7 +10,6 @@ import com.ielali.simpletv.data.Channel
 import com.ielali.simpletv.data.ChannelList
 import com.ielali.simpletv.data.NowNext
 import com.ielali.simpletv.data.QueuePlayback
-import com.ielali.simpletv.data.SecretsStore
 import com.ielali.simpletv.data.SourceType
 import com.ielali.simpletv.data.playsOnSimpleTv
 import kotlinx.coroutines.delay
@@ -40,8 +39,10 @@ data class TvUiState(
     val youtubeInApp: Boolean = false,
     /** Film or episode now playing on a film/series channel. */
     val nowTitle: String? = null,
-    /** The config page PIN, shown only on the TV's settings screen. */
-    val pin: String? = null,
+    /** Holding MENU to leave Simple mode: the PIN band (S6). The TV never shows the PIN itself (A8). */
+    val leaveBand: LeaveBand? = null,
+    /** The one-time sign-in code the page asked for (ADR-033). */
+    val signInCode: com.ielali.simpletv.config.PinAuth.OneTimeCode? = null,
     /** A film or episode paused with OK. */
     val paused: Boolean = false,
     /** Live channels: what is on now and next, from the TV guide. */
@@ -103,8 +104,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     val uiState: StateFlow<TvUiState> = combine(
         simpleTv.channels.channels, controller.current, controller.tuner.pendingDigits, controller.bannerVisible,
         settingsVisible, engine.state, simpleTv.settings.settings, controller.externalUnavailable,
-        simpleTv.queue.nowTitle, simpleTv.secrets.secrets, paused, simpleTv.guide.version, controller.listIndex,
-        playing, ytNow, hint, ytProblem, queueEmpty,
+        simpleTv.queue.nowTitle, simpleTv.leave.band, paused, simpleTv.guide.version, controller.listIndex,
+        playing, ytNow, hint, ytProblem, queueEmpty, simpleTv.pinAuth.code,
     ) { values ->
         val current = values[1] as Channel?
         @Suppress("UNCHECKED_CAST")
@@ -122,7 +123,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             youtubeInApp = controller.usesExternalPlayer(current),
             nowTitle = now?.takeIf { it.first == current?.id && current.playlist != null }?.second
                 ?: (values[14] as Pair<*, *>?)?.takeIf { it.first == current?.id }?.second as String?,
-            pin = (values[9] as SecretsStore.Secrets).pin,
+            leaveBand = values[9] as LeaveBand?,
+            signInCode = values[18] as com.ielali.simpletv.config.PinAuth.OneTimeCode?,
             paused = values[10] as Boolean,
             guide = current?.let { simpleTv.guide.nowNext(it) },
             listIndex = listIndex,
@@ -146,6 +148,10 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     private var queueItem: Pair<Channel, String>? = null
 
     init {
+        // The leave-PIN band replaces the settings card and the channel list.
+        viewModelScope.launch {
+            simpleTv.leave.band.collect { b -> if (b != null) { settingsVisible.value = false; controller.closeList() } }
+        }
         // Streams and film/series channels play on this screen; YouTube uses the WebView or the YouTube app.
         viewModelScope.launch {
             // Only Simple mode plays on this screen for now: in Full mode the channel waits, silent.
@@ -441,7 +447,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
      * Keys the TV owns. Everything else (volume, power, mute) must reach the system untouched. [key] is
      * the button's name in Telly (RemoteKeys), null when it has none; [keyCode] finds a caregiver's button.
      */
-    fun handles(key: RemoteKey?, keyCode: Int): Boolean = ScreenKeys.handles(
+    fun handles(key: RemoteKey?, keyCode: Int): Boolean =
+        (simpleTv.leave.isOpen && key != null) || (key == RemoteKey.BACK && codeShowing()) || ScreenKeys.handles(
         key,
         hasRole = controller.roleOf(keyCode) != null,
         listOpen = controller.isListOpen(),
@@ -450,6 +457,10 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Central remote handler for the first DOWN of a handled key. Returns true when consumed. */
     fun onKeyDown(key: RemoteKey?, keyCode: Int): Boolean {
+        // The leave-PIN band takes every key while it is open; BACK closes a sign-in code early.
+        if (simpleTv.leave.onKey(key)) return true
+        if (key == RemoteKey.BACK && codeShowing()) { simpleTv.pinAuth.dismissCode(); return true }
+        if (key == RemoteKey.MENU) simpleTv.leave.onMenuDown()
         // The caregiver's buttons first, as before: a settings save on the server's thread can change
         // them mid-press. Everything else read here only changes on this (the main) thread.
         val role = controller.roleOf(keyCode)
@@ -481,8 +492,16 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A held arrow or channel key keeps moving through the list. */
     fun onKeyRepeat(key: RemoteKey?) {
+        if (key == RemoteKey.MENU) simpleTv.leave.onMenuDown()
         if (ScreenKeys.repeatsInList(key, controller.isListOpen())) controller.onListKey(key)
     }
+
+    /** MENU let go: a hold shorter than 5 s opens nothing. */
+    fun onKeyUp(key: RemoteKey?) {
+        if (key == RemoteKey.MENU) simpleTv.leave.onMenuUp()
+    }
+
+    private fun codeShowing() = simpleTv.pinAuth.code.value?.let { it.expiresAt > System.currentTimeMillis() } == true
 
     private companion object {
         /** YouTube player states the playlist page reports. */

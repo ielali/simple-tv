@@ -32,7 +32,7 @@ fun Route.pinGate(auth: PinAuth, pinSet: () -> Boolean) {
         if (pinSet() && !PinGate.isOpen(call.request.httpMethod, routed ?: raw) &&
             !auth.isValid(PinGate.tokenOf(call.request.headers[HttpHeaders.Authorization]))
         ) {
-            call.respond(HttpStatusCode.Unauthorized, ConfigServer.ErrorBody("Enter the PIN shown on the TV.", "signin"))
+            call.respond(HttpStatusCode.Unauthorized, ConfigServer.ErrorBody("Sign in with the PIN first.", "signin"))
             finish()
         }
     }
@@ -49,7 +49,9 @@ fun Route.restoreGate(restorePending: () -> Boolean) {
         val routed = (call as? RoutingApplicationCall)?.route?.let(PinGate::pathOf) ?: call.request.path()
         if (!routed.startsWith("/api/") && !call.request.path().startsWith("/api/")) return@intercept
         // Signing in and out change nothing kept; cancelling is how the household lifts this.
-        if (routed == "/api/auth/login" || routed == "/api/auth/logout" || routed == "/api/backup/cancel") return@intercept
+        if (routed == "/api/auth/login" || routed == "/api/auth/logout" || routed == "/api/auth/forgot" ||
+            routed == "/api/backup/cancel"
+        ) return@intercept
         call.respond(HttpStatusCode.Conflict, ConfigServer.ErrorBody(RESTORE_WAITING, "restoring"))
         finish()
     }
@@ -69,6 +71,8 @@ object PinGate {
      */
     fun isOpen(method: HttpMethod, path: String) =
         (method == HttpMethod.Get && path == "/api/auth") || (method == HttpMethod.Post && path == "/api/auth/login") ||
+            // "Forgot PIN?" only makes the TV show a code to whoever is in the room (ADR-033).
+            (method == HttpMethod.Post && path == "/api/auth/forgot") ||
             (method == HttpMethod.Get && path == "/api/backup/result")
 
     /** The path a route was declared with, such as `/api/channels/{id}`. */

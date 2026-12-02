@@ -18,6 +18,7 @@ import com.ielali.simpletv.guard.KeyLog
 import com.ielali.simpletv.guard.KeyLogEntry
 import com.ielali.simpletv.config.NetworkAddress
 import com.ielali.simpletv.data.TvMode
+import com.ielali.simpletv.tv.CodeBand
 import com.ielali.simpletv.tv.FullModeScreen
 import com.ielali.simpletv.tv.LocaleSupport
 import com.ielali.simpletv.tv.PlayerScreen
@@ -64,7 +65,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             val tvMode by mode.collectAsStateWithLifecycle()
             if (tvMode == TvMode.FULL) {
+                val code by app.pinAuth.code.collectAsStateWithLifecycle()
                 FullModeScreen(NetworkAddress.lanIp()?.let(app.page::url))
+                code?.let { CodeBand(it, solid = true) }
             } else {
                 val state by vm.uiState.collectAsStateWithLifecycle()
                 PlayerScreen(state = state, vm = vm)
@@ -97,6 +100,8 @@ class MainActivity : ComponentActivity() {
         if (!vm.handles(key, event.keyCode)) return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN) {
             if (event.repeatCount == 0) vm.onKeyDown(key, event.keyCode) else vm.onKeyRepeat(key)
+        } else if (event.action == KeyEvent.ACTION_UP) {
+            vm.onKeyUp(key)
         }
         return true
     }

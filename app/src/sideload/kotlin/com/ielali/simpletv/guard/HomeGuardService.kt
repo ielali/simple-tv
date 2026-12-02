@@ -344,6 +344,11 @@ class HomeGuardService : AccessibilityService() {
             HomeGuardPolicy.onKey(code, config(), now)
         }
         val firstDown = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+        // A MENU hold over YouTube: Telly comes forward with the leave-PIN band when it reaches 5 s.
+        if (HomeGuardPolicy.watchesMenuHold(code, config(), tv.isExternalFront())) {
+            val leave = (application as SimpleTvApp).leave
+            if (event.action == KeyEvent.ACTION_DOWN) leave.onMenuDown() else if (event.action == KeyEvent.ACTION_UP) leave.onMenuUp()
+        }
         if (firstDown) {
             KeyLog.shared.record(
                 KeyLogEntry(System.currentTimeMillis(), code, KeyEvent.keyCodeToString(code), "guard", action.name)

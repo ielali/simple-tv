@@ -94,6 +94,26 @@ class TvControllerTest {
     }
 
     @Test
+    fun `a youtube-app channel waits while Telly's screen is held and goes back after`() = runTest {
+        val r = rig(last = 2)
+        var held = true
+        r.controller.holdsScreen = { held }
+        r.controller.onAppVisible(true)
+        assertTrue(r.launcher.opened.isEmpty())
+        held = false
+        r.controller.resumeExternal()
+        assertEquals(listOf(2), r.launcher.opened)
+    }
+
+    @Test
+    fun `resuming does nothing for a channel that plays on Telly's screen`() = runTest {
+        val r = rig(last = 1)
+        r.controller.onAppVisible(true)
+        r.controller.resumeExternal()
+        assertTrue(r.launcher.opened.isEmpty())
+    }
+
+    @Test
     fun `restores the last channel silently`() = runTest {
         val r = rig(last = 3)
         assertEquals(3, r.controller.current.value?.number)

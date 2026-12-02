@@ -317,7 +317,7 @@ class BackupRoutes(
         respond(status, Problem(message, code))
 
     private suspend fun ApplicationCall.signIn() =
-        respond(HttpStatusCode.Unauthorized, ConfigServer.ErrorBody("Enter the PIN shown on the TV.", "signin"))
+        respond(HttpStatusCode.Unauthorized, ConfigServer.ErrorBody("Sign in with the PIN first.", "signin"))
 
     private suspend fun ApplicationCall.tooLarge() =
         problem(HttpStatusCode.PayloadTooLarge, messageOf(BackupError.TooLarge(Backup.MAX_FILE_BYTES)), "large")
