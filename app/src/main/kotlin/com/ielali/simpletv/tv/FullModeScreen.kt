@@ -36,10 +36,13 @@ fun FullModeScreen(configUrl: String?) {
             stringResource(R.string.full_soon_body), color = Color(0xFFAAB4C6), fontSize = 22.sp, textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 24.dp).widthIn(max = 720.dp),
         )
-        // An address reads left to right in every language. Without one, the TV is not on the network.
+        // An address reads left to right in every language. Without one, the TV is not on the network,
+        // said in the TV's language and direction.
         Text(
             configUrl ?: stringResource(R.string.full_no_network), color = Color(0xFFF2F4F8), fontSize = 28.sp, fontWeight = FontWeight.Bold,
-            style = TextStyle(textDirection = TextDirection.Ltr), modifier = Modifier.padding(top = 16.dp),
+            textAlign = TextAlign.Center,
+            style = if (configUrl != null) TextStyle(textDirection = TextDirection.Ltr) else TextStyle.Default,
+            modifier = Modifier.padding(top = 16.dp),
         )
     }
 }

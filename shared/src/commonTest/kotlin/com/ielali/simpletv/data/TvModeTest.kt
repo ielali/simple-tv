@@ -28,6 +28,15 @@ class TvModeTest {
     }
 
     @Test
+    fun `a mode that is not text reads as Simple and keeps the other settings`() {
+        for (v in listOf("null", "3", "{}", "[\"FULL\"]")) {
+            val s = json.decodeFromString(AppSettings.serializer(), """{"mode": $v, "showClock": false}""")
+            assertEquals(TvMode.SIMPLE, s.mode, v)
+            assertFalse(s.showClock, v)
+        }
+    }
+
+    @Test
     fun `the mode is written and read back`() {
         val text = json.encodeToString(AppSettings.serializer(), AppSettings(mode = TvMode.FULL))
         assertTrue("\"mode\":\"FULL\"" in text.replace(" ", ""))
@@ -40,7 +49,10 @@ class TvModeTest {
         val merged = SettingsMerge.merge(AppSettings(), patch)
         assertEquals(TvMode.SIMPLE, merged.mode)
         assertFalse(merged.showClock)
-        assertEquals(TvMode.FULL, SettingsMerge.merge(AppSettings(mode = TvMode.FULL), patch).mode)
+        val back = Json.parseToJsonElement("""{"mode": "SIMPLE"}""") as JsonObject
+        assertEquals(TvMode.FULL, SettingsMerge.merge(AppSettings(mode = TvMode.FULL), back).mode)
+        val odd = Json.parseToJsonElement("""{"mode": "KIOSK"}""") as JsonObject
+        assertEquals(TvMode.FULL, SettingsMerge.merge(AppSettings(mode = TvMode.FULL), odd).mode)
     }
 
     @Test
@@ -83,7 +95,7 @@ class TvModeTest {
     @Test
     fun `switching to Full saves first then drops the guard and the home screen`() = runTest {
         val fx = FakeEffects(AppSettings(guardEnabled = true))
-        val r = ModeSwitcher(fx).switchTo(TvMode.FULL, fx.settings)
+        val r = ModeSwitcher(fx).switchTo(TvMode.FULL)
         assertEquals(listOf("save FULL", "guard false", "home false"), fx.steps)
         assertEquals(ModeResult(TvMode.FULL, saved = true, homeOk = true, guardOk = true, serverOk = true), r)
     }
@@ -91,7 +103,7 @@ class TvModeTest {
     @Test
     fun `switching to Simple turns the server on and the guard back on last before coming forward`() = runTest {
         val fx = FakeEffects(AppSettings(mode = TvMode.FULL, guardEnabled = true))
-        val r = ModeSwitcher(fx).switchTo(TvMode.SIMPLE, fx.settings)
+        val r = ModeSwitcher(fx).switchTo(TvMode.SIMPLE)
         assertEquals(listOf("save SIMPLE", "server on", "home true", "guard true", "forward"), fx.steps)
         assertTrue(r.saved && r.homeOk && r.guardOk && r.serverOk)
     }
@@ -99,14 +111,14 @@ class TvModeTest {
     @Test
     fun `switching to Simple keeps the household's guard choice`() = runTest {
         val fx = FakeEffects(AppSettings(mode = TvMode.FULL, guardEnabled = false))
-        ModeSwitcher(fx).switchTo(TvMode.SIMPLE, fx.settings)
+        ModeSwitcher(fx).switchTo(TvMode.SIMPLE)
         assertTrue("guard false" in fx.steps)
     }
 
     @Test
     fun `a failed save changes nothing else`() = runTest {
         val fx = FakeEffects(AppSettings(), saveFails = true)
-        val r = ModeSwitcher(fx).switchTo(TvMode.FULL, fx.settings)
+        val r = ModeSwitcher(fx).switchTo(TvMode.FULL)
         assertEquals(listOf("save FULL"), fx.steps)
         assertFalse(r.saved)
         assertEquals(TvMode.SIMPLE, r.mode)
@@ -115,7 +127,7 @@ class TvModeTest {
     @Test
     fun `a step that fails is reported and the rest still run`() = runTest {
         val fx = FakeEffects(AppSettings(mode = TvMode.FULL), failing = setOf("home"))
-        val r = ModeSwitcher(fx).switchTo(TvMode.SIMPLE, fx.settings)
+        val r = ModeSwitcher(fx).switchTo(TvMode.SIMPLE)
         assertEquals(listOf("save SIMPLE", "server on", "home true", "guard true", "forward"), fx.steps)
         assertTrue(r.saved)
         assertFalse(r.homeOk)
@@ -125,7 +137,7 @@ class TvModeTest {
     @Test
     fun `a page server that does not start is reported`() = runTest {
         val fx = FakeEffects(AppSettings(mode = TvMode.FULL), failing = setOf("server"))
-        val r = ModeSwitcher(fx).switchTo(TvMode.SIMPLE, fx.settings)
+        val r = ModeSwitcher(fx).switchTo(TvMode.SIMPLE)
         assertTrue(r.saved && r.homeOk && r.guardOk)
         assertFalse(r.serverOk)
     }
@@ -143,7 +155,7 @@ class TvModeTest {
     @Test
     fun `switching to the mode the TV is in still puts every step right without coming forward`() = runTest {
         val fx = FakeEffects(AppSettings())
-        ModeSwitcher(fx).switchTo(TvMode.SIMPLE, fx.settings)
+        ModeSwitcher(fx).switchTo(TvMode.SIMPLE)
         assertEquals(listOf("save SIMPLE", "server on", "home true", "guard true"), fx.steps)
     }
 

@@ -3,6 +3,8 @@ package com.ielali.simpletv.data
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
@@ -24,7 +26,11 @@ object TvModeSerializer : KSerializer<TvMode> {
     override val descriptor = PrimitiveSerialDescriptor("com.ielali.simpletv.data.TvMode", PrimitiveKind.STRING)
     override fun serialize(encoder: Encoder, value: TvMode) = encoder.encodeString(value.name)
     override fun deserialize(decoder: Decoder): TvMode {
-        val name = runCatching { decoder.decodeString() }.getOrNull()
+        // In JSON, read the whole value whatever it is (null, a number, an object), so nothing is left
+        // half-read to fail the rest of the file.
+        val name = if (decoder is JsonDecoder) {
+            (decoder.decodeJsonElement() as? JsonPrimitive)?.takeIf { it.isString }?.content
+        } else runCatching { decoder.decodeString() }.getOrNull()
         return TvMode.entries.firstOrNull { it.name == name } ?: TvMode.SIMPLE
     }
 }
@@ -86,7 +92,8 @@ data class ModeResult(
 class ModeSwitcher(private val effects: ModeEffects) {
     private val lock = Mutex()
 
-    suspend fun switchTo(target: TvMode, current: AppSettings): ModeResult = lock.withLock {
+    suspend fun switchTo(target: TvMode): ModeResult = lock.withLock {
+        val current = effects.current()
         val saved = runCatching { effects.save(target) }.getOrNull()
             ?: return@withLock ModeResult(current.mode, saved = false)
         when (target) {

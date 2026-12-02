@@ -236,8 +236,9 @@ class ConfigServer(
         )
     }
 
-    fun start() {
-        if (engine != null) return
+    /** Starts the page; false when it could not listen (the port is taken), so a later call tries again. */
+    fun start(): Boolean {
+        if (engine != null) return true
         engine = embeddedServer(CIO, port = page.port, host = "0.0.0.0") {
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }) }
             routing {
@@ -277,7 +278,7 @@ class ConfigServer(
                         call.respond(HttpStatusCode.BadRequest, ErrorBody("Choose Simple or Full."))
                         return@put
                     }
-                    val r = app.modes.switchTo(target, settingsRepo.current())
+                    val r = app.modes.switchTo(target)
                     if (!r.saved) {
                         call.respond(HttpStatusCode.InternalServerError, ErrorBody("The TV could not save the mode. Try again."))
                         return@put
@@ -343,10 +344,11 @@ class ConfigServer(
                 with(preview) { install() }
                 with(backup) { install() }
             }
-        }.also {
-            runCatching { it.start(wait = false) }
-                .onFailure { e -> Log.e(TAG, "Config server failed to start on port ${page.port}", e) }
         }
+        val started = runCatching { engine?.start(wait = false) }
+            .onFailure { e -> Log.e(TAG, "Config server failed to start on port ${page.port}", e) }
+            .isSuccess
+        if (!started) { engine = null; return false }
         // The TV always wins: a preview ends the moment the TV's player needs its subscription.
         tvWatch = app.appScope.launch {
             // Letting go of the provider closes sockets, so that part runs off the main thread. Every few
@@ -363,6 +365,7 @@ class ConfigServer(
             }
         }
         Log.i(TAG, "Config server listening on ${NetworkAddress.configUrl(page)}")
+        return true
     }
 
     private fun Route.authRoutes() {

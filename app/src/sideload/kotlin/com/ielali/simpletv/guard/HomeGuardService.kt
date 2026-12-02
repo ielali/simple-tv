@@ -335,7 +335,8 @@ class HomeGuardService : AccessibilityService() {
     override fun onKeyEvent(event: KeyEvent?): Boolean {
         if (event == null) return false
         val code = event.keyCode
-        if (code == KeyEvent.KEYCODE_BACK) watchBackHold(event)
+        // The 5 s BACK hold is Simple mode's way to the TV's settings; in Full mode BACK is the app's own.
+        if (code == KeyEvent.KEYCODE_BACK && config().enabled) watchBackHold(event)
         val now = System.currentTimeMillis()
         val action = if (tv.isExternalFront()) {
             HomeGuardPolicy.onKeyDuringExternal(code, config(), now, tv.tuner.pendingDigits.value.isNotEmpty())

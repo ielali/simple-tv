@@ -177,7 +177,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
                     if (!open) return@collectLatest
                     open = false
                     val cur = controller.current.value
-                    if (cur?.id == openedOn && playing.value != expected(cur)) {
+                    if (cur?.id == openedOn && playing.value != expected(cur) && simpleMode()) {
                         previewedId = null
                         playChannel(cur)
                     }
@@ -204,6 +204,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         // Moves asked for on the config page (next, back to the start, pause, a chosen item).
         viewModelScope.launch {
             simpleTv.queue.commands.collect { c ->
+                if (!simpleMode()) return@collect
                 val ch = controller.current.value ?: return@collect
                 if (ch.id != c.channelId || ch.playlist == null) return@collect
                 if (c.reload) playQueued(ch, simpleTv.queue.current(ch), banner = true)
@@ -311,6 +312,9 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         teach(TvHint.CONTROLS, 10_000L)
     }
 
+    /** Only Simple mode plays on this screen for now; Full mode's screens come with their own player. */
+    private fun simpleMode() = simpleTv.settings.current().mode == com.ielali.simpletv.data.TvMode.SIMPLE
+
     /** What the player should be playing for [ch]: its id when it plays on this screen. */
     private fun expected(ch: Channel?): String? = if (ch != null && ch.playsOnSimpleTv) ch.id else null
 
@@ -339,6 +343,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
      * it back; YouTube, film and series channels show their logo instead (nothing plays).
      */
     private suspend fun preview(ch: Channel) {
+        if (!simpleMode()) return
         val cur = controller.current.value
         if (ch.id == cur?.id) {
             if (playing.value != expected(cur)) { previewedId = null; playChannel(cur) }

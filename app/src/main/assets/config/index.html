@@ -3040,16 +3040,19 @@ screens.settings = (() => {
     if (to === modeNow()) return;
     const full = to === 'FULL';
     const ok = await dialog(full
-      ? { title: 'Switch this TV to Full mode?', text: 'Everyone using the remote will see Live TV, the guide, films, series and search. The home guard turns off, and the Home button goes to Google TV.', ok: 'Switch to Full mode' }
+      ? { title: 'Switch this TV to Full mode?', text: 'Everyone using the remote will see Live TV, the guide, films, series and search.' + (noGuard() ? ' The Home button goes to Google TV.' : ' The home guard turns off, and the Home button goes to Google TV.'), ok: 'Switch to Full mode' }
       : { title: 'Switch this TV to Simple mode?', text: 'The TV will show one channel at a time with a big number. Menus, the guide, films and search go away on the TV. Leaving Simple mode later needs this page.', ok: 'Switch to Simple mode' });
     if (!ok) return;
     try {
-      const r = await saving(() => PUT('/api/mode', { mode: to }), full ? 'The TV is in Full mode.' : 'The TV is in Simple mode.');
+      const r = await saving(() => PUT('/api/mode', { mode: to }), null);
       state.settings = await GET('/api/settings');
-      // Without a running guard Android may keep Telly behind another app, and only a chosen home app answers Home.
-      if (!full && r.homeOk && r.guardOk && r.serverOk && !(r.guardAvailable && S().guardEnabled)) toast('The TV is in Simple mode. If it isn\u2019t showing your channel, press Home and choose Telly, or open Telly from the TV\u2019s apps.', null, 8000);
-      if (!r.serverOk) toast('The TV switched, but this page could not restart on it. Restart the TV to finish.', null, 8000);
-      if (!r.homeOk || !r.guardOk) toast(r.guardOk ? 'The TV switched, but could not change its Home button. Restart the TV to finish.' : 'The TV switched, but the home guard did not follow. Restart the TV to finish.', null, 8000);
+      // One message: what did not follow, else what to do when Android keeps Telly behind another app
+      // (no running guard), else plain success.
+      const missed = [!r.homeOk && 'its Home button', !r.guardOk && 'the home guard', !r.serverOk && 'this page'].filter(Boolean);
+      const name = full ? 'Full' : 'Simple';
+      if (missed.length) toast(`The TV is in ${name} mode, but ${missed.join(' and ')} did not follow. Restart the TV to finish.`, null, 8000);
+      else if (!full && !(r.guardAvailable && S().guardEnabled)) toast('The TV is in Simple mode. If it isn\u2019t showing your channel, press Home and choose Telly, or open Telly from the TV\u2019s apps.', null, 8000);
+      else toast(`The TV is in ${name} mode.`);
       if (r.guardAvailable) { state.guard = await GET('/api/guard').catch(() => state.guard); if (state.guard) state.guard.fetchedAt = Date.now(); }
       paint();
     } catch (e) { paint(); }
@@ -3058,17 +3061,19 @@ screens.settings = (() => {
     const g = state.guard;
     if (noGuard()) return '';
     if (!g) return `<section class="card col g12"><h2 class="sec">Home guard</h2><div class="skel"></div></section>`;
-    const paused = g.pausedUntil > g.now; const left = Math.max(0, g.pausedUntil - g.now - (Date.now() - (g.fetchedAt || Date.now())));
-    const word = !g.guardEnabled ? 'Off' : !g.serviceEnabled ? 'Not active' : paused ? 'Paused' : 'On';
-    const pc = !g.guardEnabled ? 'info' : !g.serviceEnabled ? 'err' : paused ? 'warn' : 'ok';
+    // In Full mode the guard is off by design: no error, no pause, only the household's choice for Simple mode.
+    const inFull = modeNow() === 'FULL';
+    const paused = !inFull && g.pausedUntil > g.now; const left = Math.max(0, g.pausedUntil - g.now - (Date.now() - (g.fetchedAt || Date.now())));
+    const word = inFull ? 'Off in Full mode' : !g.guardEnabled ? 'Off' : !g.serviceEnabled ? 'Not active' : paused ? 'Paused' : 'On';
+    const pc = inFull || !g.guardEnabled ? 'info' : !g.serviceEnabled ? 'err' : paused ? 'warn' : 'ok';
     const mm = Math.floor(left / 60000), ss = Math.floor((left % 60000) / 1000);
     return `<section class="card col g12">
       <div class="f g12"><h2 class="sec grow">Home guard</h2><span class="pill ${pc}"><span class="dot"></span>${word}</span></div>
       <p class="muted">Keeps the TV on Telly. The Home button comes back here, and the assistant and app buttons do nothing.</p>
-      ${modeNow() === 'FULL' ? '<p class="hint">Off while the TV is in Full mode. Your choice here applies when it is back in Simple mode.</p>' : ''}
-      ${g.guardEnabled && !g.serviceEnabled ? `<p class="hint err">${g.canSelfManage ? 'The TV switched the guard off. Restart the TV, or turn the guard off and on again here.' : 'It needs a one-time setup from a computer (tools/tv-admin.sh guard-on).'}</p>` : ''}
+      ${inFull ? `<p class="hint">Off while the TV is in Full mode. When it is back in Simple mode the guard will be ${g.guardEnabled ? 'on' : 'off'}.</p>` : ''}
+      ${!inFull && g.guardEnabled && !g.serviceEnabled ? `<p class="hint err">${g.canSelfManage ? 'The TV switched the guard off. Restart the TV, or turn the guard off and on again here.' : 'It needs a one-time setup from a computer (tools/tv-admin.sh guard-on).'}</p>` : ''}
       ${paused ? `<div class="f fw g12 card" style="padding:12px"><div class="grow" style="min-width:160px"><div style="font-weight:600" id="pauseLeft">Paused. ${mm} min ${String(ss).padStart(2, '0')} s left</div><div class="cap">You can use the TV's own settings, like Wi-Fi, until then.</div></div><button class="btn pri" id="gResume">Resume now</button></div>` : ''}
-      <div class="f fw g8">${g.guardEnabled && !paused && modeNow() !== 'FULL' ? '<button class="btn" id="gPause">Pause for 15 minutes</button>' : ''}<button class="btn" id="gToggle">${g.guardEnabled ? 'Turn off' : 'Turn on'}</button></div>
+      <div class="f fw g8">${g.guardEnabled && !paused && !inFull ? '<button class="btn" id="gPause">Pause for 15 minutes</button>' : ''}<button class="btn" id="gToggle">${g.guardEnabled ? 'Turn off' : 'Turn on'}</button></div>
       <details><summary>${ico('right', 18)}YouTube account screen</summary><div class="col g8">
         <p class="muted">When YouTube asks who is watching, Telly can choose the first account. Show that screen on the TV, then press Remember.</p>
         <p class="cap">${!g.youtubePickerSupported ? 'Needs Android 13 or newer on the TV.' : g.youtubePickerLearnedAt ? `Remembered ${esc(whenPast(Date.now() - (g.now - g.youtubePickerLearnedAt)))}.${g.youtubePickerAt ? ' Last chose the first account ' + esc(whenPast(Date.now() - (g.now - g.youtubePickerAt))) + '.' : ''}` : 'Not remembered yet.'}</p>

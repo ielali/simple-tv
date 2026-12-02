@@ -146,8 +146,8 @@ class SimpleTvApp : Application() {
      * the switch to turn it off, it is always on and this only starts it once.
      */
     fun ensurePageServer(): Boolean = runCatching {
-        configServer ?: ConfigServer(this, page).also { it.start(); configServer = it }
-        true
+        val server = configServer ?: ConfigServer(this, page).also { configServer = it }
+        server.start()
     }.getOrElse { Log.e("SimpleTvPage", "Could not start the page", it); false }
 
     override fun onCreate() {
