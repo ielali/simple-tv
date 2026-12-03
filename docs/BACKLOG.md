@@ -164,16 +164,6 @@ Screens follow the design handover in `docs/design/full-mode-handover` (ADR-036)
 lists each screen's board, landing focus and component. The milestone that builds a screen settles
 the handover's open questions for it (section 8) and records them in ADR-036.
 
-20. **M3 The two modes and Full mode's shell (#6).** A mode setting (existing installs: Simple). Simple
-    to Full from the web page, or hold MENU for 5 s and type the PIN with the number keys (off with
-    no PIN). Over YouTube the guard notices the 5 s hold and passes it to Telly; a short MENU press
-    there still does nothing. Full to Simple from Settings or the page, no PIN; it turns the web
-    server back on. The TV stops showing the PIN in the MENU overlay; the page gets "Forgot PIN?",
-    which shows a one-time sign-in code on the TV for 2 minutes (ADR-033). Add
-    `androidx.tv:tv-material` in its own commit (ADR-034). The theme from the design's tokens, the tab
-    row (ADR-036), Live TV (subscriptions when there are several, categories, channels, video in its
-    own window, now and next) and full-screen playback with up/down, digits and the info banner. Decide
-    what BACK does at the top level of Full mode and record it.
 21. **M4 My channels on the TV, Search, parental hiding (#7).** Add, remove and reorder My channels with
     the remote. Search across live channels, films and series of every subscription. Adult categories
     recognised by name and hidden; the PIN shows them for the session; the page can mark any
@@ -296,6 +286,14 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Done
 
+- M3 The two modes and Full mode's shell (#6, ADR-033, ADR-034, ADR-036): a mode setting, existing
+  installs in Simple, switched from the page or the TV, the guard and home offer moving with it
+  (#39); the TV never shows the PIN, holding MENU for 5 s with the PIN leaves Simple mode, and
+  "Forgot PIN?" shows a one-time code on the TV (#40); `tv-material`, the design's theme and the tab
+  row with BACK at the top level (#41); Live TV's Home with My channels and the video window,
+  Sources and Categories with paging and a filter (#42); full-screen playback with up/down, numbers
+  from every screen, the now-playing banner and No signal (#43). Checked on a Google TV emulator
+  (Android 14) in English and Arabic; the Kogan check is in #20.
 - M2 Catalog and guide in SQLite (#5, ADR-038): the cache database in the shared core, Room 2.8
   with the bundled SQLite for Android, iOS and tvOS, on Kotlin 2.2.21 and AGP 8.11.1 (#33); the
   catalogs read from it with the page's answers unchanged, the pre-M2 JSON catalogs moved in once
