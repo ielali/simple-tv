@@ -2,6 +2,7 @@ package com.ielali.simpletv.tv
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -110,5 +111,42 @@ class ShellLiveTest {
         val shell = ShellController()
         shell.press(RemoteKey.DOWN)
         assertEquals(ShellFocus.TABS, shell.state.value.focus)
+    }
+
+    @Test fun `a number on another tab tunes My channels full screen`() = runTest {
+        val r = rig()
+        r.shell.press(RemoteKey.RIGHT, RemoteKey.RIGHT) // Films, on the tab row
+        r.shell.press(RemoteKey.DIGIT_2)
+        assertEquals(Tab.LIVE, r.shell.state.value.tab)
+        assertEquals(ShellFocus.CONTENT, r.shell.state.value.focus)
+        r.shell.press(RemoteKey.OK); runCurrent()
+        assertEquals("m2", r.live.player.state.value?.channel?.key)
+        r.shell.press(RemoteKey.UP); runCurrent()
+        assertEquals("m3", r.live.player.state.value?.channel?.key, "up and down go to Live TV's player")
+        r.shell.press(RemoteKey.BACK)
+        assertNull(r.live.player.state.value)
+        assertEquals(2, r.live.state.value.homeFocus)
+    }
+
+    @Test fun `a number closes the TV mode dialog and tunes`() = runTest {
+        val r = rig()
+        r.shell.openSettingsItem(SettingsItem.TV_MODE)
+        r.shell.press(RemoteKey.DIGIT_2, RemoteKey.OK); runCurrent()
+        assertNull(r.shell.state.value.modeDialog)
+        assertEquals(Tab.LIVE, r.shell.state.value.tab)
+        assertEquals("m2", r.live.player.state.value?.channel?.key)
+    }
+
+    @Test fun `a number typed before UP still closes with BACK and does not leave Telly`() = runTest {
+        val r = rig()
+        r.shell.press(RemoteKey.DOWN, RemoteKey.DIGIT_2, RemoteKey.UP)
+        assertEquals(ShellFocus.TABS, r.shell.state.value.focus)
+        advanceTimeBy(PlaybackController.DIGIT_TIMEOUT_MS + 1); runCurrent()
+        assertEquals("m2", r.live.player.state.value?.channel?.key)
+        val back = r.shell.press(RemoteKey.BACK)
+        assertNull(back.action, "BACK closes full screen")
+        assertNull(r.live.player.state.value)
+        assertEquals(ShellFocus.CONTENT, r.shell.state.value.focus)
+        assertEquals(1, r.live.state.value.homeFocus)
     }
 }

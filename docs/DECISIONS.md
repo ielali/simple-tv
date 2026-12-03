@@ -1301,8 +1301,7 @@ Decided in M3 (#6):
 - **The video window** plays the channel Simple mode was on when Full mode opens, then the card the
   viewer rests on for 0.7 s, or OK at once. It plays only while Home is on screen: nothing plays
   unseen behind Sources, Categories or another tab. YouTube channels show their tile, not a preview.
-  Until slice 5's full-screen player, OK on a channel in Categories plays it in Home's window and
-  returns to Home.
+  OK on a channel plays it full screen (slice 5).
 - **Categories** keep the provider's order (the page sorts by size). Each subscription's list starts
   with My channels. Lists draw only the rows on screen (6 channels, 7 categories) and read the
   database 50 at a time, keeping four pages. A held arrow moves 1 row, then 3 after 8 repeats, then
@@ -1315,8 +1314,26 @@ Decided in M3 (#6):
   typing the category's own name keeps every channel; My channels and YouTube match names only.
 - **Names** lose their tags for display: a short capitalised tag before `|`, `:` or `-` (or in
   bars or brackets) and quality words anywhere (`ChannelName`) become chips, at most three.
+- **Full screen** (slice 5, `PlaybackController`, `FullPlayer`): OK on a channel plays it edge to
+  edge with Simple mode's engine. Up and down (and channel up/down) move through the list it was
+  opened from, wrapping: the category with its filter, or My channels for Home's cards and numbers.
+  BACK cancels typed numbers first, then returns to the channel's row (the list scrolled to the
+  channel now playing), or to its card on Home. The now-playing banner (board Playing) shows for
+  5 s on each new picture and again on OK or INFO; it is a solid panel, as ADR-036 asks over video.
+  Until the picture comes a Loading card says the channel's name; after 15 s without one, or at
+  once on an error (also once the picture has played), the No-signal banner shows while the engine
+  keeps retrying (A2), and the picture coming back clears it. Number keys use Simple mode's tuner and
+  rule (the number, else the next one up, else the first) and, from any tab or the TV mode dialog,
+  switch to Live TV and play full screen; only the filter's typing keeps them. Full screen takes
+  every key wherever focus was when it opened, so BACK always closes it rather than leaving Telly.
+  The place BACK returns to moves only when the next channel has been read and shown.
+- **Film, series and YouTube channels** do not play in Full mode yet: full screen shows their tile
+  and says they play in Simple mode for now, and up/down still move on. Their players come with M5
+  (films and series) and later (YouTube).
+- **Left, right and MENU** do nothing in full screen for now; they are kept for the boards'
+  Mini-list (the channel list over the video) and Options.
 - **Hidden categories** (F4) are M4: until then Live TV hides nothing and does not show "Some
-  categories are hidden". The hero's Watch and Add buttons come with slice 5 and M4.
+  categories are hidden". The hero's Watch and Add buttons come with M4.
 
 Sizes are drawn, not yet seen on a TV:
 each screen is checked at 1080p on the Kogan. The Arabic strings are a draft.

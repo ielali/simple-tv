@@ -112,6 +112,8 @@ shared/                   Kotlin Multiplatform core for Android, iOS and tvOS (A
                           tv/LeaveSimple (hold MENU and the PIN to leave Simple mode, S6),
                           tv/ShellController (Full mode's tab row, Settings, TV mode dialog, BACK),
                           tv/LiveController (Live TV: Home, Sources, Categories, paging, focus),
+                          tv/PlaybackController (Full mode's full screen: up/down, numbers,
+                          banner, Loading and No signal),
                           data/ChannelName (provider tags and quality out of names, as chips).
                           data/db/ is the cache database (ADR-038, Room with the bundled SQLite):
                           TellyDatabase and its tables (schema in shared/schemas/, rebuilt not
@@ -183,7 +185,8 @@ app/src/main/kotlin/com/ielali/simpletv/
   tv/PinBands.kt          Simple mode's leave-PIN band and the sign-in code band; Full mode's code dialog
   full/                   Full mode's screens (tv-material, ADR-034/036): theme/Tokens.kt, FullShell (tab row,
                           Settings, TV mode dialog), ShellViewModel, LiveTv (Home, Sources, Categories),
-                          LiveCatalog (Live TV's data from My channels and the database), WindowVideo
+                          LiveCatalog (Live TV's data from My channels and the database), WindowVideo,
+                          FullPlayer (full screen: Loading, Playing and No-signal banners)
   config/PinGate.kt       The sign-in gate on the routing tree: judges the matched route, so encoded or
                           doubled-slash spellings of /api routes meet it too (no-store, session once a PIN is set);
                           restoreGate: 409 on every /api write while a restore waits

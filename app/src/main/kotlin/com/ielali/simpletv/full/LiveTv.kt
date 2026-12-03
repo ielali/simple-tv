@@ -509,7 +509,7 @@ private fun FilterButton(b: Browse, focused: Boolean, actions: LiveActions) {
 
 /** A channel's logo, or a plain coloured tile with its first letter when it has none (handover: performance). */
 @Composable
-private fun LogoTile(ch: LiveChannel, size: Dp, fill: Boolean = false) {
+internal fun LogoTile(ch: LiveChannel, size: Dp, fill: Boolean = false) {
     val shape = RoundedCornerShape(10.dp)
     Box((if (fill) Modifier.fillMaxWidth().height(size) else Modifier.size(size)).clip(shape).background(tileColour(ch), shape), contentAlignment = Alignment.Center) {
         Text(
@@ -537,7 +537,7 @@ private val TILES = listOf(TellyColors.Sky, TellyColors.Gold, TellyColors.Violet
 private fun tileColour(ch: LiveChannel) = if (ch.youtube) TellyColors.Violet else TILES[(ch.key.hashCode() and 0x7fffffff) % TILES.size]
 
 @Composable
-private fun Chip(text: String, focused: Boolean) {
+internal fun Chip(text: String, focused: Boolean) {
     Text(
         text, color = if (focused) TellyColors.Ground else Color(0xFFD9DFEB), fontSize = captionSize(), fontWeight = FontWeight.SemiBold, maxLines = 1,
         style = TextStyle(textDirection = TextDirection.Ltr),
@@ -547,7 +547,7 @@ private fun Chip(text: String, focused: Boolean) {
 
 /** Numbers and tags read left to right in every language (handover section 6). */
 @Composable
-private fun Pill(text: String, fill: Color, ink: Color, modifier: Modifier = Modifier, ltr: Boolean = false, small: Boolean = false) {
+internal fun Pill(text: String, fill: Color, ink: Color, modifier: Modifier = Modifier, ltr: Boolean = false, small: Boolean = false) {
     Text(
         text, color = ink, fontSize = if (small) captionSize() else 18.sp, fontWeight = FontWeight.Bold, maxLines = 1,
         style = TextStyle(textDirection = if (ltr) TextDirection.Ltr else TextDirection.Content),
@@ -566,4 +566,4 @@ private fun Hints(ok: Int, back: Int? = null) {
 }
 
 /** HH:mm, ASCII digits (ADR-035). */
-private fun clock(ms: Long): String = SimpleDateFormat("HH:mm", Locale.ROOT).format(Date(ms))
+internal fun clock(ms: Long): String = SimpleDateFormat("HH:mm", Locale.ROOT).format(Date(ms))

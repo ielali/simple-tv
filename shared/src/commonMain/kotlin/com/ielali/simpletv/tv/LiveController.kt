@@ -127,6 +127,9 @@ class LiveController(
     private val _state = MutableStateFlow(LiveState())
     val state: StateFlow<LiveState> = _state.asStateFlow()
 
+    /** Full-screen playback (slice 5): OK on a channel, or a number typed anywhere in Full mode. */
+    val player = PlaybackController(scope, data, mine = { _state.value.mine })
+
     private var previewJob: Job? = null
     private var listJob: Job? = null
     private var busy: Job? = null
@@ -151,6 +154,11 @@ class LiveController(
 
     private var repeats = 0
     private var repeatKey: RemoteKey? = null
+
+    init {
+        // What plays full screen is what plays: back on Home, the window carries on with it.
+        scope.launch { player.state.collect { p -> if (p != null && p.channel != _state.value.playing) _state.update { it.copy(playing = p.channel) } } }
+    }
 
     /** Reads My channels again (at start, and whenever the lineup changes). */
     fun refreshMine(): Job = scope.launch {
@@ -196,7 +204,7 @@ class LiveController(
 
     /** Full mode opens again: Home, nothing remembered but what plays. */
     fun reset() {
-        previewJob?.cancel(); busy?.cancel(); dropList()
+        previewJob?.cancel(); busy?.cancel(); dropList(); player.close()
         remembered.clear(); lastSource = null; viaSources = false
         _state.update { LiveState(mine = it.mine, playing = it.playing) }
     }
@@ -208,6 +216,18 @@ class LiveController(
         _state.value.browse?.takeIf { it.editingFilter && _state.value.screen == LiveScreen.CATEGORIES }?.let { b ->
             if ((key == RemoteKey.BACK || key == RemoteKey.ESCAPE) && !repeat) { setFilter(filterDraft ?: b.filter); return HANDLED }
             return NOT_HANDLED
+        }
+        // Full screen has every key while it is up.
+        if (player.state.value != null) {
+            val r = player.onKey(key, repeat)
+            r.closed?.let(::returnFrom)
+            return LiveResult(r.handled)
+        }
+        // Number keys tune My channels from every Live TV screen (F3); OK tunes them at once, BACK drops them.
+        key.digit?.let { if (!repeat) player.digit(it); return HANDLED }
+        if (player.digits.value.isNotEmpty() && (key == RemoteKey.OK || key == RemoteKey.BACK || key == RemoteKey.ESCAPE)) {
+            if (!repeat) { if (key == RemoteKey.OK) player.confirmDigits() else player.cancelDigits() }
+            return HANDLED
         }
         // Only arrows and paging keys act on a held key's repeats.
         if (repeat && key !in MOVES) return LiveResult(key in KEPT)
@@ -262,16 +282,44 @@ class LiveController(
         }
     }
 
-    /** Plays [ch] in the window and shows it on Home (slice 5 makes this full screen). */
+    /** Plays [ch] full screen; up and down then move through the list it was chosen from. */
     private fun watch(ch: LiveChannel) {
         previewJob?.cancel()
-        // Leaving Categories this way keeps its place too, as BACK does.
-        _state.value.browse?.let { b -> b.open?.let { remembered[b.source.id] = it.id to b.channel } }
-        dropList()
-        _state.update { s ->
-            val i = s.mine.indexOfFirst { it.key == ch.key }
-            s.copy(playing = ch, screen = LiveScreen.HOME, homeFocus = if (i >= 0) i else s.mine.size)
+        val s = _state.value
+        val b = s.browse
+        val place = if (s.screen == LiveScreen.CATEGORIES && b != null && b.open != null) {
+            // Leaving Categories this way keeps its place too, as BACK does.
+            remembered[b.source.id] = b.open!!.id to b.channel
+            Place(b.source, b.open!!, b.filter, b.channel, b.total)
+        } else {
+            Place.mine(s.mine.indexOfFirst { it.key == ch.key }.coerceAtLeast(0), s.mine.size)
         }
+        dropList()
+        _state.value = s.copy(active = true, playing = ch)
+        player.open(ch, place)
+    }
+
+    /**
+     * BACK from full screen lands on the channel's row, wherever up and down took it: its row in the
+     * category it was chosen from, else (a Home card, a number typed) its card on Home.
+     */
+    private fun returnFrom(p: Player) {
+        val s = _state.value
+        val b = s.browse
+        // The list it came from is still open under it (not so for a number typed, or a Home card).
+        if (s.screen == LiveScreen.CATEGORIES && b != null && b.source.id == p.place.source.id && b.open?.id == p.place.category.id) {
+            remembered[b.source.id] = p.place.category.id to p.place.index
+            _state.value = s.copy(screen = LiveScreen.CATEGORIES, active = true, playing = p.channel)
+            putBrowse(b.copy(column = LiveColumn.CHANNELS, filter = p.place.filter))
+            loadList(focus = p.place.index)
+            return
+        }
+        dropList()
+        val i = s.mine.indexOfFirst { it.key == p.channel.key }
+        _state.value = s.copy(
+            screen = LiveScreen.HOME, active = true, playing = p.channel, browse = null,
+            homeFocus = if (i >= 0) i else s.mine.size,
+        )
     }
 
     /** The Browse card: Sources when there is a choice, else the one source's categories. */
@@ -498,7 +546,9 @@ class LiveController(
 
     fun chooseChannel(i: Int) {
         val b = _state.value.browse ?: return
-        b.rows.getOrNull(i - b.firstChannel)?.let(::watch)
+        val ch = b.rows.getOrNull(i - b.firstChannel) ?: return
+        putBrowse(b.copy(column = LiveColumn.CHANNELS, channel = i))
+        watch(ch)
     }
 
     fun editFilter() {
