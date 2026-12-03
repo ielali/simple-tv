@@ -78,7 +78,7 @@
     <string name="my_channels_empty_hint">Browse the categories to watch any channel. Add channels to My channels from the setup page.</string>
     <string name="choose_a_source">Choose a source</string>
     <string name="source_offline">Cannot reach server</string>
-    <string name="source_numbered">Numbered 1 to %1$d</string>
+    <string name="source_numbered">Numbered %1$d to %2$d</string>
     <string name="source_your_list">Your list</string>
     <string name="no_category">No category</string>
     <string name="filter">Filter</string>

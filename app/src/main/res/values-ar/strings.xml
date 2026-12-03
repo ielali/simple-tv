@@ -81,7 +81,7 @@
     <string name="my_channels_empty_hint">تصفّح الفئات لمشاهدة أي قناة. أضف القنوات إلى قنواتي من صفحة الإعداد.</string>
     <string name="choose_a_source">اختر مصدراً</string>
     <string name="source_offline">تعذّر الوصول إلى الخادم</string>
-    <string name="source_numbered">مرقّمة من 1 إلى %1$d</string>
+    <string name="source_numbered">مرقّمة من %1$d إلى %2$d</string>
     <string name="source_your_list">قائمتك</string>
     <string name="no_category">بلا فئة</string>
     <string name="filter">تصفية</string>

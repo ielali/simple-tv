@@ -298,7 +298,7 @@ private fun Sources(state: LiveState, actions: LiveActions) {
         LaunchedEffect(state.sourceFocus) { if (state.sourceFocus > 2) row.scrollToItem(state.sourceFocus - 2) else row.scrollToItem(0) }
         LazyRow(state = row, horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(top = 22.dp)) {
             itemsIndexed(state.sources, key = { _, s -> s.id }) { i, s ->
-                SourceCard(s, focused = state.active && state.sourceFocus == i) { actions.source(i) }
+                SourceCard(s, state.mine, focused = state.active && state.sourceFocus == i) { actions.source(i) }
             }
         }
         Spacer(Modifier.weight(1f))
@@ -307,7 +307,7 @@ private fun Sources(state: LiveState, actions: LiveActions) {
 }
 
 @Composable
-private fun SourceCard(s: LiveSource, focused: Boolean, onClick: () -> Unit) {
+private fun SourceCard(s: LiveSource, mine: List<LiveChannel>, focused: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(20.dp)
     val ink = if (focused) TellyColors.TextOnFocus else TellyColors.Text
     val muted = if (focused) TellyColors.TextOnFocusMuted else TellyColors.Muted
@@ -336,7 +336,11 @@ private fun SourceCard(s: LiveSource, focused: Boolean, onClick: () -> Unit) {
         Text(pluralStringResource(R.plurals.live_channels, s.channels, s.channels), color = muted, fontSize = 18.sp)
         Text(
             when (s.kind) {
-                SourceKind.MINE -> if (s.channels > 0) stringResource(R.string.source_numbered, s.channels) else ""
+                SourceKind.MINE -> {
+                    // My channels keep the numbers the household gave them, which need not start at 1.
+                    val numbers = mine.mapNotNull { it.number }
+                    if (numbers.isEmpty()) "" else stringResource(R.string.source_numbered, numbers.min(), numbers.max())
+                }
                 SourceKind.YOUTUBE -> stringResource(R.string.source_your_list)
                 SourceKind.SUBSCRIPTION -> pluralStringResource(R.plurals.live_categories, s.categories, s.categories)
             },
