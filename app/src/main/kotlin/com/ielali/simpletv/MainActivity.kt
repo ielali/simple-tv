@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
             channel = { shellVm.shell.focusLive(); live.chooseChannel(it) },
             editFilter = { shellVm.shell.focusLive(); live.editFilter() },
             filter = live::setFilter,
+            typing = live::typeFilter,
         )
     }
 
@@ -90,7 +91,12 @@ class MainActivity : ComponentActivity() {
             mode.drop(1).collect { m ->
                 // Full mode opens again on Live TV, not where it was left before Simple mode, with Simple
                 // mode's channel in the window.
-                if (m == TvMode.FULL) { shellVm.shell.reset(); shellVm.live.startOn(vm.controller.current.value?.id) }
+                if (m == TvMode.FULL) {
+                    shellVm.shell.reset(); shellVm.live.startOn(vm.controller.current.value?.id)
+                    // What Simple mode played and Live TV does not show (a page preview, say) stops here;
+                    // a channel it does show is taken over by the observer below.
+                    if (shellVm.live.state.value.playing == null) vm.fullPlay(null)
+                }
                 if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) vm.controller.onAppVisible(m == TvMode.SIMPLE)
             }
         }
@@ -101,6 +107,7 @@ class MainActivity : ComponentActivity() {
                 val shellState by shellVm.shell.state.collectAsStateWithLifecycle()
                 val liveState by shellVm.live.state.collectAsStateWithLifecycle()
                 val playback by vm.engine.state.collectAsStateWithLifecycle()
+                val unplayable by shellVm.unplayable.collectAsStateWithLifecycle()
                 val guideVersion by shellVm.guideVersion.collectAsStateWithLifecycle()
                 FullShell(
                     shellState,
@@ -110,6 +117,7 @@ class MainActivity : ComponentActivity() {
                     live = {
                         LiveTv(
                             liveState, playback,
+                            noSignal = unplayable != null && unplayable == liveState.playing?.key,
                             nowNext = { ch -> guideVersion.let { shellVm.nowNext(ch) } },
                             actions = liveActions,
                             video = { WindowVideo(vm.engine.player) },
@@ -131,7 +139,9 @@ class MainActivity : ComponentActivity() {
                 }
             }.distinctUntilChanged { a, b -> a?.key == b?.key }.collectLatest { ch ->
                 shellVm.touchGuide(ch)
-                vm.fullPlay(ch?.let { shellVm.catalog.playable(it) })
+                val playable = ch?.let { shellVm.catalog.playable(it) }
+                shellVm.unplayable.value = ch?.key?.takeIf { playable == null }
+                vm.fullPlay(playable)
             }
         }
         // Language changed on the config page: rebuild the screen in the new language. The view model,

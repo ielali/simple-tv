@@ -13,6 +13,8 @@ class ChannelNameTest {
 
     @Test fun `a plain name keeps itself and has no chips`() = check("Harbour One", "Harbour One")
 
+    @Test fun `at most three chips`() = check("AR | UK: Oasis Sport HD HEVC", "Oasis Sport", "AR", "UK", "HD")
+
     @Test fun `a country prefix before a bar becomes a chip`() = check("AR | Oasis Sport", "Oasis Sport", "AR")
 
     @Test fun `a prefix before a colon becomes a chip`() = check("UK: Pixel Sports 1 FHD", "Pixel Sports 1", "UK", "FHD")

@@ -1309,9 +1309,10 @@ Decided in M3 (#6):
   10 after 24; channel and page up/down move a screenful. Focus and the open category are kept per
   source for the session.
 - **Filter** opens a field for the system keyboard (F1; its QR code comes with M7's typing screens)
-  and applies when the keyboard's Done is pressed, not on every letter, to spare the dongle. It
-  narrows the open category; BACK clears it before leaving. It matches the category's name too, as
-  the page's search does, so typing the category's own name keeps every channel.
+  and applies when the keyboard's Done (or BACK, keeping what was typed) is pressed, not on every
+  letter, to spare the dongle. It narrows the open category; BACK clears it before leaving. In a
+  subscription's categories it matches the category's name too, as the page's search does, so
+  typing the category's own name keeps every channel; My channels and YouTube match names only.
 - **Names** lose their tags for display: a short capitalised tag before `|`, `:` or `-` (or in
   bars or brackets) and quality words anywhere (`ChannelName`) become chips, at most three.
 - **Hidden categories** (F4) are M4: until then Live TV hides nothing and does not show "Some

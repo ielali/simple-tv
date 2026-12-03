@@ -9,6 +9,7 @@ import com.ielali.simpletv.data.NowNext
 import com.ielali.simpletv.tv.LiveChannel
 import com.ielali.simpletv.tv.LiveController
 import com.ielali.simpletv.tv.ShellController
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -29,6 +30,9 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
     )
     val live = LiveController(viewModelScope, catalog)
     val shell = ShellController(live)
+
+    /** The key of a channel Live TV was asked to play but cannot (gone from the catalog, no address). */
+    val unplayable = MutableStateFlow<String?>(null)
 
     /** Bumped when the guide changes, so now and next are read again. */
     val guideVersion: StateFlow<Int> = tv.guide.version

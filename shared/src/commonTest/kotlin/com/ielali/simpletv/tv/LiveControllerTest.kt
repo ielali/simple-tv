@@ -1,5 +1,6 @@
 package com.ielali.simpletv.tv
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -18,30 +19,44 @@ class LiveControllerTest {
     private class FakeData(
         val subs: List<String> = listOf("harbour"),
         val youtube: Int = 0,
-        val mineCount: Int = 5,
+        var mineCount: Int = 5,
         val sizes: Map<String, Int> = mapOf("News" to 214, "Sport" to 482, "Kids" to 9),
     ) : LiveData {
         val requests = mutableListOf<Triple<String, String, Int>>()
+        /** With [hold] on, every read waits for its own entry here to complete. */
+        var hold = false
+        val held = mutableListOf<CompletableDeferred<Unit>>()
+        /** With [fail] on, every read throws, as a provider that cannot be reached. */
+        var fail = false
 
-        fun mineList() = (1..mineCount).map { LiveChannel("mine:$it", "Mine $it", number = it, lineupId = "l$it") }
+        private suspend fun wait() {
+            if (hold) CompletableDeferred<Unit>().also { held += it }.await()
+            if (fail) error("unreachable")
+        }
+
+        /** The first My channels number; 0 puts a new channel in front of the others. */
+        var mineFirst = 1
+
+        fun mineList() = (mineFirst..mineCount).map { LiveChannel("mine:$it", "Mine $it", number = it, lineupId = "l$it") }
 
         override suspend fun mine() = mineList()
 
-        override suspend fun sources(): List<LiveSource> = buildList {
+        override suspend fun sources(): List<LiveSource> = wait().let { buildList {
             add(LiveSource("mine", SourceKind.MINE, "My channels", mineCount))
             subs.forEach { add(LiveSource(it, SourceKind.SUBSCRIPTION, it, sizes.values.sum(), sizes.size)) }
             if (youtube > 0) add(LiveSource("youtube", SourceKind.YOUTUBE, "YouTube", youtube))
-        }
+        } }
 
-        override suspend fun categories(source: LiveSource): List<LiveCategory> = when (source.kind) {
+        override suspend fun categories(source: LiveSource): List<LiveCategory> = wait().let { when (source.kind) {
             SourceKind.MINE -> listOf(LiveCategory("mine", "My channels", mineCount, CategoryKind.MINE))
             SourceKind.YOUTUBE -> listOf(LiveCategory("youtube", "YouTube", youtube, CategoryKind.YOUTUBE))
             SourceKind.SUBSCRIPTION -> listOf(LiveCategory("mine", "My channels", mineCount, CategoryKind.MINE)) +
                 sizes.map { (k, v) -> LiveCategory(k, k, v) }
-        }
+        } }
 
         override suspend fun channels(source: LiveSource, category: LiveCategory, filter: String, offset: Int, limit: Int): LivePage {
             requests += Triple(category.id, filter, offset)
+            wait()
             val all = when (category.kind) {
                 CategoryKind.MINE -> mineList()
                 else -> (0 until (sizes[category.id] ?: category.count)).map {
@@ -168,8 +183,10 @@ class LiveControllerTest {
         val c = LiveController(backgroundScope, data)
         c.refreshMine(); runCurrent()
         c.enter(); c.press(RemoteKey.RIGHT, RemoteKey.RIGHT)
+        data.mineFirst = 0
         c.refreshMine(); runCurrent()
-        assertEquals(2, c.state.value.homeFocus)
+        assertEquals(3, c.state.value.homeFocus, "a channel added in front: focus follows Mine 3")
+        assertEquals("mine:3", c.state.value.mine[c.state.value.homeFocus].key)
     }
 
     // Sources
@@ -419,9 +436,103 @@ class LiveControllerTest {
         toBrowse(c)
         c.press(RemoteKey.RIGHT); runCurrent()
         c.press(RemoteKey.UP, RemoteKey.OK)
-        c.press(RemoteKey.BACK)
-        assertFalse(c.state.value.browse!!.editingFilter)
+        c.typeFilter("4")
+        c.typeFilter("48")
+        c.press(RemoteKey.BACK); runCurrent()
+        val b = c.state.value.browse!!
+        assertFalse(b.editingFilter)
+        assertEquals("48", b.filter)
         assertEquals(LiveScreen.CATEGORIES, c.state.value.screen)
+    }
+
+    @Test fun `while typing even held keys are the keyboard's`() = runTest {
+        val c = live()
+        toBrowse(c)
+        c.press(RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.UP, RemoteKey.OK)
+        assertTrue(c.state.value.browse!!.editingFilter)
+        assertFalse(c.onKey(RemoteKey.DOWN, false, repeat = true).handled)
+        assertFalse(c.onKey(RemoteKey.CHANNEL_DOWN, false).handled)
+        assertTrue(c.state.value.browse!!.editingFilter)
+    }
+
+    @Test fun `a page read for an earlier list is dropped`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        data.hold = true
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN) // News, then Sport: two reads waiting
+        c.press(RemoteKey.DOWN, RemoteKey.UP) // Kids, then Sport again
+        runCurrent()
+        data.held.last().complete(Unit); runCurrent()
+        c.press(RemoteKey.RIGHT, RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.DOWN)
+        data.hold = false
+        data.held.forEach { it.complete(Unit) }; runCurrent()
+        val b = c.state.value.browse!!
+        assertEquals("Sport", b.open?.id)
+        assertEquals(482, b.total)
+        assertEquals(3, b.channel, "the earlier Sport read did not move focus back")
+        assertEquals("Sport 3", b.rows[b.channel - b.firstChannel]?.name)
+    }
+
+    @Test fun `keys pressed before the first page lands are kept`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        data.hold = true
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT)
+        repeat(8) { c.press(RemoteKey.DOWN) }
+        assertEquals(8, c.state.value.browse!!.channel)
+        data.hold = false
+        data.held.forEach { it.complete(Unit) }; runCurrent()
+        val b = c.state.value.browse!!
+        assertEquals(8, b.channel)
+        assertEquals("Sport 8", b.rows[b.channel - b.firstChannel]?.name)
+    }
+
+    @Test fun `BACK drops a source still opening`() = runTest {
+        val data = FakeData(subs = listOf("harbour", "dune"))
+        val c = live(data)
+        toBrowse(c)
+        assertEquals(LiveScreen.SOURCES, c.state.value.screen)
+        data.hold = true
+        c.press(RemoteKey.OK, RemoteKey.BACK)
+        data.held.forEach { it.complete(Unit) }; runCurrent()
+        assertEquals(LiveScreen.HOME, c.state.value.screen)
+        assertNull(c.state.value.browse)
+    }
+
+    @Test fun `playing from Categories keeps its place`() = runTest {
+        val c = live()
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        repeat(5) { c.press(RemoteKey.DOWN) }
+        c.press(RemoteKey.OK)
+        assertEquals(LiveScreen.HOME, c.state.value.screen)
+        c.press(RemoteKey.OK); runCurrent()
+        val b = c.state.value.browse!!
+        assertEquals("Sport", b.open?.id)
+        assertEquals(5, b.channel)
+    }
+
+    @Test fun `a read that fails leaves the screen and is asked again`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        c.enter()
+        repeat(5) { c.press(RemoteKey.RIGHT) }
+        data.fail = true
+        c.press(RemoteKey.OK); runCurrent()
+        assertEquals(LiveScreen.HOME, c.state.value.screen, "no sources read: still on Home")
+        data.fail = false
+        c.press(RemoteKey.OK); runCurrent()
+        assertEquals(LiveScreen.CATEGORIES, c.state.value.screen)
+        data.fail = true
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        assertTrue(c.state.value.browse!!.rows.all { it == null })
+        data.fail = false
+        c.press(RemoteKey.DOWN); runCurrent()
+        val b = c.state.value.browse!!
+        assertEquals("Sport 1", b.rows[b.channel - b.firstChannel]?.name)
     }
 
     @Test fun `a filter is dropped on another category`() = runTest {

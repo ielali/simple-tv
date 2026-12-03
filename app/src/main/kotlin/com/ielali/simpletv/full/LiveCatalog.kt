@@ -5,6 +5,7 @@ import com.ielali.simpletv.data.CatalogRepository
 import com.ielali.simpletv.data.CatalogType
 import com.ielali.simpletv.data.Channel
 import com.ielali.simpletv.data.ChannelName
+import com.ielali.simpletv.data.M3uParser
 import com.ielali.simpletv.data.ProviderRepository
 import com.ielali.simpletv.data.SourceType
 import com.ielali.simpletv.tv.CategoryKind
@@ -46,7 +47,8 @@ class LiveCatalog(
                 )
             }
             val yt = channels.count { it.type == SourceType.YOUTUBE }
-            if (yt > 0) add(LiveSource(YOUTUBE, SourceKind.YOUTUBE, "YouTube", yt))
+            // Named on screen in the TV's language (A3).
+            if (yt > 0) add(LiveSource(YOUTUBE, SourceKind.YOUTUBE, "", yt))
         }
     }
 
@@ -55,7 +57,8 @@ class LiveCatalog(
         val mine = LiveCategory(MINE, "", channels.size, CategoryKind.MINE)
         when (source.kind) {
             SourceKind.MINE -> listOf(mine)
-            SourceKind.YOUTUBE -> listOf(mine, LiveCategory(YOUTUBE, "YouTube", channels.count { it.type == SourceType.YOUTUBE }, CategoryKind.YOUTUBE))
+            // The YouTube source opens on its own channels; My channels is a source of its own.
+            SourceKind.YOUTUBE -> listOf(LiveCategory(YOUTUBE, "", channels.count { it.type == SourceType.YOUTUBE }, CategoryKind.YOUTUBE))
             SourceKind.SUBSCRIPTION -> listOf(mine) + catalogs.store().liveCategories(source.id).map { LiveCategory(it.grp, it.grp, it.count) }
         }
     }
@@ -102,13 +105,16 @@ class LiveCatalog(
     suspend fun playable(live: LiveChannel): Channel? = withContext(Dispatchers.IO) {
         live.lineupId?.let { id -> lineup().firstOrNull { it.id == id } }
             ?: run {
-                val provider = live.providerId ?: return@run null
+                val provider = live.providerId?.let(providers::find) ?: return@run null
                 val id = live.itemId ?: return@run null
-                val item = catalogs.item(provider, CatalogType.LIVE, id) ?: return@run null
+                val item = catalogs.item(provider.id, CatalogType.LIVE, id) ?: return@run null
                 val url = item.url ?: return@run null
+                // As the lineup and the page's Play on TV do: the subscription's sign-in goes with every
+                // request, and a YouTube entry in a playlist is never played as a stream (A4).
                 Channel(
                     id = live.key, number = 0, name = item.name, url = url, logoUrl = item.logo, group = item.group,
-                    headers = item.headers, providerId = provider, sourceId = item.id, epgId = item.epgId,
+                    type = if (M3uParser.isYouTube(url)) SourceType.YOUTUBE else SourceType.STREAM,
+                    headers = provider.authHeaders() + item.headers, providerId = provider.id, sourceId = item.id, epgId = item.epgId,
                 )
             }
     }

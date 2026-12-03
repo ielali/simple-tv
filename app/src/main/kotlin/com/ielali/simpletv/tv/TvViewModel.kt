@@ -240,7 +240,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         // Flag channels that keep failing for the lineup page; clear the flag once they play.
         viewModelScope.launch {
             engine.state.collectLatest { st ->
-                val id = playing.value ?: return@collectLatest
+                // Only lineup channels carry the flag; Full mode's catalog channels are not on that page.
+                val id = playing.value?.takeIf { !it.startsWith("item:") } ?: return@collectLatest
                 when (st) {
                     PlaybackState.PLAYING -> simpleTv.catalog.reportPlayed(id)
                     PlaybackState.ERROR -> {

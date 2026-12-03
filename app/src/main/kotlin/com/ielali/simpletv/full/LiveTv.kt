@@ -88,6 +88,8 @@ class LiveActions(
     val channel: (Int) -> Unit = {},
     val editFilter: () -> Unit = {},
     val filter: (String) -> Unit = {},
+    /** What the filter's field holds as it is typed; BACK applies it. */
+    val typing: (String) -> Unit = {},
 )
 
 /**
@@ -101,10 +103,13 @@ fun LiveTv(
     playback: PlaybackState,
     nowNext: (LiveChannel?) -> NowNext?,
     actions: LiveActions,
+    noSignal: Boolean = false,
     video: @Composable () -> Unit,
 ) {
     when (state.screen) {
-        LiveScreen.HOME -> if (state.mine.isEmpty()) EmptyMine(state, actions) else Home(state, playback, nowNext, actions, video)
+        // With nothing in My channels but a channel playing from Browse, Home keeps its window.
+        LiveScreen.HOME -> if (state.mine.isEmpty() && state.playing == null) EmptyMine(state, actions)
+            else Home(state, if (noSignal) PlaybackState.ERROR else playback, nowNext, actions, video)
         LiveScreen.SOURCES -> Sources(state, actions)
         LiveScreen.CATEGORIES -> state.browse?.let { Categories(it, state.active, actions) }
     }
@@ -181,7 +186,7 @@ private fun VideoWindow(playing: LiveChannel?, playback: PlaybackState, video: @
     ) {
         when {
             playing == null -> Unit
-            playing.youtube -> LogoTile(playing, 96.dp)
+            playing.youtube && playback != PlaybackState.ERROR -> LogoTile(playing, 96.dp)
             else -> {
                 video()
                 when (playback) {
@@ -322,7 +327,7 @@ private fun SourceCard(s: LiveSource, focused: Boolean, onClick: () -> Unit) {
         Box(Modifier.size(56.dp).background(sourceColour(s.kind), RoundedCornerShape(10.dp)))
         Spacer(Modifier.weight(1f).heightIn(min = 24.dp))
         Text(
-            if (s.kind == SourceKind.MINE) stringResource(R.string.my_channels) else s.name,
+            sourceName(s),
             color = ink, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
         if (s.offline) {
@@ -352,7 +357,7 @@ private fun sourceColour(kind: SourceKind) = when (kind) {
 private fun Categories(b: Browse, active: Boolean, actions: LiveActions) {
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Pill(if (b.source.kind == SourceKind.MINE) stringResource(R.string.my_channels) else b.source.name, sourceColour(b.source.kind), TellyColors.Ground)
+            Pill(sourceName(b.source), sourceColour(b.source.kind), TellyColors.Ground)
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = TellyColors.Muted)
             Text(
                 b.open?.let { categoryName(it) }.orEmpty(), color = TellyColors.Text, fontSize = TellyType.Title, fontWeight = FontWeight.SemiBold,
@@ -397,6 +402,7 @@ private fun Categories(b: Browse, active: Boolean, actions: LiveActions) {
 @Composable
 private fun categoryName(c: LiveCategory): String = when {
     c.kind == CategoryKind.MINE -> stringResource(R.string.my_channels)
+    c.kind == CategoryKind.YOUTUBE -> stringResource(R.string.channel_list_kind_youtube)
     c.kind == CategoryKind.GROUP && c.id.isEmpty() -> stringResource(R.string.no_category)
     else -> c.name
 }
@@ -457,7 +463,7 @@ private fun FilterButton(b: Browse, focused: Boolean, actions: LiveActions) {
         LaunchedEffect(Unit) { focus.requestFocus(); keyboard?.show() }
         val label = stringResource(R.string.filter_field)
         BasicTextField(
-            value = text, onValueChange = { text = it }, singleLine = true,
+            value = text, onValueChange = { text = it; actions.typing(it) }, singleLine = true,
             textStyle = TextStyle(color = TellyColors.TextOnFocus, fontSize = 18.sp, fontWeight = FontWeight.SemiBold),
             cursorBrush = SolidColor(TellyColors.Ground),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -504,7 +510,7 @@ private fun LogoTile(ch: LiveChannel, size: Dp, fill: Boolean = false) {
     Box((if (fill) Modifier.fillMaxWidth().height(size) else Modifier.size(size)).clip(shape).background(tileColour(ch), shape), contentAlignment = Alignment.Center) {
         Text(
             ch.name.firstOrNull { it.isLetterOrDigit() }?.uppercase().orEmpty(), color = TellyColors.Ground,
-            fontSize = (size.value * 0.4f).coerceAtLeast(16f).sp, fontWeight = FontWeight.Bold,
+            fontSize = (size.value * 0.4f).coerceAtLeast(18f).sp, fontWeight = FontWeight.Bold,
         )
         if (!ch.logo.isNullOrBlank()) {
             AsyncImage(
@@ -513,6 +519,13 @@ private fun LogoTile(ch: LiveChannel, size: Dp, fill: Boolean = false) {
             )
         }
     }
+}
+
+@Composable
+private fun sourceName(s: LiveSource) = when (s.kind) {
+    SourceKind.MINE -> stringResource(R.string.my_channels)
+    SourceKind.YOUTUBE -> stringResource(R.string.channel_list_kind_youtube)
+    SourceKind.SUBSCRIPTION -> s.name
 }
 
 private val TILES = listOf(TellyColors.Sky, TellyColors.Gold, TellyColors.Violet, TellyColors.Mint)

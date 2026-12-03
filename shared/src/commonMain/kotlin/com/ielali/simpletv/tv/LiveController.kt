@@ -138,10 +138,16 @@ class LiveController(
     /** Per source: the category and the channel focus when Categories was left. */
     private val remembered = HashMap<String, Pair<String, Int>>()
 
-    /** Loaded pages of the open category, most recently used last; the key says which list they belong to. */
-    private var pagesKey: String? = null
+    /**
+     * Loaded pages of the open list, most recently used last. [listGen] counts the lists opened: a
+     * page read for an earlier one, even of the same category, is dropped when it lands.
+     */
+    private var listGen = 0
     private val pages = LinkedHashMap<Int, List<LiveChannel>>()
     private val loading = HashSet<Int>()
+    private val pageJobs = mutableListOf<Job>()
+    /** What the filter's field holds, typed but not yet applied with Done. */
+    private var filterDraft: String? = null
 
     private var repeats = 0
     private var repeatKey: RemoteKey? = null
@@ -183,19 +189,26 @@ class LiveController(
     /** Focus goes up to the tab row; the screen stays as it is drawn. */
     private fun leave(): LiveResult {
         previewJob?.cancel()
+        busy?.cancel()
         _state.update { it.copy(active = false) }
         return LiveResult(true, toTabs = true)
     }
 
     /** Full mode opens again: Home, nothing remembered but what plays. */
     fun reset() {
-        previewJob?.cancel(); listJob?.cancel(); busy?.cancel()
+        previewJob?.cancel(); busy?.cancel(); dropList()
         remembered.clear(); lastSource = null; viaSources = false
         _state.update { LiveState(mine = it.mine, playing = it.playing) }
     }
 
     fun onKey(key: RemoteKey?, rtl: Boolean, repeat: Boolean = false): LiveResult {
         if (key == null) return NOT_HANDLED
+        // While the filter's field is open the system keyboard and the field have every key, held or
+        // not; only BACK, once the keyboard has gone, closes the field and keeps what was typed.
+        _state.value.browse?.takeIf { it.editingFilter && _state.value.screen == LiveScreen.CATEGORIES }?.let { b ->
+            if ((key == RemoteKey.BACK || key == RemoteKey.ESCAPE) && !repeat) { setFilter(filterDraft ?: b.filter); return HANDLED }
+            return NOT_HANDLED
+        }
         // Only arrows and paging keys act on a held key's repeats.
         if (repeat && key !in MOVES) return LiveResult(key in KEPT)
         val step = step(key, repeat)
@@ -252,6 +265,9 @@ class LiveController(
     /** Plays [ch] in the window and shows it on Home (slice 5 makes this full screen). */
     private fun watch(ch: LiveChannel) {
         previewJob?.cancel()
+        // Leaving Categories this way keeps its place too, as BACK does.
+        _state.value.browse?.let { b -> b.open?.let { remembered[b.source.id] = it.id to b.channel } }
+        dropList()
         _state.update { s ->
             val i = s.mine.indexOfFirst { it.key == ch.key }
             s.copy(playing = ch, screen = LiveScreen.HOME, homeFocus = if (i >= 0) i else s.mine.size)
@@ -263,7 +279,7 @@ class LiveController(
         if (busy?.isActive == true) return
         previewJob?.cancel()
         busy = scope.launch {
-            val all = data.sources()
+            val all = runCatching { data.sources() }.getOrNull() ?: return@launch
             val others = all.filter { it.kind != SourceKind.MINE }
             if (others.size >= 2) {
                 viaSources = true
@@ -284,7 +300,7 @@ class LiveController(
     private fun sourcesKey(key: RemoteKey, dir: Int, s: LiveState): LiveResult = when {
         dir != 0 -> { _state.value = s.copy(sourceFocus = (s.sourceFocus + dir).coerceIn(0, s.sources.lastIndex)); HANDLED }
         key == RemoteKey.OK -> { s.sources.getOrNull(s.sourceFocus)?.let(::openSource); HANDLED }
-        key == RemoteKey.BACK || key == RemoteKey.ESCAPE -> { backHome(); HANDLED }
+        key == RemoteKey.BACK || key == RemoteKey.ESCAPE -> { busy?.cancel(); backHome(); HANDLED }
         key == RemoteKey.UP -> leave()
         key == RemoteKey.DOWN -> HANDLED
         else -> NOT_HANDLED
@@ -300,7 +316,7 @@ class LiveController(
     }
 
     private suspend fun openSourceNow(source: LiveSource) {
-        val cats = data.categories(source)
+        val cats = runCatching { data.categories(source) }.getOrNull() ?: return
         lastSource = source.id
         val (catId, channel) = remembered[source.id] ?: (null to 0)
         val c = cats.indexOfFirst { it.id == catId && catId != null }.coerceAtLeast(0)
@@ -312,16 +328,11 @@ class LiveController(
     // Categories and channels
 
     private fun browseKey(key: RemoteKey, dir: Int, step: Int, b: Browse): LiveResult {
-        if (b.editingFilter) {
-            // The system keyboard has the keys; BACK with the keyboard gone keeps what was typed.
-            if (key == RemoteKey.BACK || key == RemoteKey.ESCAPE) { setFilter(b.filter); return HANDLED }
-            return NOT_HANDLED
-        }
         val page = key in PAGE_DOWN_KEYS || key in PAGE_UP_KEYS
         val down = if (key == RemoteKey.DOWN || key in PAGE_DOWN_KEYS) 1 else if (key == RemoteKey.UP || key in PAGE_UP_KEYS) -1 else 0
         return when (b.column) {
             LiveColumn.FILTER -> when {
-                key == RemoteKey.OK -> { putBrowse(b.copy(editingFilter = true)); HANDLED }
+                key == RemoteKey.OK -> { editFilter(); HANDLED }
                 key == RemoteKey.UP -> leave()
                 key == RemoteKey.DOWN -> { putBrowse(b.copy(column = if (b.total > 0) LiveColumn.CHANNELS else LiveColumn.CATEGORIES)); HANDLED }
                 dir < 0 -> { putBrowse(b.copy(column = LiveColumn.CATEGORIES)); HANDLED }
@@ -332,7 +343,7 @@ class LiveController(
                 down != 0 -> {
                     val amount = if (page) VISIBLE_CATEGORIES else step
                     if (down < 0 && b.category == 0 && !page) return leave()
-                    chooseCategory((b.category + down * amount).coerceIn(0, b.categories.lastIndex))
+                    chooseCategory((b.category + down * amount).coerceIn(0, b.categories.lastIndex.coerceAtLeast(0)))
                     HANDLED
                 }
                 dir > 0 || key == RemoteKey.OK -> { if (b.total > 0) putBrowse(b.copy(column = LiveColumn.CHANNELS)); HANDLED }
@@ -360,7 +371,7 @@ class LiveController(
     private fun browseBack(b: Browse): LiveResult {
         if (b.filter.isNotEmpty()) { setFilter(""); return HANDLED }
         b.open?.let { remembered[b.source.id] = it.id to b.channel }
-        listJob?.cancel()
+        dropList()
         if (viaSources) {
             _state.update { s ->
                 s.copy(screen = LiveScreen.SOURCES, browse = null, sourceFocus = s.sources.indexOfFirst { it.id == b.source.id }.coerceAtLeast(0))
@@ -384,37 +395,56 @@ class LiveController(
     fun setFilter(text: String) {
         val b = _state.value.browse ?: return
         val f = text.trim()
+        filterDraft = null
         putBrowse(b.copy(filter = f, editingFilter = false, column = if (b.editingFilter) LiveColumn.FILTER else b.column))
         if (f != b.filter) loadList(focus = 0)
     }
 
-    /** Starts over the open category's list (another category, another filter), focus on [focus]. */
+    /** Forgets the open list's pages; reads still on their way are dropped when they land. */
+    private fun dropList() {
+        listGen++
+        listJob?.cancel()
+        pageJobs.forEach { it.cancel() }; pageJobs.clear()
+        pages.clear(); loading.clear()
+    }
+
+    /**
+     * Starts over the open category's list (another category, another filter), focus on [focus]. With
+     * the category's size known, focus moves there at once, so keys pressed before the first page
+     * lands are not undone by it.
+     */
     private fun loadList(focus: Int) {
         val b = _state.value.browse ?: return
         val cat = b.open
-        listJob?.cancel()
-        pages.clear(); loading.clear()
-        pagesKey = cat?.let { "${b.source.id}\u0000${it.id}\u0000${b.filter}" }
+        dropList()
         val known = if (b.filter.isEmpty()) cat?.count ?: 0 else 0
-        putBrowse(b.copy(total = known, channel = 0, firstChannel = 0, rows = emptyList()))
+        val f = focus.coerceIn(0, (known - 1).coerceAtLeast(0))
+        putBrowse(b.copy(total = known, channel = f, firstChannel = window(f, 0, known, VISIBLE_CHANNELS), rows = emptyList()))
         if (cat == null) return
-        val key = pagesKey
+        val gen = listGen
+        loading += focus / PAGE
         listJob = scope.launch {
-            val first = data.channels(b.source, cat, b.filter, focus / PAGE * PAGE, PAGE)
-            if (key != pagesKey) return@launch
-            pages[first.offset / PAGE] = first.items
+            val first = runCatching { data.channels(b.source, cat, b.filter, focus / PAGE * PAGE, PAGE) }.getOrNull()
+            if (gen != listGen) return@launch
+            loading -= focus / PAGE
             val cur = _state.value.browse ?: return@launch
-            val f = focus.coerceIn(0, (first.total - 1).coerceAtLeast(0))
+            if (first == null) {
+                // Not read: the rows stay empty and the next move asks again.
+                putBrowse(cur.copy(rows = List((cur.total - cur.firstChannel).coerceIn(0, VISIBLE_CHANNELS)) { null }))
+                return@launch
+            }
+            pages[first.offset / PAGE] = first.items
             putBrowse(cur.copy(total = first.total, column = if (first.total == 0 && cur.column == LiveColumn.CHANNELS) LiveColumn.CATEGORIES else cur.column))
-            showChannels(f)
+            showChannels(if (known > 0) cur.channel else focus)
         }
     }
 
     private fun focusChannel(i: Int) = showChannels(i)
 
     /** Moves channel focus to [i], keeps it on screen, and loads the pages the screen needs. */
-    private fun showChannels(i: Int) {
+    private fun showChannels(at: Int) {
         val b = _state.value.browse ?: return
+        val i = at.coerceIn(0, (b.total - 1).coerceAtLeast(0))
         val first = window(i, b.firstChannel, b.total, VISIBLE_CHANNELS)
         val last = (first + VISIBLE_CHANNELS).coerceAtMost(b.total)
         putBrowse(b.copy(channel = i, firstChannel = first, rows = (first until last).map(::cached)))
@@ -435,11 +465,12 @@ class LiveController(
     private fun loadPage(page: Int) {
         val b = _state.value.browse ?: return
         val cat = b.open ?: return
-        val key = pagesKey
+        val gen = listGen
         loading += page
-        scope.launch {
+        pageJobs.removeAll { !it.isActive }
+        pageJobs += scope.launch {
             val got = runCatching { data.channels(b.source, cat, b.filter, page * PAGE, PAGE) }.getOrNull()
-            if (key != pagesKey) return@launch
+            if (gen != listGen) return@launch
             loading -= page
             if (got == null) return@launch
             pages[page] = got.items
@@ -470,7 +501,14 @@ class LiveController(
         b.rows.getOrNull(i - b.firstChannel)?.let(::watch)
     }
 
-    fun editFilter() { _state.value.browse?.let { putBrowse(it.copy(column = LiveColumn.FILTER, editingFilter = true)) } }
+    fun editFilter() {
+        val b = _state.value.browse ?: return
+        filterDraft = b.filter
+        putBrowse(b.copy(column = LiveColumn.FILTER, editingFilter = true))
+    }
+
+    /** What the filter's field holds as it is typed, applied by BACK as Done would apply it. */
+    fun typeFilter(text: String) { if (_state.value.browse?.editingFilter == true) filterDraft = text }
 
     companion object {
         const val PAGE = 50
