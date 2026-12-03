@@ -38,7 +38,10 @@ data class ShellResult(val handled: Boolean, val action: ShellAction? = null)
  * content → tab row, another tab → Live TV, Live TV → leave Telly). Pure: the screen draws [state]
  * and sends every remote key here; [ShellResult.handled] false lets the system have it.
  */
-class ShellController {
+class ShellController(
+    /** Live TV's content (slice 4); without it the tab says "later", as the other tabs do. */
+    private val live: LiveController? = null,
+) {
     private val _state = MutableStateFlow(ShellState())
     val state: StateFlow<ShellState> = _state.asStateFlow()
 
@@ -49,6 +52,12 @@ class ShellController {
      */
     fun onKey(key: RemoteKey?, rtl: Boolean, repeat: Boolean = false): ShellResult {
         val s = _state.value
+        // Live TV's content takes every key, repeats included: channel up/down page its lists while held.
+        if (live != null && s.modeDialog == null && s.focus == ShellFocus.CONTENT && s.tab == Tab.LIVE) {
+            val r = live.onKey(key, rtl, repeat)
+            if (r.toTabs) _state.value = s.copy(focus = ShellFocus.TABS)
+            return ShellResult(r.handled)
+        }
         if (repeat && key !in ARROWS) return if (key == null) NOT_HANDLED else ShellResult(onKeyDryRun(key, s))
         s.modeDialog?.let { return onDialogKey(key, it, rtl) }
         return when (s.focus) {
@@ -65,7 +74,10 @@ class ShellController {
             next -> { move(tabs[(s.tab.ordinal + 1).coerceAtMost(tabs.lastIndex)]); HANDLED }
             previous -> { move(tabs[(s.tab.ordinal - 1).coerceAtLeast(0)]); HANDLED }
             RemoteKey.DOWN, RemoteKey.OK -> {
-                if (hasContent(s.tab)) _state.value = s.copy(focus = ShellFocus.CONTENT)
+                if (hasContent(s.tab)) {
+                    if (s.tab == Tab.LIVE) live?.enter()
+                    _state.value = s.copy(focus = ShellFocus.CONTENT)
+                }
                 HANDLED
             }
             RemoteKey.UP -> HANDLED
@@ -116,7 +128,7 @@ class ShellController {
         s.modeDialog != null || key in setOf(RemoteKey.OK, RemoteKey.BACK, RemoteKey.ESCAPE)
 
     /** Full mode opens again (after Simple mode): on Live TV, the tab row focused, no dialog. */
-    fun reset() { _state.value = ShellState() }
+    fun reset() { _state.value = ShellState(); live?.reset() }
 
     /** The switch to Simple did not save: the dialog comes back on Simple, saying so. */
     fun switchFailed() {
@@ -127,6 +139,14 @@ class ShellController {
 
     /** Opens [tab]; focus stays on the tab row, as after moving to it with the arrows. */
     fun selectTab(tab: Tab) { if (_state.value.modeDialog == null) move(tab) }
+
+    /** A tap or TalkBack's activate in Live TV's content puts focus there. */
+    fun focusLive() {
+        val s = _state.value
+        if (live == null || s.modeDialog != null) return
+        if (s.tab != Tab.LIVE || s.focus != ShellFocus.CONTENT) live.enter()
+        _state.value = s.copy(tab = Tab.LIVE, focus = ShellFocus.CONTENT)
+    }
 
     /** Opens a Settings row: in M3, the TV mode dialog. */
     fun openSettingsItem(item: SettingsItem) {
@@ -146,8 +166,8 @@ class ShellController {
         _state.value = _state.value.copy(tab = tab, focus = ShellFocus.TABS)
     }
 
-    /** Tabs with something to focus in M3. Live TV joins in slice 4, the rest in their milestones. */
-    private fun hasContent(tab: Tab) = tab == Tab.SETTINGS
+    /** Tabs with something to focus in M3: Settings, and Live TV (slice 4); the rest in their milestones. */
+    private fun hasContent(tab: Tab) = tab == Tab.SETTINGS || (tab == Tab.LIVE && live != null)
 
     private companion object {
         val ARROWS = setOf(RemoteKey.UP, RemoteKey.DOWN, RemoteKey.LEFT, RemoteKey.RIGHT)

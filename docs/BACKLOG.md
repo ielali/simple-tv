@@ -197,6 +197,12 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Later
 
+- Live TV's Sources-offline board: the bar that says when a subscription last updated and a
+  **Try again** button that refreshes it from the remote. M3 marks the card "Cannot reach server"
+  and still opens its cached categories (#6, slice 4 review).
+- Xtream entries with no name or an unknown category get English stand-ins (`Channel 42`,
+  `Category 7`) from `XtreamApi`; show them in the TV's language instead (A3).
+
 - Film details (TMDB year, score, rating; `MetadataService`, kept as JSON per subscription) in the
   cache database, so the page's year, score and rating sorts and its year range page in SQL as the
   name and date-added sorts do since M2. Today they read the matching rows of one request into

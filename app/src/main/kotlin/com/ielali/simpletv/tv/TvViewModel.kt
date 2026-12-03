@@ -158,11 +158,13 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         }
         // Streams and film/series channels play on this screen; YouTube uses the WebView or the YouTube app.
         viewModelScope.launch {
-            // Only Simple mode plays on this screen for now: in Full mode the channel waits, silent.
+            // Only Simple mode plays its channel on this screen: in Full mode the channel waits, and Full
+            // mode's video window has the engine (fullPlay).
             combine(controller.current, simpleTv.settings.settings.map { it.mode }.distinctUntilChanged()) { ch, mode ->
-                ch.takeIf { mode == com.ielali.simpletv.data.TvMode.SIMPLE }
-            }.collectLatest { ch ->
+                ch to (mode == com.ielali.simpletv.data.TvMode.SIMPLE)
+            }.collectLatest { (ch, simple) ->
                 saveQueueProgress()
+                if (!simple) { leaveQueueItem(); return@collectLatest }
                 ch?.let { c -> viewModelScope.launch { runCatching { simpleTv.guide.touch(c) } } }
                 // OK on a live channel already playing in the list's preview window: no new tuning.
                 if (ch != null && ch.type == SourceType.STREAM && ch.id == previewedId && ch.id == playing.value) {
@@ -238,7 +240,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         // Flag channels that keep failing for the lineup page; clear the flag once they play.
         viewModelScope.launch {
             engine.state.collectLatest { st ->
-                val id = playing.value ?: return@collectLatest
+                // Only lineup channels carry the flag; Full mode's catalog channels are not on that page.
+                val id = playing.value?.takeIf { !it.startsWith("item:") } ?: return@collectLatest
                 when (st) {
                     PlaybackState.PLAYING -> simpleTv.catalog.reportPlayed(id)
                     PlaybackState.ERROR -> {
@@ -320,6 +323,27 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         if (prefs.getInt("controls_day", -1) == today) return
         prefs.edit().putInt("controls_day", today).apply()
         teach(TvHint.CONTROLS, 10_000L)
+    }
+
+    /**
+     * Full mode's video window (M3 slice 4): plays [ch] on the same engine, or nothing. Only in Full
+     * mode; Simple mode's channel, and the switch back to it, are left to the collector above.
+     */
+    fun fullPlay(ch: Channel?) {
+        if (simpleMode()) return
+        viewModelScope.launch {
+            if (simpleMode()) return@launch
+            leaveQueueItem()
+            previewedId = null
+            if (ch != null && ch.type == SourceType.STREAM) {
+                if (playing.value == ch.id && engine.state.value != PlaybackState.IDLE) return@launch
+                playing.value = ch.id
+                engine.play(ch)
+            } else {
+                playing.value = null
+                engine.stop()
+            }
+        }
     }
 
     /** Only Simple mode plays on this screen for now; Full mode's screens come with their own player. */

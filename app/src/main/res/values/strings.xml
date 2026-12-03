@@ -70,4 +70,34 @@
     <string name="full_tab_soon">This part of Telly arrives in a later update.</string>
     <string name="mode_failed">The TV could not switch. Press OK to try again.</string>
     <string name="telly_mark" translatable="false">Telly</string>
+    <!-- Full mode, Live TV (M3 slice 4) -->
+    <string name="my_channels">My channels</string>
+    <string name="live_badge">LIVE</string>
+    <string name="browse_categories">Browse categories</string>
+    <string name="my_channels_empty">My channels is empty</string>
+    <string name="my_channels_empty_hint">Browse the categories to watch any channel. Add channels to My channels from the setup page.</string>
+    <string name="choose_a_source">Choose a source</string>
+    <string name="source_offline">Cannot reach server</string>
+    <string name="source_numbered">Numbered %1$d to %2$d</string>
+    <string name="source_your_list">Your list</string>
+    <string name="no_category">No category</string>
+    <string name="filter">Filter</string>
+    <string name="filter_with">Filter: %1$s</string>
+    <string name="filter_field">Channel name</string>
+    <string name="live_range">%1$d to %2$d of %3$d</string>
+    <string name="live_nothing">No channels here</string>
+    <string name="live_times">%1$s to %2$s</string>
+    <string name="live_through">%1$d%% through</string>
+    <string name="live_next">Next · %1$s, %2$s</string>
+    <string name="hint_watch">Watch</string>
+    <string name="hint_open">Open</string>
+    <string name="hint_home">Home</string>
+    <plurals name="live_channels">
+        <item quantity="one">%1$d channel</item>
+        <item quantity="other">%1$d channels</item>
+    </plurals>
+    <plurals name="live_categories">
+        <item quantity="one">%1$d category</item>
+        <item quantity="other">%1$d categories</item>
+    </plurals>
 </resources>
