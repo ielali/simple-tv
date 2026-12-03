@@ -19,6 +19,12 @@ import com.ielali.simpletv.guard.KeyLogEntry
 import com.ielali.simpletv.data.TvMode
 import com.ielali.simpletv.tv.ForgotPinDialog
 import com.ielali.simpletv.full.FullShell
+import com.ielali.simpletv.full.LiveTv
+import com.ielali.simpletv.full.WindowVideo
+import com.ielali.simpletv.tv.LiveScreen
+import com.ielali.simpletv.tv.Tab
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import com.ielali.simpletv.full.ShellViewModel
 import com.ielali.simpletv.tv.ShellAction
 import com.ielali.simpletv.tv.LocaleSupport
@@ -42,6 +48,19 @@ class MainActivity : ComponentActivity() {
 
     /** Full mode's shell (M3): the tab row, Settings and the TV mode dialog. */
     private val shellVm: ShellViewModel by viewModels()
+
+    /** Taps and TalkBack's activate on Live TV: focus moves into its content first. */
+    private val liveActions by lazy {
+        val live = shellVm.live
+        com.ielali.simpletv.full.LiveActions(
+            home = { shellVm.shell.focusLive(); live.chooseHome(it) },
+            source = { shellVm.shell.focusLive(); live.chooseSource(it) },
+            category = { shellVm.shell.focusLive(); live.chooseCategoryAt(it) },
+            channel = { shellVm.shell.focusLive(); live.chooseChannel(it) },
+            editFilter = { shellVm.shell.focusLive(); live.editFilter() },
+            filter = live::setFilter,
+        )
+    }
 
     /** Keys whose press Full mode's shell took, so their release is not passed on either. */
     private val shellKeys = HashSet<Int>()
@@ -69,8 +88,9 @@ class MainActivity : ComponentActivity() {
         // reopen a YouTube channel in the YouTube app over Full mode's screen.
         lifecycleScope.launch {
             mode.drop(1).collect { m ->
-                // Full mode opens again on Live TV, not where it was left before Simple mode.
-                if (m == TvMode.FULL) shellVm.shell.reset()
+                // Full mode opens again on Live TV, not where it was left before Simple mode, with Simple
+                // mode's channel in the window.
+                if (m == TvMode.FULL) { shellVm.shell.reset(); shellVm.live.startOn(vm.controller.current.value?.id) }
                 if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) vm.controller.onAppVisible(m == TvMode.SIMPLE)
             }
         }
@@ -79,16 +99,39 @@ class MainActivity : ComponentActivity() {
             if (tvMode == TvMode.FULL) {
                 val code by app.pinAuth.code.collectAsStateWithLifecycle()
                 val shellState by shellVm.shell.state.collectAsStateWithLifecycle()
+                val liveState by shellVm.live.state.collectAsStateWithLifecycle()
+                val playback by vm.engine.state.collectAsStateWithLifecycle()
+                val guideVersion by shellVm.guideVersion.collectAsStateWithLifecycle()
                 FullShell(
                     shellState,
                     onTab = shellVm.shell::selectTab,
                     onSettingsItem = shellVm.shell::openSettingsItem,
                     onMode = { act(shellVm.shell.chooseMode(it).action) },
+                    live = {
+                        LiveTv(
+                            liveState, playback,
+                            nowNext = { ch -> guideVersion.let { shellVm.nowNext(ch) } },
+                            actions = liveActions,
+                            video = { WindowVideo(vm.engine.player) },
+                        )
+                    },
                 )
                 code?.let { ForgotPinDialog(it) }
             } else {
                 val state by vm.uiState.collectAsStateWithLifecycle()
                 PlayerScreen(state = state, vm = vm)
+            }
+        }
+        // Full mode's video window plays what Live TV's Home shows, and only while Home is on screen:
+        // nothing plays unseen behind Sources, Categories or another tab.
+        lifecycleScope.launch {
+            combine(mode, shellVm.shell.state, shellVm.live.state) { m, shell, live ->
+                live.playing.takeIf {
+                    m == TvMode.FULL && shell.tab == Tab.LIVE && shell.modeDialog == null && live.screen == LiveScreen.HOME
+                }
+            }.distinctUntilChanged { a, b -> a?.key == b?.key }.collectLatest { ch ->
+                shellVm.touchGuide(ch)
+                vm.fullPlay(ch?.let { shellVm.catalog.playable(it) })
             }
         }
         // Language changed on the config page: rebuild the screen in the new language. The view model,

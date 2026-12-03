@@ -73,4 +73,42 @@
     <string name="hint_close">إغلاق</string>
     <string name="full_tab_soon">يصل هذا الجزء من Telly في تحديث لاحق.</string>
     <string name="mode_failed">لم يتمكن التلفاز من التبديل. اضغط موافق للمحاولة مرة أخرى.</string>
+    <!-- Full mode, Live TV (M3 slice 4). Draft Arabic, to be read by a native speaker (ADR-036). -->
+    <string name="my_channels">قنواتي</string>
+    <string name="live_badge">مباشر</string>
+    <string name="browse_categories">تصفّح الفئات</string>
+    <string name="my_channels_empty">قنواتي فارغة</string>
+    <string name="my_channels_empty_hint">تصفّح الفئات لمشاهدة أي قناة. أضف القنوات إلى قنواتي من صفحة الإعداد.</string>
+    <string name="choose_a_source">اختر مصدراً</string>
+    <string name="source_offline">تعذّر الوصول إلى الخادم</string>
+    <string name="source_numbered">مرقّمة من 1 إلى %1$d</string>
+    <string name="source_your_list">قائمتك</string>
+    <string name="no_category">بلا فئة</string>
+    <string name="filter">تصفية</string>
+    <string name="filter_with">تصفية: %1$s</string>
+    <string name="filter_field">اسم القناة</string>
+    <string name="live_range">%1$d إلى %2$d من %3$d</string>
+    <string name="live_nothing">لا توجد قنوات هنا</string>
+    <string name="live_times">%1$s إلى %2$s</string>
+    <string name="live_through">%1$d٪ مضى</string>
+    <string name="live_next">التالي · %1$s، %2$s</string>
+    <string name="hint_watch">مشاهدة</string>
+    <string name="hint_open">فتح</string>
+    <string name="hint_home">الرئيسية</string>
+    <plurals name="live_channels">
+        <item quantity="zero">لا قنوات</item>
+        <item quantity="one">قناة واحدة</item>
+        <item quantity="two">قناتان</item>
+        <item quantity="few">%1$d قنوات</item>
+        <item quantity="many">%1$d قناة</item>
+        <item quantity="other">%1$d قناة</item>
+    </plurals>
+    <plurals name="live_categories">
+        <item quantity="zero">لا فئات</item>
+        <item quantity="one">فئة واحدة</item>
+        <item quantity="two">فئتان</item>
+        <item quantity="few">%1$d فئات</item>
+        <item quantity="many">%1$d فئة</item>
+        <item quantity="other">%1$d فئة</item>
+    </plurals>
 </resources>

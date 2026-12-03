@@ -83,6 +83,8 @@ fun FullShell(
     onTab: (Tab) -> Unit = {},
     onSettingsItem: (SettingsItem) -> Unit = {},
     onMode: (TvMode) -> Unit = {},
+    /** Live TV's content (slice 4); null shows the "later" message as the other tabs do. */
+    live: (@Composable () -> Unit)? = null,
 ) {
     MaterialTheme(colorScheme = darkColorScheme(background = TellyColors.Ground, surface = TellyColors.Card)) {
         Box(Modifier.fillMaxSize().background(TellyColors.Ground)) {
@@ -92,6 +94,7 @@ fun FullShell(
                 Box(Modifier.weight(1f).fillMaxWidth().padding(end = TellyDimens.SafeSideH)) {
                     when (state.tab) {
                         Tab.SETTINGS -> SettingsContent(state, onSettingsItem)
+                        Tab.LIVE -> live?.invoke() ?: Soon()
                         else -> Soon()
                     }
                 }
@@ -187,7 +190,7 @@ private fun Clock() {
 
 /** Nothing under 16 sp, and 18 sp in Arabic, which reads smaller beside Latin capitals (ADR-036). */
 @Composable
-private fun captionSize() = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TellyType.CaptionArabic else TellyType.Caption
+internal fun captionSize() = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TellyType.CaptionArabic else TellyType.Caption
 
 /** Tabs whose screens come in later slices and milestones. */
 @Composable
@@ -310,7 +313,7 @@ private fun ModePicture(mode: TvMode) {
 private fun Bar(w: Dp, c: Color) = Box(Modifier.width(w).height(10.dp).background(c, RoundedCornerShape(999.dp)))
 
 @Composable
-private fun KeyHint(key: String, what: String) {
+internal fun KeyHint(key: String, what: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(key, color = TellyColors.Text, fontSize = captionSize(), fontWeight = FontWeight.Bold,
             modifier = Modifier.background(TellyColors.Line, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp))

@@ -85,5 +85,14 @@ class CatalogStore(private val dao: CatalogDao) {
 
     suspend fun item(provider: String, type: CatalogType, id: String): CatalogItem? = dao.item(provider, type, id)
 
+    /** Live TV's categories in the provider's own order (not by size, as the page lists them); "" is "No category". */
+    suspend fun liveCategories(provider: String): List<CategoryCount> = dao.categories(provider, CatalogType.LIVE)
+
+    /** One page of a live category ([group] "" is "No category") whose names hold every word of [q], without addresses. */
+    suspend fun livePage(provider: String, group: String, q: String, offset: Int, limit: Int): Pair<Int, List<CatalogItem>> {
+        val (total, page) = dao.page(provider, CatalogFilter(CatalogType.LIVE, group = group, words = CatalogQuery.words(q)), offset, limit, CatalogOrder.PROVIDER)
+        return total to page.second
+    }
+
     suspend fun liveIds(provider: String): Set<String>? = if (isLoaded(provider)) dao.liveIds(provider).toHashSet() else null
 }

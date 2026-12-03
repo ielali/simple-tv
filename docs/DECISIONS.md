@@ -1292,7 +1292,32 @@ Decided in M3 (#6):
   the PIN pad, typing fields); the channel then plays full screen with the banner.
 - **The one-time code and its API**: see ADR-033's M3 notes. "What is playing" reporting waits for M7.
 - **TV mode on the TV**: Settings' TV mode opens the board's dialog on the current mode; Simple
-  needs a second OK, and no PIN, since Simple mode only takes away (S6). Sizes are drawn, not yet seen on a TV:
+  needs a second OK, and no PIN, since Simple mode only takes away (S6).
+- **Live TV's screens** (slice 4, `LiveController`): Home's My channels row ends with a **Browse
+  categories** card, the way to Sources and Categories (the boards draw no other). It opens Sources
+  when there are two or more sources besides My channels (subscriptions, and YouTube when My
+  channels holds YouTube channels), else the one source's categories directly. Sources lists My
+  channels first, with its gold outline.
+- **The video window** plays the channel Simple mode was on when Full mode opens, then the card the
+  viewer rests on for 0.7 s, or OK at once. It plays only while Home is on screen: nothing plays
+  unseen behind Sources, Categories or another tab. YouTube channels show their tile, not a preview.
+  Until slice 5's full-screen player, OK on a channel in Categories plays it in Home's window and
+  returns to Home.
+- **Categories** keep the provider's order (the page sorts by size). Each subscription's list starts
+  with My channels. Lists draw only the rows on screen (6 channels, 7 categories) and read the
+  database 50 at a time, keeping four pages. A held arrow moves 1 row, then 3 after 8 repeats, then
+  10 after 24; channel and page up/down move a screenful. Focus and the open category are kept per
+  source for the session.
+- **Filter** opens a field for the system keyboard (F1; its QR code comes with M7's typing screens)
+  and applies when the keyboard's Done is pressed, not on every letter, to spare the dongle. It
+  narrows the open category; BACK clears it before leaving. It matches the category's name too, as
+  the page's search does, so typing the category's own name keeps every channel.
+- **Names** lose their tags for display: a short capitalised tag before `|`, `:` or `-` (or in
+  bars or brackets) and quality words anywhere (`ChannelName`) become chips, at most three.
+- **Hidden categories** (F4) are M4: until then Live TV hides nothing and does not show "Some
+  categories are hidden". The hero's Watch and Add buttons come with slice 5 and M4.
+
+Sizes are drawn, not yet seen on a TV:
 each screen is checked at 1080p on the Kogan. The Arabic strings are a draft.
 
 ## ADR-037 Backup file format
