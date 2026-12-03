@@ -21,6 +21,7 @@ import com.ielali.simpletv.player.TrackPicker
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -336,15 +337,24 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             leaveQueueItem()
             previewedId = null
             if (ch != null && ch.type == SourceType.STREAM) {
-                if (playing.value == ch.id && engine.state.value != PlaybackState.IDLE) return@launch
+                if (playing.value == ch.id && engine.state.value != PlaybackState.IDLE) { _fullPlaying.value = ch.id; return@launch }
                 playing.value = ch.id
                 engine.play(ch)
+                _fullPlaying.value = ch.id
             } else {
                 playing.value = null
                 engine.stop()
+                _fullPlaying.value = null
             }
         }
     }
+
+    private val _fullPlaying = MutableStateFlow<String?>(null)
+    /**
+     * The channel Full mode's engine is on (a lineup id, or a catalog channel's key), set once the
+     * engine has it, so [PlaybackEngine.state] always describes this channel and not the last one.
+     */
+    val fullPlaying: StateFlow<String?> = _fullPlaying.asStateFlow()
 
     /** Only Simple mode plays on this screen for now; Full mode's screens come with their own player. */
     private fun simpleMode() = simpleTv.settings.current().mode == com.ielali.simpletv.data.TvMode.SIMPLE

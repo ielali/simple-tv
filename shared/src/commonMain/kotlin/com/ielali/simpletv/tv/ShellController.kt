@@ -58,6 +58,14 @@ class ShellController(
             if (r.toTabs) _state.value = s.copy(focus = ShellFocus.TABS)
             return ShellResult(r.handled)
         }
+        // A number from anywhere else in Full mode (the tab row, another tab) tunes My channels too
+        // (F3, Q2): Live TV takes focus and the number, and plays the channel full screen.
+        if (live != null && s.modeDialog == null && key?.digit != null) {
+            if (repeat) return HANDLED
+            live.enter()
+            _state.value = s.copy(tab = Tab.LIVE, focus = ShellFocus.CONTENT)
+            return ShellResult(live.onKey(key, rtl = false).handled)
+        }
         if (repeat && key !in ARROWS) return if (key == null) NOT_HANDLED else ShellResult(onKeyDryRun(key, s))
         s.modeDialog?.let { return onDialogKey(key, it, rtl) }
         return when (s.focus) {

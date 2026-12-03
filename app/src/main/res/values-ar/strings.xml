@@ -111,4 +111,16 @@
         <item quantity="many">%1$d فئة</item>
         <item quantity="other">%1$d فئة</item>
     </plurals>
+    <!-- Full mode, full-screen playback (M3 slice 5). Draft Arabic, to be read by a native speaker (ADR-036). -->
+    <string name="player_loading">جارٍ تحميل %1$s</string>
+    <string name="player_loading_number">القناة %1$d · عادةً بضع ثوانٍ</string>
+    <string name="player_loading_plain">عادةً بضع ثوانٍ</string>
+    <string name="player_no_signal">هذه القناة لا تستجيب</string>
+    <string name="player_no_signal_body">ما زلنا نحاول. انتظر أو غيّر القناة.</string>
+    <string name="player_elsewhere">تُعرض هذه القناة في الوضع البسيط حالياً</string>
+    <string name="player_elsewhere_body">تصل قنوات الأفلام والمسلسلات ويوتيوب إلى الوضع الكامل لاحقاً. غيّر القناة أو اضغط رجوع.</string>
+    <string name="hint_up_down">أعلى أسفل</string>
+    <string name="hint_channel">القناة</string>
+    <string name="hint_info">المعلومات</string>
+    <string name="hint_cancel">إلغاء</string>
 </resources>

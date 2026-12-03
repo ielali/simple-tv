@@ -111,4 +111,28 @@ class ShellLiveTest {
         shell.press(RemoteKey.DOWN)
         assertEquals(ShellFocus.TABS, shell.state.value.focus)
     }
+
+    @Test fun `a number on another tab tunes My channels full screen`() = runTest {
+        val r = rig()
+        r.shell.press(RemoteKey.RIGHT, RemoteKey.RIGHT) // Films, on the tab row
+        r.shell.press(RemoteKey.DIGIT_2)
+        assertEquals(Tab.LIVE, r.shell.state.value.tab)
+        assertEquals(ShellFocus.CONTENT, r.shell.state.value.focus)
+        r.shell.press(RemoteKey.OK); runCurrent()
+        assertEquals("m2", r.live.player.state.value?.channel?.key)
+        r.shell.press(RemoteKey.UP); runCurrent()
+        assertEquals("m3", r.live.player.state.value?.channel?.key, "up and down go to Live TV's player")
+        r.shell.press(RemoteKey.BACK)
+        assertNull(r.live.player.state.value)
+        assertEquals(2, r.live.state.value.homeFocus)
+    }
+
+    @Test fun `numbers leave the TV mode dialog alone`() = runTest {
+        val r = rig()
+        r.shell.openSettingsItem(SettingsItem.TV_MODE)
+        r.shell.press(RemoteKey.DIGIT_2)
+        assertEquals(Tab.SETTINGS, r.shell.state.value.tab)
+        assertNull(r.live.player.state.value)
+        assertEquals("", r.live.player.digits.value)
+    }
 }

@@ -7,7 +7,11 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -18,6 +22,9 @@ import com.ielali.simpletv.guard.KeyLog
 import com.ielali.simpletv.guard.KeyLogEntry
 import com.ielali.simpletv.data.TvMode
 import com.ielali.simpletv.tv.ForgotPinDialog
+import com.ielali.simpletv.data.SourceType
+import com.ielali.simpletv.full.Digits
+import com.ielali.simpletv.full.FullPlayer
 import com.ielali.simpletv.full.FullShell
 import com.ielali.simpletv.full.LiveTv
 import com.ielali.simpletv.full.WindowVideo
@@ -109,7 +116,11 @@ class MainActivity : ComponentActivity() {
                 val playback by vm.engine.state.collectAsStateWithLifecycle()
                 val unplayable by shellVm.unplayable.collectAsStateWithLifecycle()
                 val guideVersion by shellVm.guideVersion.collectAsStateWithLifecycle()
-                FullShell(
+                val player by shellVm.live.player.state.collectAsStateWithLifecycle()
+                val digits by shellVm.live.player.digits.collectAsStateWithLifecycle()
+                player?.let { p ->
+                    FullPlayer(p, digits, nowNext = guideVersion.let { shellVm.nowNext(p.channel) }, video = { WindowVideo(vm.engine.player) })
+                } ?: FullShell(
                     shellState,
                     onTab = shellVm.shell::selectTab,
                     onSettingsItem = shellVm.shell::openSettingsItem,
@@ -124,25 +135,38 @@ class MainActivity : ComponentActivity() {
                         )
                     },
                 )
+                if (player == null && digits.isNotEmpty()) {
+                    Box(Modifier.fillMaxSize()) { Digits(digits, Modifier.align(Alignment.TopEnd)) }
+                }
                 code?.let { ForgotPinDialog(it) }
             } else {
                 val state by vm.uiState.collectAsStateWithLifecycle()
                 PlayerScreen(state = state, vm = vm)
             }
         }
-        // Full mode's video window plays what Live TV's Home shows, and only while Home is on screen:
-        // nothing plays unseen behind Sources, Categories or another tab.
+        // Full mode plays the full-screen channel, else what Live TV's Home shows in its window, and only
+        // while one of them is on screen: nothing plays unseen behind Sources, Categories or another tab.
         lifecycleScope.launch {
-            combine(mode, shellVm.shell.state, shellVm.live.state) { m, shell, live ->
-                live.playing.takeIf {
-                    m == TvMode.FULL && shell.tab == Tab.LIVE && shell.modeDialog == null && live.screen == LiveScreen.HOME
+            combine(mode, shellVm.shell.state, shellVm.live.state, shellVm.live.player.state) { m, shell, live, full ->
+                when {
+                    m != TvMode.FULL || shell.modeDialog != null -> null
+                    full != null -> full.channel
+                    shell.tab == Tab.LIVE && live.screen == LiveScreen.HOME -> live.playing
+                    else -> null
                 }
             }.distinctUntilChanged { a, b -> a?.key == b?.key }.collectLatest { ch ->
                 shellVm.touchGuide(ch)
                 val playable = ch?.let { shellVm.catalog.playable(it) }
                 shellVm.unplayable.value = ch?.key?.takeIf { playable == null }
+                if (ch != null && (playable == null || playable.type != SourceType.STREAM)) {
+                    shellVm.live.player.cannotPlay(ch.key, elsewhere = playable != null)
+                }
                 vm.fullPlay(playable)
             }
+        }
+        // Full screen's Loading, playing and No signal follow the engine, for the channel it is on.
+        lifecycleScope.launch {
+            combine(vm.engine.state, vm.fullPlaying) { st, id -> id to st }.collect { (id, st) -> shellVm.live.player.onStream(id, st) }
         }
         // Language changed on the config page: rebuild the screen in the new language. The view model,
         // and with it the playing channel, survives the recreation.

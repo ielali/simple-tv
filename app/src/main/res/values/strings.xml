@@ -100,4 +100,16 @@
         <item quantity="one">%1$d category</item>
         <item quantity="other">%1$d categories</item>
     </plurals>
+    <!-- Full mode, full-screen playback (M3 slice 5) -->
+    <string name="player_loading">Loading %1$s</string>
+    <string name="player_loading_number">Channel %1$d · usually a few seconds</string>
+    <string name="player_loading_plain">Usually a few seconds</string>
+    <string name="player_no_signal">This channel isn\'t answering</string>
+    <string name="player_no_signal_body">Still trying. Wait, or change channel.</string>
+    <string name="player_elsewhere">This channel plays in Simple mode for now</string>
+    <string name="player_elsewhere_body">Film, series and YouTube channels come to Full mode later. Change channel, or press BACK.</string>
+    <string name="hint_up_down">UP DOWN</string>
+    <string name="hint_channel">Channel</string>
+    <string name="hint_info">Info</string>
+    <string name="hint_cancel">Cancel</string>
 </resources>

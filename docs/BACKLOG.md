@@ -200,6 +200,10 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 - Live TV's Sources-offline board: the bar that says when a subscription last updated and a
   **Try again** button that refreshes it from the remote. M3 marks the card "Cannot reach server"
   and still opens its cached categories (#6, slice 4 review).
+- Full mode's players for film and series channels (M5) and YouTube channels: full screen shows
+  "plays in Simple mode for now" until then (#6, slice 5).
+- Full screen's Mini-list (left or OK over the video: the list it plays from) and Options (MENU),
+  boards Mini-list and Options; the keys are kept for them (#6, slice 5).
 - Xtream entries with no name or an unknown category get English stand-ins (`Channel 42`,
   `Category 7`) from `XtreamApi`; show them in the TV's language instead (A3).
 
