@@ -51,7 +51,16 @@ class ShellController(
      * and holding BACK cannot run all the way out of Telly.
      */
     fun onKey(key: RemoteKey?, rtl: Boolean, repeat: Boolean = false): ShellResult {
-        val s = _state.value
+        var s = _state.value
+        // Full screen has every key, wherever focus was when it opened (a number typed just before UP
+        // took focus to the tab row tunes a moment later): BACK must close it, never leave Telly.
+        if (live != null && live.player.state.value != null) {
+            if (s.tab != Tab.LIVE || s.focus != ShellFocus.CONTENT || s.modeDialog != null) {
+                s = s.copy(tab = Tab.LIVE, focus = ShellFocus.CONTENT, modeDialog = null)
+                _state.value = s
+            }
+            return ShellResult(live.onKey(key, rtl, repeat).handled)
+        }
         // Live TV's content takes every key, repeats included: channel up/down page its lists while held.
         if (live != null && s.modeDialog == null && s.focus == ShellFocus.CONTENT && s.tab == Tab.LIVE) {
             val r = live.onKey(key, rtl, repeat)
@@ -59,11 +68,12 @@ class ShellController(
             return ShellResult(r.handled)
         }
         // A number from anywhere else in Full mode (the tab row, another tab) tunes My channels too
-        // (F3, Q2): Live TV takes focus and the number, and plays the channel full screen.
-        if (live != null && s.modeDialog == null && key?.digit != null) {
+        // (F3, Q2): Live TV takes focus and the number, and plays the channel full screen. The TV mode
+        // dialog has no typing, so a number closes it too.
+        if (live != null && key?.digit != null) {
             if (repeat) return HANDLED
             live.enter()
-            _state.value = s.copy(tab = Tab.LIVE, focus = ShellFocus.CONTENT)
+            _state.value = s.copy(tab = Tab.LIVE, focus = ShellFocus.CONTENT, modeDialog = null)
             return ShellResult(live.onKey(key, rtl = false).handled)
         }
         if (repeat && key !in ARROWS) return if (key == null) NOT_HANDLED else ShellResult(onKeyDryRun(key, s))

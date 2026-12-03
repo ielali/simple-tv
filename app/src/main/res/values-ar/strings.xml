@@ -121,6 +121,5 @@
     <string name="player_elsewhere_body">تصل قنوات الأفلام والمسلسلات ويوتيوب إلى الوضع الكامل لاحقاً. غيّر القناة أو اضغط رجوع.</string>
     <string name="hint_up_down">أعلى أسفل</string>
     <string name="hint_channel">القناة</string>
-    <string name="hint_info">المعلومات</string>
     <string name="hint_cancel">إلغاء</string>
 </resources>

@@ -86,6 +86,10 @@ class PlaybackController(
     private var bannerJob: Job? = null
     private var stageJob: Job? = null
     private var stepJob: Job? = null
+    /** Where up and down are heading while the channel there is read; the place moves once it is shown. */
+    private var target: Int? = null
+    /** The app's last word that a channel cannot play here, kept while closed: OK on it then says so at once. */
+    private var blocked: Pair<String, Boolean>? = null
     /** What the engine last said, and for which channel id (a lineup id or a catalog key). */
     private var stream: Pair<String?, PlaybackState> = null to PlaybackState.IDLE
 
@@ -95,12 +99,12 @@ class PlaybackController(
 
     /** Plays [ch] full screen; [place] is the list it was chosen from. */
     fun open(ch: LiveChannel, place: Place) {
-        stepJob?.cancel()
+        stepJob?.cancel(); target = null
         show(ch, place)
     }
 
     fun close() {
-        stepJob?.cancel(); bannerJob?.cancel(); stageJob?.cancel()
+        stepJob?.cancel(); bannerJob?.cancel(); stageJob?.cancel(); target = null
         tuner.onCancel()
         _state.value = null
     }
@@ -148,7 +152,11 @@ class PlaybackController(
                 _state.value = p.copy(stage = PlayerStage.PLAYING)
                 showBanner()
             }
-            PlaybackState.ERROR -> if (p.stage == PlayerStage.LOADING) { stageJob?.cancel(); _state.value = p.copy(stage = PlayerStage.NO_SIGNAL) }
+            // Before the picture or after it (A2): No signal while the engine retries.
+            PlaybackState.ERROR -> if (p.stage == PlayerStage.LOADING || p.stage == PlayerStage.PLAYING) {
+                stageJob?.cancel(); bannerJob?.cancel()
+                _state.value = p.copy(stage = PlayerStage.NO_SIGNAL, banner = false)
+            }
             PlaybackState.TUNING, PlaybackState.IDLE -> Unit
         }
     }
@@ -158,19 +166,31 @@ class PlaybackController(
      * signal), or not a live stream ([elsewhere] true).
      */
     fun cannotPlay(key: String, elsewhere: Boolean) {
+        blocked = key to elsewhere
         val p = _state.value ?: return
         if (p.channel.key != key) return
-        stageJob?.cancel()
+        stageJob?.cancel(); bannerJob?.cancel()
         _state.value = p.copy(stage = if (elsewhere) PlayerStage.ELSEWHERE else PlayerStage.NO_SIGNAL, banner = false)
+    }
+
+    /** The app found a live stream for [key] and plays it: forgets an earlier [cannotPlay] for it. */
+    fun canPlay(key: String) {
+        if (blocked?.first == key) blocked = null
     }
 
     private fun show(ch: LiveChannel, place: Place) {
         bannerJob?.cancel(); stageJob?.cancel()
+        target = null
+        blocked?.takeIf { it.first == ch.key }?.let { (_, elsewhere) ->
+            _state.value = Player(ch, place, if (elsewhere) PlayerStage.ELSEWHERE else PlayerStage.NO_SIGNAL)
+            return
+        }
         val (id, st) = stream
-        // Already on screen in the window: no Loading card for it.
+        // Already on screen in the window: no Loading card for it; already failing: No signal at once.
         val playing = ch.matches(id) && (st == PlaybackState.PLAYING || st == PlaybackState.REBUFFERING)
-        _state.value = Player(ch, place, if (playing) PlayerStage.PLAYING else PlayerStage.LOADING)
-        if (playing) showBanner() else stageJob = scope.launch {
+        val failing = ch.matches(id) && st == PlaybackState.ERROR
+        _state.value = Player(ch, place, if (playing) PlayerStage.PLAYING else if (failing) PlayerStage.NO_SIGNAL else PlayerStage.LOADING)
+        if (playing) showBanner() else if (!failing) stageJob = scope.launch {
             delay(noSignalMs)
             _state.update { p -> if (p?.channel?.key == ch.key && p.stage == PlayerStage.LOADING) p.copy(stage = PlayerStage.NO_SIGNAL) else p }
         }
@@ -185,26 +205,32 @@ class PlaybackController(
         }
     }
 
-    /** The next channel up or down the list, wrapping. The latest press wins while one is read. */
+    /**
+     * The next channel up or down the list, wrapping. Quick presses add up and the latest wins while
+     * one is read; the place (where BACK lands) moves only when the channel there is shown, so a read
+     * that fails or is not done leaves it on the channel still playing.
+     */
     private fun step(dir: Int) {
         val p = _state.value ?: return
         val total = p.place.total
         if (total <= 1) return
-        val index = (p.place.index + dir).mod(total)
+        val index = ((target ?: p.place.index) + dir).mod(total)
+        target = index
         val place = p.place.copy(index = index)
-        _state.value = p.copy(place = place)
         stepJob?.cancel()
         stepJob = scope.launch {
-            val ch = if (place.mine) mine().getOrNull(index)
+            // My channels unfiltered are at hand; a filtered list is read as Categories reads it.
+            val ch = if (place.mine && place.filter.isEmpty()) mine().getOrNull(index)
             else runCatching { data.channels(place.source, place.category, place.filter, index, 1) }.getOrNull()?.items?.firstOrNull()
-            if (ch != null && _state.value?.place == place) show(ch, place)
+            if (target != index) return@launch
+            if (ch != null) show(ch, place) else target = null
         }
     }
 
     private fun tuneNumber(number: Int) {
         val list = mine()
         val ch = resolve(number, list) ?: return
-        stepJob?.cancel()
+        stepJob?.cancel(); target = null
         show(ch, Place.mine(list.indexOf(ch), list.size))
     }
 

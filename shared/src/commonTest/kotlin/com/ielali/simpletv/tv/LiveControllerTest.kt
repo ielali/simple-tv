@@ -668,6 +668,7 @@ class LiveControllerTest {
         assertEquals("Sport", c.state.value.browse?.open?.id)
         c.chooseChannel(3)
         assertEquals("dune:Sport:3", c.player.state.value?.channel?.key)
+        assertEquals(3, c.player.state.value?.place?.index, "the row touched, so up and down and BACK start there")
     }
 
     @Test fun `the window moves as little as it can`() {

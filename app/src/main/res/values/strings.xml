@@ -110,6 +110,5 @@
     <string name="player_elsewhere_body">Film, series and YouTube channels come to Full mode later. Change channel, or press BACK.</string>
     <string name="hint_up_down">UP DOWN</string>
     <string name="hint_channel">Channel</string>
-    <string name="hint_info">Info</string>
     <string name="hint_cancel">Cancel</string>
 </resources>

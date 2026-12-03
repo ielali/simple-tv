@@ -12,10 +12,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Text
+import androidx.tv.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,29 +88,35 @@ private fun Loading(ch: LiveChannel) {
 @Composable
 private fun Banner(content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        Column(
-            Modifier.fillMaxWidth().heightIn(min = 200.dp).background(TellyColors.Dialog)
-                .padding(start = TellyDimens.SafeSideH, end = TellyDimens.SafeSideH, top = 18.dp, bottom = TellyDimens.SafeSideV),
-        ) {
+        Column(Modifier.fillMaxWidth().heightIn(min = 200.dp).background(TellyColors.Dialog)) {
+            // The top edge runs the screen's full width, as the boards draw it.
             Box(Modifier.fillMaxWidth().height(1.dp).background(TellyColors.Line))
-            Spacer(Modifier.height(12.dp))
-            content()
+            Column(Modifier.padding(start = TellyDimens.SafeSideH, end = TellyDimens.SafeSideH, top = 28.dp, bottom = TellyDimens.SafeSideV)) {
+                content()
+            }
         }
     }
 }
 
-/** The channel's line: its tile, number, LIVE when the guide has a programme, chips and name. */
+/**
+ * The channel's line: its tile, number, LIVE when the guide has a programme, chips and name. [name]
+ * false leaves the name to the big title below, so it is not said twice.
+ */
 @Composable
-private fun ChannelLine(ch: LiveChannel, live: Boolean, end: @Composable () -> Unit = {}) {
+private fun ChannelLine(ch: LiveChannel, live: Boolean, name: Boolean = true, end: @Composable () -> Unit = {}) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         LogoTile(ch, 40.dp)
         ch.number?.let { Pill(it.toString(), TellyColors.Gold, TellyColors.Ground, ltr = true) }
         if (live) Pill(stringResource(R.string.live_badge), TellyColors.Mint, TellyColors.MintInk)
         ch.chips.forEach { Chip(it, focused = false) }
-        Text(
-            ch.name, color = TellyColors.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-        )
+        if (name) {
+            Text(
+                ch.name, color = TellyColors.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            )
+        } else {
+            Spacer(Modifier.weight(1f))
+        }
         end()
     }
 }
@@ -119,7 +125,7 @@ private fun ChannelLine(ch: LiveChannel, live: Boolean, end: @Composable () -> U
 @Composable
 private fun PlayingBanner(ch: LiveChannel, guide: NowNext?) {
     val now = guide?.now
-    ChannelLine(ch, live = now != null) {
+    ChannelLine(ch, live = now != null, name = now != null) {
         Text(
             clock(System.currentTimeMillis()), color = TellyColors.Text, fontSize = TellyType.Section, fontWeight = FontWeight.SemiBold,
             style = TextStyle(textDirection = TextDirection.Ltr),
@@ -141,13 +147,16 @@ private fun PlayingBanner(ch: LiveChannel, guide: NowNext?) {
         }
     }
     Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        guide?.next?.let { next ->
+        // What is next takes the room the hints leave; with nothing next the hints still sit at the end.
+        val next = guide?.next
+        if (next != null) {
             Text(
                 stringResource(R.string.live_next, next.title, clock(next.start)), color = Color(0xFFD9DFEB), fontSize = 18.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 20.dp),
             )
+        } else {
+            Spacer(Modifier.weight(1f))
         }
-        Spacer(Modifier.weight(1f))
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             KeyHint(stringResource(R.string.hint_up_down), stringResource(R.string.hint_channel))
             KeyHint(stringResource(R.string.hint_back), stringResource(R.string.tab_live))
@@ -178,7 +187,7 @@ internal fun Digits(digits: String, modifier: Modifier = Modifier) {
         Text(stringResource(R.string.hint_channel), color = TellyColors.Muted, fontSize = TellyType.Section, fontWeight = FontWeight.SemiBold)
         Text(
             digits + "_", color = TellyColors.Gold, fontSize = 48.sp, fontWeight = FontWeight.Bold,
-            style = TextStyle(textDirection = TextDirection.Ltr), modifier = Modifier.width(120.dp),
+            maxLines = 1, style = TextStyle(textDirection = TextDirection.Ltr), modifier = Modifier.widthIn(min = 120.dp),
         )
     }
 }

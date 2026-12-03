@@ -282,7 +282,6 @@ class LiveController(
         }
     }
 
-    /** Plays [ch] in the window and shows it on Home (slice 5 makes this full screen). */
     /** Plays [ch] full screen; up and down then move through the list it was chosen from. */
     private fun watch(ch: LiveChannel) {
         previewJob?.cancel()
@@ -547,7 +546,9 @@ class LiveController(
 
     fun chooseChannel(i: Int) {
         val b = _state.value.browse ?: return
-        b.rows.getOrNull(i - b.firstChannel)?.let(::watch)
+        val ch = b.rows.getOrNull(i - b.firstChannel) ?: return
+        putBrowse(b.copy(column = LiveColumn.CHANNELS, channel = i))
+        watch(ch)
     }
 
     fun editFilter() {

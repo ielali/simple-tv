@@ -1321,10 +1321,12 @@ Decided in M3 (#6):
   channel now playing), or to its card on Home. The now-playing banner (board Playing) shows for
   5 s on each new picture and again on OK or INFO; it is a solid panel, as ADR-036 asks over video.
   Until the picture comes a Loading card says the channel's name; after 15 s without one, or at
-  once on an error, the No-signal banner shows while the engine keeps retrying (A2), and the picture
-  coming back clears it. Number keys use Simple mode's tuner and rule (the number, else the next one
-  up, else the first) and, from any tab, switch to Live TV and play full screen; they are left alone
-  in the TV mode dialog and while the filter is typed.
+  once on an error (also once the picture has played), the No-signal banner shows while the engine
+  keeps retrying (A2), and the picture coming back clears it. Number keys use Simple mode's tuner and
+  rule (the number, else the next one up, else the first) and, from any tab or the TV mode dialog,
+  switch to Live TV and play full screen; only the filter's typing keeps them. Full screen takes
+  every key wherever focus was when it opened, so BACK always closes it rather than leaving Telly.
+  The place BACK returns to moves only when the next channel has been read and shown.
 - **Film, series and YouTube channels** do not play in Full mode yet: full screen shows their tile
   and says they play in Simple mode for now, and up/down still move on. Their players come with M5
   (films and series) and later (YouTube).

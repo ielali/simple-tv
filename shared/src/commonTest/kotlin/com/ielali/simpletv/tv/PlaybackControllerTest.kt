@@ -1,6 +1,7 @@
 package com.ielali.simpletv.tv
 
 import com.ielali.simpletv.player.PlaybackState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -21,6 +22,8 @@ class PlaybackControllerTest {
     /** My channels numbered 3, 5, 7, 12; Sport holds five channels, "Sport 0" to "Sport 4". */
     private class Data : LiveData {
         var fail = false
+        /** While set, reads wait for it: a database that has not answered yet. */
+        var gate: CompletableDeferred<Unit>? = null
         val reads = mutableListOf<Int>()
         val mine = listOf(3, 5, 7, 12).map { LiveChannel("lineup:l$it", "Mine $it", number = it, lineupId = "l$it") }
         override suspend fun mine() = mine
@@ -28,6 +31,7 @@ class PlaybackControllerTest {
         override suspend fun categories(source: LiveSource) = emptyList<LiveCategory>()
         override suspend fun channels(source: LiveSource, category: LiveCategory, filter: String, offset: Int, limit: Int): LivePage {
             reads += offset
+            gate?.await()
             if (fail) error("unreachable")
             val all = (0 until 5).map { LiveChannel("item:harbour:$it", "Sport $it", providerId = "harbour", itemId = "$it") }
             return LivePage(all.size, offset, all.drop(offset).take(limit))
@@ -70,9 +74,10 @@ class PlaybackControllerTest {
         val p = player(data)
         p.openSport(0)
         repeat(3) { p.onKey(RemoteKey.UP) }
-        assertEquals(3, p.state.value?.place?.index, "the place moves at once")
         runCurrent()
         assertEquals("Sport 3", p.state.value?.channel?.name)
+        assertEquals(3, p.state.value?.place?.index)
+        assertEquals(listOf(3), data.reads, "only the last press is read")
     }
 
     @Test fun `My channels step through their numbers`() = runTest {
@@ -91,6 +96,33 @@ class PlaybackControllerTest {
         data.fail = true
         p.onKey(RemoteKey.UP); runCurrent()
         assertEquals("Sport 1", p.state.value?.channel?.name)
+        assertEquals(1, p.state.value?.place?.index, "BACK still lands on the channel playing")
+        data.fail = false
+        p.onKey(RemoteKey.UP); runCurrent()
+        assertEquals("Sport 2", p.state.value?.channel?.name, "the next press starts from the channel playing")
+    }
+
+    @Test fun `BACK before the next channel is read lands on the one playing`() = runTest {
+        val data = Data()
+        val p = player(data)
+        p.openSport(1)
+        data.gate = CompletableDeferred()
+        p.onKey(RemoteKey.UP); runCurrent()
+        val closed = p.onKey(RemoteKey.BACK).closed!!
+        assertEquals("Sport 1", closed.channel.name)
+        assertEquals(1, closed.place.index)
+        data.gate!!.complete(Unit); runCurrent()
+        assertNull(p.state.value, "the late read opens nothing")
+    }
+
+    @Test fun `filtered My channels step through the filtered list`() = runTest {
+        val data = Data()
+        val p = player(data)
+        val filtered = Place.mine(0, 2).copy(filter = "sport")
+        p.open(data.mine[0], filtered)
+        p.onKey(RemoteKey.UP); runCurrent()
+        assertEquals(listOf(1), data.reads, "read with its filter, as Categories reads it")
+        assertEquals("Sport 1", p.state.value?.channel?.name)
     }
 
     // Numbers
@@ -100,7 +132,7 @@ class PlaybackControllerTest {
         p.openSport(1)
         p.onKey(RemoteKey.DIGIT_7)
         assertEquals("7", p.digits.value)
-        advanceTimeBy(PlaybackController.DIGIT_TIMEOUT_MS + 1); runCurrent()
+        advanceTimeBy(1_501); runCurrent()
         val s = p.state.value!!
         assertEquals(7, s.channel.number)
         assertTrue(s.place.mine)
@@ -137,7 +169,7 @@ class PlaybackControllerTest {
         val first = p.onKey(RemoteKey.BACK)
         assertNull(first.closed)
         assertEquals("", p.digits.value)
-        advanceTimeBy(PlaybackController.DIGIT_TIMEOUT_MS + 1); runCurrent()
+        advanceTimeBy(1_501); runCurrent()
         assertEquals("Sport 1", p.state.value?.channel?.name, "nothing tuned")
         val second = p.onKey(RemoteKey.BACK)
         assertEquals("Sport 1", second.closed?.channel?.name)
@@ -160,7 +192,7 @@ class PlaybackControllerTest {
         p.openSport(1)
         p.onStream("item:harbour:1", PlaybackState.TUNING)
         assertEquals(PlayerStage.LOADING, p.state.value?.stage)
-        advanceTimeBy(PlaybackController.NO_SIGNAL_AFTER_MS - 1); runCurrent()
+        advanceTimeBy(14_999); runCurrent()
         assertEquals(PlayerStage.LOADING, p.state.value?.stage)
         advanceTimeBy(2); runCurrent()
         assertEquals(PlayerStage.NO_SIGNAL, p.state.value?.stage)
@@ -174,6 +206,27 @@ class PlaybackControllerTest {
         p.onStream("item:harbour:1", PlaybackState.PLAYING)
         assertEquals(PlayerStage.PLAYING, p.state.value?.stage)
         assertTrue(p.state.value!!.banner)
+    }
+
+    @Test fun `an error once the picture played shows no signal too`() = runTest {
+        val p = player()
+        p.openSport(1)
+        p.onStream("item:harbour:1", PlaybackState.PLAYING)
+        advanceTimeBy(5_001); runCurrent()
+        p.onStream("item:harbour:1", PlaybackState.ERROR)
+        assertEquals(PlayerStage.NO_SIGNAL, p.state.value?.stage)
+        p.onStream("item:harbour:1", PlaybackState.TUNING)
+        assertEquals(PlayerStage.NO_SIGNAL, p.state.value?.stage, "still no signal while it retries")
+        p.onStream("item:harbour:1", PlaybackState.PLAYING)
+        assertEquals(PlayerStage.PLAYING, p.state.value?.stage)
+    }
+
+    @Test fun `a channel already failing in the window opens on no signal`() = runTest {
+        val data = Data()
+        val p = player(data)
+        p.onStream("l5", PlaybackState.ERROR)
+        p.open(data.mine[1], Place.mine(1, 4))
+        assertEquals(PlayerStage.NO_SIGNAL, p.state.value?.stage)
     }
 
     @Test fun `what the engine says of another channel is ignored`() = runTest {
@@ -206,10 +259,24 @@ class PlaybackControllerTest {
         p.openSport(1)
         p.cannotPlay("item:harbour:1", elsewhere = true)
         assertEquals(PlayerStage.ELSEWHERE, p.state.value?.stage)
-        advanceTimeBy(PlaybackController.NO_SIGNAL_AFTER_MS + 1); runCurrent()
+        advanceTimeBy(15_001); runCurrent()
         assertEquals(PlayerStage.ELSEWHERE, p.state.value?.stage, "never turns into no signal")
         p.cannotPlay("item:harbour:9", elsewhere = false)
         assertEquals(PlayerStage.ELSEWHERE, p.state.value?.stage, "another channel's report is ignored")
+    }
+
+    @Test fun `a channel found unplayable before it opened says so at once`() = runTest {
+        val data = Data()
+        val p = player(data)
+        p.cannotPlay("lineup:l5", elsewhere = true) // Home's window rested on it
+        p.open(data.mine[1], Place.mine(1, 4))
+        assertEquals(PlayerStage.ELSEWHERE, p.state.value?.stage)
+        p.digit(5); p.confirmDigits(); runCurrent()
+        assertEquals(PlayerStage.ELSEWHERE, p.state.value?.stage, "its own number again")
+        p.close()
+        p.canPlay("lineup:l5")
+        p.open(data.mine[1], Place.mine(1, 4))
+        assertEquals(PlayerStage.LOADING, p.state.value?.stage)
     }
 
     // The banner
@@ -220,7 +287,7 @@ class PlaybackControllerTest {
         assertFalse(p.state.value!!.banner, "the Loading card says the name instead")
         p.onStream("item:harbour:1", PlaybackState.PLAYING)
         assertTrue(p.state.value!!.banner)
-        advanceTimeBy(PlaybackController.BANNER_MS - 1); runCurrent()
+        advanceTimeBy(4_999); runCurrent()
         assertTrue(p.state.value!!.banner)
         advanceTimeBy(2); runCurrent()
         assertFalse(p.state.value!!.banner)
@@ -230,10 +297,10 @@ class PlaybackControllerTest {
         val p = player()
         p.openSport(1)
         p.onStream("item:harbour:1", PlaybackState.PLAYING)
-        advanceTimeBy(PlaybackController.BANNER_MS + 1); runCurrent()
+        advanceTimeBy(5_001); runCurrent()
         p.onKey(RemoteKey.OK)
         assertTrue(p.state.value!!.banner)
-        advanceTimeBy(PlaybackController.BANNER_MS + 1); runCurrent()
+        advanceTimeBy(5_001); runCurrent()
         p.onKey(RemoteKey.INFO)
         assertTrue(p.state.value!!.banner)
     }

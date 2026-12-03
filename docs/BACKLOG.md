@@ -204,6 +204,8 @@ the handover's open questions for it (section 8) and records them in ADR-036.
   "plays in Simple mode for now" until then (#6, slice 5).
 - Full screen's Mini-list (left or OK over the video: the list it plays from) and Options (MENU),
   boards Mini-list and Options; the keys are kept for them (#6, slice 5).
+- Provider numbering (F3): keep Xtream's `num` (today used only to sort) and show it on provider
+  channels' rows and on the full-screen banner (#6, slice 5 review).
 - Xtream entries with no name or an unknown category get English stand-ins (`Channel 42`,
   `Category 7`) from `XtreamApi`; show them in the TV's language instead (A3).
 

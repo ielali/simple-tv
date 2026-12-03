@@ -160,6 +160,8 @@ class MainActivity : ComponentActivity() {
                 shellVm.unplayable.value = ch?.key?.takeIf { playable == null }
                 if (ch != null && (playable == null || playable.type != SourceType.STREAM)) {
                     shellVm.live.player.cannotPlay(ch.key, elsewhere = playable != null)
+                } else if (ch != null) {
+                    shellVm.live.player.canPlay(ch.key)
                 }
                 vm.fullPlay(playable)
             }
@@ -240,6 +242,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         vm.controller.onAppVisible(false)
+        // A number typed just before HOME must not start a stream behind another app.
+        shellVm.live.player.cancelDigits()
         // Standby, or another app in front: a live channel gives up its stream until Telly is back.
         vm.engine.onScreenGone()
         super.onStop()
