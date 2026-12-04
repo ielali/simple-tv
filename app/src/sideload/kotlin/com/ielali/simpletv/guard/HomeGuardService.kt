@@ -181,6 +181,7 @@ class HomeGuardService : AccessibilityService() {
             allowedExternalPackages = GuardState.allowedExternalPackages,
             listKeys = s.listButtons.toSet(),
             previousKeys = s.previousButtons.toSet(),
+            menuKeys = s.menuButtons.toSet(),
         )
     }
 
@@ -344,7 +345,7 @@ class HomeGuardService : AccessibilityService() {
             HomeGuardPolicy.onKey(code, config(), now)
         }
         val firstDown = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
-        // A MENU hold over YouTube: Telly comes forward with the leave-PIN band when it reaches 5 s.
+        // An OK or MENU hold over YouTube: Telly comes forward with the leave-PIN band when it reaches 4 s.
         val leave = (application as SimpleTvApp).leave
         if (HomeGuardPolicy.watchesMenuHold(code, config(), tv.isExternalFront(), now)) {
             if (event.action == KeyEvent.ACTION_DOWN) leave.onMenuDown()

@@ -1013,7 +1013,7 @@ Decision:
 - **My channels** is the lineup under a new name: the numbered list Simple mode plays, Full mode's
   first Live TV category, and what number keys tune in both modes. One list, edited from the TV or
   the web page.
-- **Switching**: Simple to Full from the web page, or by holding MENU for 5 s and typing the PIN with
+- **Switching**: Simple to Full from the web page, or by holding MENU for 5 s (OK or MENU, 4 s, since ADR-039) and typing the PIN with
   the number keys (off when no PIN is set). Over a YouTube channel the guard swallows MENU today; it
   will notice a 5 s hold and pass it to Telly, while a short press there still does nothing. Full to
   Simple from Settings or the page, without the PIN: Simple mode only takes things away. Entering
@@ -1100,7 +1100,7 @@ M3 (#6) settled how the TV switches, approved with the plan:
   press Home, which Simple mode then answers.
 - In Full mode Telly does not start at boot (F5), and the channel does not play behind Full mode's
   screen.
-- The TV never shows the PIN (A8). Holding MENU for 5 s opens the leave-PIN band (`LeaveSimple`),
+- The TV never shows the PIN (A8). Holding MENU for 5 s (OK or MENU, 4 s, since ADR-039) opens the leave-PIN band (`LeaveSimple`),
   timed from the first key-down until key-up, so remotes that send repeats and remotes that do not
   both work; a remote whose long MENU press goes to the system cannot use it (checked on the
   Kogan). Tries on the TV count against the page's lock (`PinAuth.check`, one `PinAuth` for both).
@@ -1617,3 +1617,29 @@ Version 3 (M4, #7): Full mode's Search matches a `match_name` column, the name f
 accents) so that every name can be typed on the TV's key grid. The rebuild drops the cached catalogs,
 so the catalog scheduler now loads, at start, any subscription's catalog that is missing, rather than
 leaving Live TV and Search empty until the daily refresh. The page's search keeps its own key.
+
+## ADR-039 Remotes without MENU: hold OK, and a Menu button on the page
+
+**Context.** The Kogan's remote (RemoteG11, Google TV) has no MENU or Settings button: its key map
+sends power, voice, the arrows, OK, BACK, HOME, volume and a few app buttons. Leaving Simple mode
+(hold MENU 5 s, S6), the settings card and Full mode's channel options (MENU, ADR-036) were out of
+reach from it. Its OK held for a count of ten reached Telly as 5.02 s, so the remote may let go of a
+held button at about 5 s.
+
+**Decision.**
+- **Hold OK for 4 s** opens the leave-PIN band, on Telly's screen and over YouTube (where OK still
+  reaches YouTube). MENU's hold stays and is 4 s too. Every remote has OK; 4 s ends well inside
+  what the remote sends. A viewer who holds OK by accident only sees the band, which needs the PIN
+  and closes on BACK or after 20 s.
+- **Full mode: a long OK press** (Android's long-press time) opens a focused channel's options where
+  MENU would; elsewhere it is plain OK, once. Full mode's OK therefore acts on release, the usual
+  Google TV way; the hint reads "HOLD OK".
+- **A Menu job on the page's Remote buttons card**, beside channel list and previous channel: a
+  spare button acts as MENU in both modes (settings card, its hold, channel options). One job per
+  button, list first, then previous, then Menu. With the guard, a Menu button is never blocked and
+  is MENU over YouTube (a short press does nothing there).
+- Not adopted: a press pattern (OK three times), which a viewer can stumble into more easily than a
+  hold; mapping a fixed app button, which differs per remote and may open its app before Telly sees it.
+
+**Consequences.** S6 reads "hold OK (or MENU) for 4 s". Remotes with MENU work as before, 1 s sooner.
+

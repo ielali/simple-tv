@@ -23,6 +23,26 @@ class HomeGuardPolicyTest {
     }
 
     @Test
+    fun `over YouTube an OK hold or a Menu button's hold leaves Simple mode too - OK still reaches YouTube`() {
+        val spare = 174
+        val withMenu = on.copy(menuKeys = setOf(spare))
+        for (code in listOf(GuardKeys.DPAD_CENTER, GuardKeys.ENTER, GuardKeys.NUMPAD_ENTER, spare)) {
+            assertTrue("key $code", HomeGuardPolicy.watchesMenuHold(code, withMenu, externalFront = true, now = now))
+        }
+        assertFalse("not a Menu button", HomeGuardPolicy.watchesMenuHold(spare, on, externalFront = true, now = now))
+        assertEquals(KeyAction.PASS, HomeGuardPolicy.onKeyDuringExternal(GuardKeys.DPAD_CENTER, withMenu, now, digitsPending = false))
+        // A Menu button is MENU there: a short press does nothing over YouTube.
+        assertEquals(KeyAction.SWALLOW, HomeGuardPolicy.onKeyDuringExternal(spare, withMenu, now, digitsPending = false))
+    }
+
+    @Test
+    fun `a Menu button reaches Telly's screen even if the guard would block that button`() {
+        val sponsored = GuardKeys.DEFAULT_BLOCKED.first()
+        assertEquals(KeyAction.SWALLOW, HomeGuardPolicy.onKey(sponsored, on, now))
+        assertEquals(KeyAction.PASS, HomeGuardPolicy.onKey(sponsored, on.copy(menuKeys = setOf(sponsored)), now))
+    }
+
+    @Test
     fun `home and tv keys return to simple tv`() {
         val noList = on.copy(listKeys = emptySet())
         assertEquals(KeyAction.GO_HOME, HomeGuardPolicy.onKey(GuardKeys.HOME, on, now))

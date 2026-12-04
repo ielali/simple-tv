@@ -36,6 +36,8 @@ data class AppSettings(
     val listButtons: List<Int> = com.ielali.simpletv.guard.ButtonRoles.DEFAULT_LIST,
     /** Remote buttons that go back to the previous channel. A lone 0 always does. */
     val previousButtons: List<Int> = emptyList(),
+    /** Spare remote buttons that act as MENU, for remotes without one, like the Kogan's (ADR-039). */
+    val menuButtons: List<Int> = emptyList(),
     /** A clock in the top corner while watching (ADR-024). */
     val showClock: Boolean = true,
     /** The corner clock's size, chosen on the page. */

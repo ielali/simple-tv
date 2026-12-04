@@ -42,13 +42,22 @@ class LeaveSimpleTest {
     private fun LeaveSimple.type(digits: String) = digits.forEach { onKey(RemoteKey.digit(it - '0')) }
 
     @Test
-    fun `holding MENU for 5 seconds opens the band`() = runTest {
+    fun `holding MENU or OK for 4 seconds opens the band`() = runTest {
         val r = rig()
         r.leave.onMenuDown()
-        advanceTimeBy(4_999)
+        advanceTimeBy(3_999)
         assertNull(r.leave.band.value)
         advanceTimeBy(2)
         assertEquals(LeaveBand(digits = 0), r.leave.band.value)
+    }
+
+    @Test
+    fun `OK and MENU are the keys a hold watches - the Kogan remote has no MENU`() {
+        assertTrue(LeaveSimple.holdKey(RemoteKey.OK))
+        assertTrue(LeaveSimple.holdKey(RemoteKey.MENU))
+        assertFalse(LeaveSimple.holdKey(RemoteKey.BACK))
+        assertFalse(LeaveSimple.holdKey(RemoteKey.UP))
+        assertFalse(LeaveSimple.holdKey(null))
     }
 
     @Test
@@ -65,17 +74,17 @@ class LeaveSimpleTest {
     fun `key repeats while held do not restart the hold`() = runTest {
         val r = rig()
         r.leave.onMenuDown()
-        repeat(9) { advanceTimeBy(500); r.leave.onMenuDown() }
+        repeat(7) { advanceTimeBy(500); r.leave.onMenuDown() }
         advanceTimeBy(501)
         assertEquals(LeaveBand(digits = 0), r.leave.band.value)
     }
 
     @Test
-    fun `a hold the remote timed at 5 seconds counts even if Telly saw it shorter`() = runTest {
+    fun `a hold the remote timed at 4 seconds counts even if Telly saw it shorter`() = runTest {
         val r = rig()
         r.leave.onMenuDown()
-        advanceTimeBy(4_850)
-        r.leave.onMenuUp(heldMs = 5_100)
+        advanceTimeBy(3_850)
+        r.leave.onMenuUp(heldMs = 4_100)
         assertEquals(LeaveBand(digits = 0), r.leave.band.value)
     }
 

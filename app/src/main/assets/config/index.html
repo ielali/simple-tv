@@ -3289,7 +3289,7 @@ screens.settings = (() => {
     return null;
   }
   /** What a button does now: its job, blocked, or its usual use. */
-  const keyJob = (k) => k.role === 'list' ? 'list' : k.role === 'previous' ? 'previous' : k.blocked ? 'blocked' : '';
+  const keyJob = (k) => k.role === 'list' || k.role === 'previous' || k.role === 'menu' ? k.role : k.blocked ? 'blocked' : '';
   function keysCard() {
     const rows = state.keys || [];
     const seen = new Set(); const latest = rows.filter((k) => !seen.has(k.keyCode) && seen.add(k.keyCode)).slice(0, 8);
@@ -3297,12 +3297,12 @@ screens.settings = (() => {
     const usual = (k) => k.returnsHome ? 'Back to Telly' : k.blockedByDefault ? 'Does nothing' : k.needed ? 'Its usual job' : 'Opens its app';
     const picker = (k) => {
       const job = keyJob(k);
-      const opts = [['', usual(k)], ['list', 'Opens the channel list'], ['previous', 'Previous channel']].concat(k.blockable && !k.blockedByDefault ? [['blocked', 'Does nothing']] : []);
+      const opts = [['', usual(k)], ['list', 'Opens the channel list'], ['previous', 'Previous channel'], ['menu', 'Menu']].concat(k.blockable && !k.blockedByDefault ? [['blocked', 'Does nothing']] : []);
       return `<label class="inp jobpick"><select data-job="${k.keyCode}" aria-label="What ${esc(keyName(k.name))} does">${opts.map(([v, l]) => `<option value="${v}" ${v === job ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
     };
     return `<section class="card col g8">
       <div class="f g12"><div class="grow"><h2 class="sec">Remote buttons</h2><p class="cap">Press a button on the remote, then refresh.</p></div><button class="btn" id="kRefresh">${ico('refresh', 18)}Refresh</button></div>
-      <div class="muted" style="line-height:22px">On the TV, <b>channel up and down</b> change channel. The blue <b>Live TV</b> button opens the channel list: up and down choose, OK watches, Back goes back to the channel that was on.${noGuard() ? '' : ' Holding <b>Back</b> for 5 seconds pauses Telly and opens the TV’s Wi-Fi settings.'} For “previous channel” on one press, give a spare button that job below.</div>
+      <div class="muted" style="line-height:22px">On the TV, <b>channel up and down</b> change channel. The blue <b>Live TV</b> button opens the channel list: up and down choose, OK watches, Back goes back to the channel that was on.${noGuard() ? '' : ' Holding <b>Back</b> for 5 seconds pauses Telly and opens the TV’s Wi-Fi settings.'} Holding <b>OK</b> for 4 seconds asks for the PIN to leave Simple mode. For “previous channel” on one press, or a <b>Menu</b> button on a remote without one, give a spare button that job below.</div>
       ${latest.length ? `<div class="list">${latest.map((k) => { const r = result(k);
         const extra = k.action === 'PASS' || k.action === 'SYSTEM' ? ' · opened another app' : '';
         const right = k.assignable ? picker(k) : k.blocked ? `<button class="btn" data-unblock="${k.keyCode}">Unblock</button>` : r ? `<span class="pill ${r[0]}"><span class="dot"></span>${r[1]}</span>` : k.blockable ? `<button class="btn" data-block="${k.keyCode}">Block this button</button>` : '<span class="pill info">Passed on</span>';
@@ -3345,7 +3345,7 @@ screens.settings = (() => {
         </section>
         <section class="card col g12">
           <div class="f g12"><h2 class="sec grow" id="pinH">Lock this page with a PIN</h2><button class="sw ${st.pinSet ? 'on' : ''}" id="pinSw" role="switch" aria-checked="${st.pinSet}" aria-labelledby="pinH"></button></div>
-          <p class="muted">${st.pinSet ? 'This page asks for the PIN. It also leaves Simple mode on the TV: hold MENU on the remote for 5 seconds, then type it. The TV never shows it; if you forget it, this page can ask the TV for a one-time code.' : 'Anyone on your Wi-Fi can open this page today. A PIN of 4 to 6 digits keeps it to you, and lets you leave Simple mode from the remote.'}</p>
+          <p class="muted">${st.pinSet ? 'This page asks for the PIN. It also leaves Simple mode on the TV: hold OK on the remote for 4 seconds, then type it. The TV never shows it; if you forget it, this page can ask the TV for a one-time code.' : 'Anyone on your Wi-Fi can open this page today. A PIN of 4 to 6 digits keeps it to you, and lets you leave Simple mode from the remote.'}</p>
           ${changeNote ? '<p class="hint">You signed in with the TV\u2019s code. Choose a new PIN now.</p>' : ''}
           ${pinMode ? `<label class="field"><span>${st.pinSet ? 'New PIN' : 'Choose a PIN'}</span>
               <div class="pin" aria-hidden="true">${Array.from({ length: 6 }, (_, i) => `<span class="${i === pinDraft.length ? 'cur' : ''}">${i < pinDraft.length ? '•' : ''}</span>`).join('')}</div>
@@ -3476,11 +3476,12 @@ screens.settings = (() => {
     $$('[data-job]', el).forEach((sel) => sel.onchange = async () => {
       const code = +sel.dataset.job; const job = sel.value; const se = state.settings;
       const without = (a) => (a || []).filter((c) => c !== code);
-      const patch = { listButtons: without(se.listButtons), previousButtons: without(se.previousButtons), guardBlockedKeys: without(se.guardBlockedKeys) };
+      const patch = { listButtons: without(se.listButtons), previousButtons: without(se.previousButtons), menuButtons: without(se.menuButtons), guardBlockedKeys: without(se.guardBlockedKeys) };
       if (job === 'list') patch.listButtons.push(code);
       if (job === 'previous') patch.previousButtons.push(code);
+      if (job === 'menu') patch.menuButtons.push(code);
       if (job === 'blocked') patch.guardBlockedKeys.push(code);
-      const msg = { list: 'Done. That button opens the channel list.', previous: 'Done. That button goes back to the previous channel.', blocked: 'Blocked. That button does nothing now.', '': 'Done. That button does its usual job again.' }[job];
+      const msg = { list: 'Done. That button opens the channel list.', previous: 'Done. That button goes back to the previous channel.', menu: 'Done. That button is Menu now: it opens the settings card, and in Full mode a channel’s options.', blocked: 'Blocked. That button does nothing now.', '': 'Done. That button does its usual job again.' }[job];
       try { await setSetting(patch, msg); state.keys = await GET('/api/keys'); paint(); } catch (e) { paint(); }
     });
     clearInterval(pauseTick);

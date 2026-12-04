@@ -46,6 +46,17 @@ class SettingsMergeTest {
     }
 
     @Test
+    fun `a Menu button saves and a button keeps one job`() {
+        val merged = SettingsMerge.merge(
+            AppSettings(),
+            patch("""{"menuButtons": [1000, ${SavedKeyCodes.TV}, ${SavedKeyCodes.MENU}], "guardBlockedKeys": [1000]}"""),
+        )
+        assertEquals(listOf(1000), merged.menuButtons)
+        assertEquals(emptyList(), merged.guardBlockedKeys)
+        assertEquals(emptyList(), AppSettings().menuButtons, "no Menu button until the page sets one (S8)")
+    }
+
+    @Test
     fun `the clock is small until the page asks for large and other changes leave it alone`() {
         assertEquals(ClockSize.SMALL, AppSettings().clockSize)
         val large = SettingsMerge.merge(AppSettings(), patch("""{"showClock": true, "clockSize": "LARGE"}"""))

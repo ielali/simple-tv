@@ -25,7 +25,7 @@ sealed interface PinVerdict {
 data class LeaveBand(val digits: Int, val triesLeft: Int? = null, val lockedUntil: Long? = null)
 
 /**
- * Leaving Simple mode from the remote (S6, ADR-033/036): hold MENU for 5 s, type the PIN with the
+ * Leaving Simple mode from the remote (S6, ADR-033/036/039): hold OK or MENU for 4 s, type the PIN with the
  * number keys, then OK. Off while no PIN is set. BACK, or 20 s without a key, returns to the channel.
  * Tries count against the page's lock ([verify]); the band never says what the PIN unlocks.
  *
@@ -63,7 +63,7 @@ class LeaveSimple(
 
     /**
      * MENU let go. [heldMs] is how long the remote says it was held (the key events' own times): a
-     * 5 s hold whose key-down reached Telly late still counts, on remotes that send no repeats.
+     * 4 s hold whose key-down reached Telly late still counts, on remotes that send no repeats.
      */
     fun onMenuUp(heldMs: Long? = null) {
         val waiting = holdJob?.isActive == true
@@ -132,8 +132,18 @@ class LeaveSimple(
     }
 
     companion object {
-        const val HOLD_MS = 5_000L
+        /**
+         * 4 s, not 5: the Kogan's remote may let go of a held button after about 5 s, and a hold must
+         * end well inside what the remote can send (ADR-039).
+         */
+        const val HOLD_MS = 4_000L
         const val IDLE_MS = 20_000L
         const val MAX_DIGITS = 6
+
+        /**
+         * The keys a hold is timed on: OK, which every remote has (the Kogan's has no MENU), and MENU.
+         * A caregiver's Menu button arrives here already named MENU (ScreenKeys.named).
+         */
+        fun holdKey(key: RemoteKey?): Boolean = key == RemoteKey.OK || key == RemoteKey.MENU
     }
 }

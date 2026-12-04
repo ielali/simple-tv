@@ -285,6 +285,9 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Done
 
+- Remotes without MENU, found on the Kogan (ADR-039): holding OK for 4 s opens the leave-PIN band
+  (MENU too, now 4 s); in Full mode a long OK press opens a channel's options; the page's Remote
+  buttons card can make a spare button Menu, in both modes.
 - M4 My channels on the TV, Search, parental hiding (#7, ADR-036, ADR-038): MENU on a channel to
   add, move or remove it in My channels, the hero's Watch and Add, YouTube links added as YouTube
   (#46); adult categories hidden by one name rule for the TV and the page, which can show or hide

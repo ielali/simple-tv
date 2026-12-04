@@ -23,6 +23,8 @@ data class GuardConfig(
     /** Buttons that open the channel list, and that go back to the previous channel (ButtonRoles). */
     val listKeys: Set<Int> = ButtonRoles.DEFAULT_LIST.toSet(),
     val previousKeys: Set<Int> = emptySet(),
+    /** Spare buttons that act as MENU (ADR-039): they reach Telly's screen, and over YouTube are MENU. */
+    val menuKeys: Set<Int> = emptySet(),
 )
 
 /**
@@ -56,6 +58,7 @@ object HomeGuardPolicy {
         !isActive(config, now) -> KeyAction.PASS
         keyCode in config.listKeys -> KeyAction.CHANNEL_LIST
         keyCode in config.previousKeys -> KeyAction.PREVIOUS_CHANNEL
+        keyCode in config.menuKeys -> KeyAction.PASS
         keyCode in GuardKeys.GO_HOME -> KeyAction.GO_HOME
         keyCode in GuardKeys.PROTECTED -> KeyAction.PASS
         keyCode in GuardKeys.DEFAULT_BLOCKED || keyCode in config.extraBlockedKeys -> KeyAction.SWALLOW
@@ -76,6 +79,7 @@ object HomeGuardPolicy {
         if (!isActive(config, now)) return if (keyCode in PAUSED_CHANNEL_KEYS) KeyAction.ROUTE else KeyAction.PASS
         if (keyCode in config.listKeys) return KeyAction.CHANNEL_LIST
         if (keyCode in config.previousKeys) return KeyAction.PREVIOUS_CHANNEL
+        if (keyCode in config.menuKeys) return KeyAction.SWALLOW
         return when (keyCode) {
             in GuardKeys.DIGIT_0..GuardKeys.DIGIT_9, in GuardKeys.NUMPAD_0..GuardKeys.NUMPAD_9,
             GuardKeys.CHANNEL_UP, GuardKeys.CHANNEL_DOWN, GuardKeys.PAGE_UP, GuardKeys.PAGE_DOWN,
@@ -89,11 +93,14 @@ object HomeGuardPolicy {
     }
 
     /**
-     * Over the YouTube app, MENU still does nothing on a short press, but a 5 s hold leaves Simple mode
+     * Over the YouTube app, MENU still does nothing on a short press, but a 4 s hold of it or of OK leaves Simple mode
      * with the PIN as on Telly's own screen (S6). Only while the guard is wanted, so only in Simple mode.
      */
     fun watchesMenuHold(keyCode: Int, config: GuardConfig, externalFront: Boolean, now: Long): Boolean =
-        isActive(config, now) && externalFront && keyCode == GuardKeys.MENU
+        isActive(config, now) && externalFront && keyCode in HOLD_KEYS + config.menuKeys
+
+    /** MENU, and OK, which every remote has (the Kogan's has no MENU; ADR-039). OK still reaches YouTube. */
+    private val HOLD_KEYS: Set<Int> = setOf(GuardKeys.MENU, GuardKeys.DPAD_CENTER, GuardKeys.ENTER, GuardKeys.NUMPAD_ENTER)
 
     /** Over the YouTube hand-off these still change channel while the guard is paused. */
     private val PAUSED_CHANNEL_KEYS: Set<Int> =
