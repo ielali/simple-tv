@@ -36,7 +36,8 @@ A4. **YouTube goes through the official embedded player or the YouTube app only.
 A5. **Never disable, hide or suspend the stock Google TV home** (`com.google.android.apps.tv.launcherx`),
     by `pm`, device-owner policy or debloat list. On Android 14 Google TV it can loop the device into
     black-screen recovery (RescueParty). In Simple mode's `sideload` build the home guard covers it
-    (S7); elsewhere it is simply left alone. `tools/tv-admin.sh` enforces this; keep its protected
+    (S7); elsewhere it is simply left alone. Its quick-settings panel (Inputs) gets through the guard
+    after a 4 s hold of Settings or the remote's gear (ADR-040). `tools/tv-admin.sh` enforces this; keep its protected
     list in step with any new tooling.
 A6. **Configuration is possible off the TV.** Every setting can be changed from the web UI at
     `app/src/main/assets/config/index.html` through the JSON API in `ConfigServer`. In Full mode

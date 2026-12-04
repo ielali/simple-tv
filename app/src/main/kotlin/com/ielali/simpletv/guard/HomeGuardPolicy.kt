@@ -10,6 +10,11 @@ enum class KeyAction {
     CHANNEL_LIST,
     /** A button the caregiver gave "previous channel". */
     PREVIOUS_CHANNEL,
+    /**
+     * Settings (ADR-040): swallowed, except the release of a 4 s hold ([HomeGuardPolicy.settingsReleasePasses]),
+     * on which Google TV opens its quick-settings panel, where Inputs is.
+     */
+    SETTINGS_HOLD,
 }
 enum class WindowAction { NONE, GO_HOME }
 
@@ -25,6 +30,8 @@ data class GuardConfig(
     val previousKeys: Set<Int> = emptySet(),
     /** Spare buttons that act as MENU (ADR-039): they reach Telly's screen, and over YouTube are MENU. */
     val menuKeys: Set<Int> = emptySet(),
+    /** Google TV's quick-settings panel may be up: a Settings hold opened it under 2 minutes ago. */
+    val panelOpen: Boolean = false,
 )
 
 /**
@@ -59,6 +66,7 @@ object HomeGuardPolicy {
         keyCode in config.listKeys -> KeyAction.CHANNEL_LIST
         keyCode in config.previousKeys -> KeyAction.PREVIOUS_CHANNEL
         keyCode in config.menuKeys -> KeyAction.PASS
+        keyCode in PANEL_KEYS && keyCode !in config.extraBlockedKeys -> settingsKey(config)
         keyCode in GuardKeys.GO_HOME -> KeyAction.GO_HOME
         keyCode in GuardKeys.PROTECTED -> KeyAction.PASS
         keyCode in GuardKeys.DEFAULT_BLOCKED || keyCode in config.extraBlockedKeys -> KeyAction.SWALLOW
@@ -87,7 +95,9 @@ object HomeGuardPolicy {
             GuardKeys.INFO, GuardKeys.GUIDE, GuardKeys.HOME, GuardKeys.TV, GuardKeys.BACK -> KeyAction.ROUTE
             GuardKeys.DPAD_CENTER, GuardKeys.ENTER, GuardKeys.NUMPAD_ENTER ->
                 if (digitsPending) KeyAction.ROUTE else KeyAction.PASS
-            GuardKeys.MENU, GuardKeys.SETTINGS -> KeyAction.SWALLOW
+            GuardKeys.MENU -> KeyAction.SWALLOW
+            GuardKeys.SETTINGS, GuardKeys.NOTIFICATION ->
+                if (keyCode in config.extraBlockedKeys) KeyAction.SWALLOW else settingsKey(config)
             else -> onKey(keyCode, config, now)
         }
     }
@@ -107,8 +117,39 @@ object HomeGuardPolicy {
         setOf(GuardKeys.CHANNEL_UP, GuardKeys.CHANNEL_DOWN) + (GuardKeys.DIGIT_0..GuardKeys.DIGIT_9) +
             (GuardKeys.NUMPAD_0..GuardKeys.NUMPAD_9)
 
-    fun onWindow(packageName: String?, config: GuardConfig, now: Long): WindowAction = when {
+    /** Buttons on which Google TV opens its quick-settings panel: Settings, and the remote's gear (Dashboard). */
+    val PANEL_KEYS: Set<Int> = setOf(GuardKeys.SETTINGS, GuardKeys.NOTIFICATION)
+
+    /** Google TV acts on Settings' release, so only a release after this long reaches it. */
+    const val SETTINGS_HOLD_MS = 4_000L
+
+    /** How long the panel opened by a Settings hold may stay up before the guard covers it again. */
+    const val PANEL_MS = 2 * 60_000L
+
+    /** Google TV's quick-settings panel (Inputs, picture, network), part of the stock home app. */
+    private const val PANEL_PREFIX = "$STOCK_LAUNCHER.dashboard."
+
+    /** Once a hold has opened the panel, Settings is Google TV's again for a while: it closes the panel, or opens it again. */
+    private fun settingsKey(config: GuardConfig): KeyAction =
+        if (config.panelOpen) KeyAction.PASS else KeyAction.SETTINGS_HOLD
+
+    /**
+     * Keys while the panel a Settings hold opened is in front, even over YouTube: they are the panel's
+     * (arrows, OK, BACK to close it), except HOME and TV, which bring Telly back as everywhere.
+     */
+    fun onKeyOverPanel(keyCode: Int, config: GuardConfig, now: Long): KeyAction = when {
+        !isActive(config, now) -> KeyAction.PASS
+        keyCode in GuardKeys.GO_HOME -> KeyAction.GO_HOME
+        else -> KeyAction.PASS
+    }
+
+    fun settingsReleasePasses(heldMs: Long, canceled: Boolean): Boolean = !canceled && heldMs >= SETTINGS_HOLD_MS
+
+    fun onWindow(packageName: String?, config: GuardConfig, now: Long, className: String? = null): WindowAction = when {
         packageName == null || !isActive(config, now) -> WindowAction.NONE
+        // While the panel may be up, a window of it stays, and so does a check that cannot tell which
+        // window of the stock home is in front (no class, as after a wake); the home itself never does.
+        packageName == STOCK_LAUNCHER && config.panelOpen && (className == null || className.startsWith(PANEL_PREFIX)) -> WindowAction.NONE
         packageName == STOCK_LAUNCHER -> WindowAction.GO_HOME
         packageName in SPONSORED_APPS && packageName !in config.allowedExternalPackages -> WindowAction.GO_HOME
         else -> WindowAction.NONE

@@ -71,6 +71,8 @@ object GuardKeys {
     const val CHANNEL_DOWN = 167
     const val GUIDE = 172
     const val SETTINGS = 176
+    /** The "Dashboard" (gear) button on Google TV remotes such as the Kogan's: Google TV opens its panel. */
+    const val NOTIFICATION = 83
     const val TV_POWER = 177
     const val SLEEP = 223
     const val WAKEUP = 224

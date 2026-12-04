@@ -296,6 +296,9 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Done
 
+- Switching TV inputs in Simple mode (Kogan, ADR-040): holding Settings or the remote's gear for 4 s
+  opens Google TV's quick-settings panel, which the guard then leaves up for 2 minutes; a short press
+  does nothing. Before, the guard covered the panel at once, and the Kogan has no Input button.
 - A TV woken over HDMI straight back into the YouTube app (Kogan): its live video stalled where it
   was paused, and the guard never stepped in because the stock home never showed. Three seconds
   after the screen turns on, if YouTube is still in front and nothing has reopened the channel
