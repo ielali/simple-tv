@@ -183,6 +183,11 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Later
 
+- Waking straight into YouTube in the play build: without the guard's service Android may hold
+  back Telly's screen-on broadcast and block its start of YouTube from the background, so the
+  sideload fix (#52) is not wired there. Try it once a play build is on a TV as the home app.
+- A sign-in code asked for while the TV sleeps on a YouTube channel: the code keeps the wake retune
+  from running, and when it runs out Telly does not reopen YouTube because its screen never showed.
 - Play build: switching to Full from the page while a channel plays in the YouTube app may leave
   YouTube in front, since without the guard Android can refuse to bring a background app forward
   (found in ADR-039's review). The sideload build's guard asks first, before it goes off.
@@ -291,6 +296,11 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Done
 
+- A TV woken over HDMI straight back into the YouTube app (Kogan): its live video stalled where it
+  was paused, and the guard never stepped in because the stock home never showed. Three seconds
+  after the screen turns on, if YouTube is still in front and nothing has reopened the channel
+  since the screen went off, Telly tunes it again (Simple mode, sideload build; not while the guard
+  is paused).
 - Remotes without MENU, found on the Kogan (ADR-039): holding OK for 4 s opens the leave-PIN band
   (MENU too, now 4 s); in Full mode a long OK press opens a channel's options; the page's Remote
   buttons card can make a spare button Menu, in both modes.
