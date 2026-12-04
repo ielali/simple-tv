@@ -1335,6 +1335,50 @@ Decided in M3 (#6):
 - **Hidden categories** (F4) are M4: until then Live TV hides nothing and does not show "Some
   categories are hidden". The hero's Watch and Add buttons come with M4.
 
+Decided in M4 (#7):
+- **My channels on the TV** (`MineEditor`): MENU on a channel opens the board's options. A
+  subscription's channel offers Watch and Add ("Becomes channel N", focus on Add); one in My channels
+  offers Watch, Move ("Now channel N", focus on Move) and Remove; a subscription's channel already
+  in My channels offers Watch and Remove with no number, focus on Watch. The next free number is the
+  highest plus one, as on the page; gaps are not refilled (plan Q1), and Add is left out past 9999.
+  Move lifts the row: numbers stay in their slots and the rows passed shift (Q2), and only that one
+  move is saved, so a page edit made meanwhile survives. Number keys close the options or the move
+  (dropping it) and tune; a number typed just before MENU is dropped. Not built yet (Q3): "Open in
+  guide" (M6), "Hide from this category" for one channel (Later), MENU over full screen (Later).
+- **Home's hero** gets the Watch button, and Add while a subscription's channel plays from Browse;
+  UP from My channels reaches these buttons, then the tab row.
+- **A YouTube link in a playlist** is added as a YouTube channel (A4), from the TV and the page.
+- **Adult names** (Q4, `AdultNames`, one rule for the TV and the page): adult(s), xxx, porn,
+  erotic, for adults, 18+ and +18, Arabic للكبار, كبار فقط and ١٨+. Letters or digits against a
+  word or an age do not count ("Sussex", "News 118+", "Movies 2018+" stay shown; "18+HD" hides).
+- **The page's choices** override the rule both ways, per subscription, type and category, in
+  `settings.json` as `categoryChoices` (so the backup carries them), written only by
+  `PUT /api/catalog/{pid}/visibility`. Live TV says "Some categories are hidden" in Sources' and
+  Categories' footer, never naming them. A subscription's channel from a category just hidden stops
+  and cannot be played or added; My channels' entries carry on (Q6).
+- **The PIN on the TV** (`PinPad`, Settings' Hidden categories row): six slots; focus on 5, back on
+  5 after a wrong PIN, on Forgot PIN? while locked. Tries go through the page's `PinAuth`, so the
+  5 tries and the 5-minute lock are shared. While the pad is open number keys type and tune nothing,
+  keys Telly has no name for (volume, mute, power) still reach the TV (A1), and typing waits while a
+  try is checked. The reveal ends when Telly closes, the screen turns off, Simple mode starts, or the
+  PIN is changed or removed on the page; OK on the row hides them again without the PIN. With no PIN
+  set (Q5) hidden stays hidden and the TV says to set one on the page. Forgot PIN? (Q7) shows the
+  page's address and QR code with "Choose Forgot PIN on the web page".
+- **Search** (`SearchController`, `SearchFilter`): names of live channels, films and series in every
+  subscription, never category names (Q8). Names that start with the first word come first, then by
+  name. Matching is folded (ADR-038, version 3), so a name can be found with the grid's letters.
+  It searches 400 ms after the last key, from two letters, 50 rows a page, and reads no page while
+  new words wait. Five rows show at once. The grids: English, Arabic (first when the TV is in
+  Arabic) and digits, which read left to right in Arabic too. A row stops at its ends rather than
+  wrapping: RIGHT past a row's end (LEFT past the digits' start in Arabic) goes to the results, so
+  wrapping would give that key two jobs. Every filter shows its count once a search is done. Hidden
+  categories are left out of results and counts; a show or hide takes the rows off at once, and
+  each search reads the hidden categories again after its query and retries if a refresh changed
+  them. OK on a live result plays it full screen; up and down move through the live results, and
+  BACK returns to Search on the channel watched. Films and series say they open in a later update
+  (until M5). Number keys type in Search, also with focus on its tab. Grid keys, filters and
+  results take touch and TalkBack's activate.
+
 Sizes are drawn, not yet seen on a TV:
 each screen is checked at 1080p on the Kogan. The Arabic strings are a draft.
 
@@ -1567,3 +1611,9 @@ Consequences: no catalog is held in memory; a cold page or TV screen reads only 
 guide refresh writes for as long as it downloads, in short batches. On the emulator, 5,050 films
 moved from JSON in 0.6 s and 131,300 programmes filled in 13.6 s (31 MB); the Kogan's numbers come
 from its device check.
+
+Version 3 (M4, #7): Full mode's Search matches a `match_name` column, the name folded in Kotlin
+(`SearchText`: lower case, alef forms to ا, ة to ه, ى to ي, no harakat or tatweel, no Latin
+accents) so that every name can be typed on the TV's key grid. The rebuild drops the cached catalogs,
+so the catalog scheduler now loads, at start, any subscription's catalog that is missing, rather than
+leaving Live TV and Search empty until the daily refresh. The page's search keeps its own key.

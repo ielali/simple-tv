@@ -164,10 +164,6 @@ Screens follow the design handover in `docs/design/full-mode-handover` (ADR-036)
 lists each screen's board, landing focus and component. The milestone that builds a screen settles
 the handover's open questions for it (section 8) and records them in ADR-036.
 
-21. **M4 My channels on the TV, Search, parental hiding (#7).** Add, remove and reorder My channels with
-    the remote. Search across live channels, films and series of every subscription. Adult categories
-    recognised by name and hidden; the PIN shows them for the session; the page can mark any
-    category hidden or shown.
 22. **M5 Films and Series (#8).** Poster rows by category, a details screen (TMDB when a key is set), play
     and resume, episodes by season. Reuse the film channels' subtitle and soundtrack choices.
 23. **M6 Guide grid (#9).** Times across, channels down, opening on My channels with a category switcher;
@@ -187,6 +183,9 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Later
 
+- The page's address on the TV shows the placeholder `<tv-ip-address>` untranslated when the TV has
+  no network (Simple mode's screens and Full mode's PIN panels share the helper). Say "No network"
+  in the TV's language instead (found in the M4 slice 3 review).
 - Live TV's Sources-offline board: the bar that says when a subscription last updated and a
   **Try again** button that refreshes it from the remote. M3 marks the card "Cannot reach server"
   and still opens its cached categories (#6, slice 4 review).
@@ -286,6 +285,13 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Done
 
+- M4 My channels on the TV, Search, parental hiding (#7, ADR-036, ADR-038): MENU on a channel to
+  add, move or remove it in My channels, the hero's Watch and Add, YouTube links added as YouTube
+  (#46); adult categories hidden by one name rule for the TV and the page, which can show or hide
+  any category (#47); the PIN pad on the TV that shows them until Telly closes or the TV sleeps,
+  sharing the page's tries and lock (#48); Search across every subscription's names with English,
+  Arabic and digit grids, hidden categories left out, live results playing full screen (#49).
+  Checked on a Google TV emulator (Android 14) in English and Arabic; the Kogan check is in #20.
 - M3 The two modes and Full mode's shell (#6, ADR-033, ADR-034, ADR-036): a mode setting, existing
   installs in Simple, switched from the page or the TV, the guard and home offer moving with it
   (#39); the TV never shows the PIN, holding MENU for 5 s with the PIN leaves Simple mode, and
