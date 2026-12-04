@@ -1,6 +1,8 @@
 package com.ielali.simpletv.config
 
 import com.ielali.simpletv.SimpleTvApp
+import com.ielali.simpletv.data.AdultNames
+import com.ielali.simpletv.data.CategoryVisibility
 import com.ielali.simpletv.data.Years
 import com.ielali.simpletv.data.CatalogQuery
 import com.ielali.simpletv.data.CatalogType
@@ -55,7 +57,14 @@ class ContentRoutes(private val app: SimpleTvApp) {
     @Serializable data class ProviderSaved(val provider: ApiViews.ProviderView, val providers: ProvidersResponse)
     @Serializable data class TestResult(val ok: Boolean, val message: String, val expiresAt: Long? = null, val source: String? = null)
 
-    @Serializable data class CategoriesResponse(val loaded: Boolean, val refreshing: Boolean, val categories: List<CatalogQuery.Category>, val status: ApiViews.StatusView)
+    /** A category as the page lists it; [adult] is the name rule's verdict (F4), the same as the TV's. */
+    @Serializable data class CategoryView(val id: String, val name: String, val count: Int, val adult: Boolean)
+    @Serializable data class CategoriesResponse(val loaded: Boolean, val refreshing: Boolean, val categories: List<CategoryView>, val status: ApiViews.StatusView)
+
+    /** "Categories on the TV": each category with whether Full mode's Live TV, Films and Series list it. */
+    @Serializable data class VisibleCategory(val id: String, val name: String, val count: Int, val adult: Boolean, val shown: Boolean)
+    @Serializable data class VisibilityView(val type: String, val loaded: Boolean, val shown: Int, val total: Int, val categories: List<VisibleCategory>)
+    @Serializable data class VisibilityChange(val type: String = "live", val groups: List<String> = emptyList(), val shown: Boolean)
     @Serializable data class ItemsResponse(val loaded: Boolean, val refreshing: Boolean, val page: CatalogQuery.Page)
     @Serializable data class EntryView(val id: String, val title: String, val detail: String? = null)
     @Serializable data class SeriesInfo(val seasons: Int, val episodes: Int, val entries: List<EntryView>)
@@ -205,6 +214,15 @@ class ContentRoutes(private val app: SimpleTvApp) {
 
     private suspend fun onTv(block: () -> Unit) = withContext(Dispatchers.Main) { block() }
 
+    private suspend fun visibilityView(pid: String, type: CatalogType): VisibilityView {
+        val cats = app.catalogs.store().categories(pid, type)
+        val choices = app.settings.current().categoryChoices
+        val list = cats.orEmpty().map { c ->
+            VisibleCategory(c.id, c.name, c.count, AdultNames.isAdult(c.id), !CategoryVisibility.hidden(choices, pid, type, c.id))
+        }
+        return VisibilityView(type.name.lowercase(), cats != null, list.count { it.shown }, list.size, list)
+    }
+
     private fun parseType(raw: String?): CatalogType = when (raw?.lowercase()) {
         "film", "films", "movie", "movies" -> CatalogType.FILM
         "series" -> CatalogType.SERIES
@@ -351,6 +369,7 @@ class ContentRoutes(private val app: SimpleTvApp) {
             providers.replaceAll(ProviderList(providers = providers.current().providers.filterNot { it.id == id }))
             app.catalog.forget(id)
             app.meta.forget(id)
+            app.settings.update { it.copy(categoryChoices = CategoryVisibility.forget(it.categoryChoices, id)) }
             call.respond(providersResponse())
         }
     }
@@ -365,10 +384,27 @@ class ContentRoutes(private val app: SimpleTvApp) {
                 CategoriesResponse(
                     loaded = categories != null,
                     refreshing = app.catalog.isRunning(pid),
-                    categories = categories.orEmpty(),
+                    categories = categories.orEmpty().map { CategoryView(it.id, it.name, it.count, AdultNames.isAdult(it.id)) },
                     status = ApiViews.status(app.catalogs.status(pid)),
                 )
             )
+        }
+        get("/api/catalog/{pid}/visibility") {
+            val pid = call.parameters["pid"].orEmpty()
+            if (providers.find(pid) == null) return@get call.fail(HttpStatusCode.NotFound, "That subscription isn't on the TV any more.")
+            call.respond(visibilityView(pid, parseType(call.request.queryParameters["type"])))
+        }
+        put("/api/catalog/{pid}/visibility") {
+            val pid = call.parameters["pid"].orEmpty()
+            if (providers.find(pid) == null) return@put call.fail(HttpStatusCode.NotFound, "That subscription isn't on the TV any more.")
+            val req = call.receive<VisibilityChange>()
+            val type = parseType(req.type)
+            // Only the subscription's own categories, so the file holds nothing the page made up.
+            val known = app.catalogs.store().categories(pid, type)?.mapTo(HashSet()) { it.id }
+                ?: return@put call.fail(HttpStatusCode.Conflict, "That subscription's categories haven't loaded yet.")
+            val groups = req.groups.distinct().filter { it in known }
+            if (groups.isNotEmpty()) app.settings.update { it.copy(categoryChoices = CategoryVisibility.choose(it.categoryChoices, pid, type, groups, req.shown)) }
+            call.respond(visibilityView(pid, type))
         }
         get("/api/catalog/{pid}/items") {
             val pid = call.parameters["pid"].orEmpty()

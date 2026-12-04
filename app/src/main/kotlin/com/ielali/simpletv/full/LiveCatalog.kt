@@ -3,6 +3,8 @@ package com.ielali.simpletv.full
 import com.ielali.simpletv.data.CatalogItem
 import com.ielali.simpletv.data.CatalogRepository
 import com.ielali.simpletv.data.CatalogType
+import com.ielali.simpletv.data.CategoryChoices
+import com.ielali.simpletv.data.CategoryVisibility
 import com.ielali.simpletv.data.Channel
 import com.ielali.simpletv.data.ChannelList
 import com.ielali.simpletv.data.ChannelName
@@ -11,6 +13,7 @@ import com.ielali.simpletv.data.ProviderImport
 import com.ielali.simpletv.data.M3uParser
 import com.ielali.simpletv.data.ProviderRepository
 import com.ielali.simpletv.data.SourceType
+import com.ielali.simpletv.data.db.CategoryCount
 import com.ielali.simpletv.tv.CategoryKind
 import com.ielali.simpletv.tv.LiveCategory
 import com.ielali.simpletv.tv.LiveChannel
@@ -25,7 +28,9 @@ import kotlinx.coroutines.withContext
  * Live TV's data (ADR-038): My channels from the lineup, everything else a page at a time from the
  * cache database, never with an address. [lineup] is My channels by number; [logo] finds a logo the
  * TV looked up for a lineup channel that has none (ADR-027). [save] changes My channels in one step
- * (ChannelRepository.update), the file the page and Simple mode use.
+ * (ChannelRepository.update), the file the page and Simple mode use. [choices] are the page's
+ * shown and hidden categories (F4); hidden ones are left out of counts and lists, standing in one
+ * "Some categories are hidden" row, until [revealed] says the PIN has shown them for the session.
  */
 class LiveCatalog(
     private val lineup: () -> List<Channel>,
@@ -33,7 +38,12 @@ class LiveCatalog(
     private val providers: ProviderRepository,
     private val catalogs: CatalogRepository,
     private val logo: (Channel) -> String? = { null },
+    private val choices: () -> CategoryChoices = { CategoryChoices() },
+    private val revealed: () -> Boolean = { false },
 ) : LiveData {
+
+    private fun visible(provider: String, cats: List<CategoryCount>) =
+        CategoryVisibility.visible(cats, { it.grp }, choices(), provider, CatalogType.LIVE, revealed())
 
     override suspend fun mine(): List<LiveChannel> = lineup().sortedBy { it.number }.map { mineView(it, numbered = true) }
 
@@ -43,7 +53,7 @@ class LiveCatalog(
         buildList {
             add(LiveSource(MINE, SourceKind.MINE, "", channels.size))
             for (p in providers.current().providers) {
-                val cats = store.liveCategories(p.id)
+                val cats = visible(p.id, store.liveCategories(p.id)).first
                 add(
                     LiveSource(
                         p.id, SourceKind.SUBSCRIPTION, p.name, cats.sumOf { it.count }, cats.size,
@@ -64,7 +74,11 @@ class LiveCatalog(
             SourceKind.MINE -> listOf(mine)
             // The YouTube source opens on its own channels; My channels is a source of its own.
             SourceKind.YOUTUBE -> listOf(LiveCategory(YOUTUBE, "", channels.count { it.type == SourceType.YOUTUBE }, CategoryKind.YOUTUBE))
-            SourceKind.SUBSCRIPTION -> listOf(mine) + catalogs.store().liveCategories(source.id).map { LiveCategory(it.grp, it.grp, it.count) }
+            SourceKind.SUBSCRIPTION -> {
+                val (shown, anyHidden) = visible(source.id, catalogs.store().liveCategories(source.id))
+                listOf(mine) + shown.map { LiveCategory(it.grp, it.grp, it.count) } +
+                    listOfNotNull(LiveCategory(HIDDEN, "", 0, CategoryKind.HIDDEN).takeIf { anyHidden })
+            }
         }
     }
 
@@ -78,7 +92,10 @@ class LiveCatalog(
                         .filter { ch -> words.all { ch.name.lowercase().contains(it) } }
                     LivePage(list.size, offset, list.drop(offset).take(limit).map { mineView(it, numbered = category.kind == CategoryKind.MINE) })
                 }
+                CategoryKind.HIDDEN -> LivePage(0, offset, emptyList())
                 CategoryKind.GROUP -> {
+                    // A hidden category is never read, even asked for by name (F4).
+                    if (!revealed() && CategoryVisibility.hidden(choices(), source.id, CatalogType.LIVE, category.id)) return@withContext LivePage(0, offset, emptyList())
                     val (total, items) = catalogs.store().livePage(source.id, category.id, filter, offset, limit)
                     val inLineup = lineup().filter { it.providerId == source.id && it.sourceId != null }.associateBy { it.sourceId!! }
                     LivePage(total, offset, items.map { item -> inLineup[item.id]?.let { mineView(it, numbered = false) } ?: itemView(source.id, item) })
@@ -160,6 +177,7 @@ class LiveCatalog(
     companion object {
         const val MINE = "mine"
         const val YOUTUBE = "youtube"
+        const val HIDDEN = "hidden"
         fun lineupKey(id: String) = "lineup:$id"
     }
 }

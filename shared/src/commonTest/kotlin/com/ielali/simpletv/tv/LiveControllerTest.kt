@@ -20,7 +20,7 @@ class LiveControllerTest {
         val subs: List<String> = listOf("harbour"),
         val youtube: Int = 0,
         var mineCount: Int = 5,
-        val sizes: Map<String, Int> = mapOf("News" to 214, "Sport" to 482, "Kids" to 9),
+        var sizes: Map<String, Int> = mapOf("News" to 214, "Sport" to 482, "Kids" to 9),
     ) : LiveData {
         val requests = mutableListOf<Triple<String, String, Int>>()
         /** With [hold] on, every read waits for its own entry here to complete. */
@@ -236,6 +236,46 @@ class LiveControllerTest {
     }
 
     // Categories and channels
+
+    @Test fun `a category hidden from the page leaves the open list for the categories`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN); runCurrent()
+        c.press(RemoteKey.RIGHT, RemoteKey.DOWN); runCurrent()
+        assertEquals(LiveColumn.CHANNELS, c.state.value.browse?.column)
+        data.sizes = mapOf("News" to 214, "Kids" to 9)
+        c.refreshCategories(); runCurrent()
+        val b = c.state.value.browse!!
+        assertEquals(listOf("mine", "News", "Kids"), b.categories.map { it.id })
+        assertEquals(LiveColumn.CATEGORIES, b.column)
+        assertEquals("Kids", b.open?.id)
+        assertEquals(0, b.channel)
+        assertEquals(9, b.total)
+    }
+
+    @Test fun `a category shown again keeps the open list where it was`() = runTest {
+        val data = FakeData(sizes = mapOf("News" to 214, "Kids" to 9))
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN); runCurrent()
+        c.press(RemoteKey.RIGHT, RemoteKey.DOWN, RemoteKey.DOWN); runCurrent()
+        data.sizes = mapOf("News" to 214, "Sport" to 482, "Kids" to 9)
+        c.refreshCategories(); runCurrent()
+        val b = c.state.value.browse!!
+        assertEquals("News", b.open?.id)
+        assertEquals(LiveColumn.CHANNELS, b.column)
+        assertEquals(2, b.channel)
+    }
+
+    @Test fun `Sources are read again when categories are hidden`() = runTest {
+        val data = FakeData(subs = listOf("harbour", "dune"))
+        val c = live(data)
+        toBrowse(c)
+        data.sizes = mapOf("News" to 214)
+        c.refreshCategories(); runCurrent()
+        assertEquals(214, c.state.value.sources.first { it.id == "dune" }.channels)
+    }
 
     @Test fun `categories open on the first with its first page`() = runTest {
         val data = FakeData()

@@ -14,8 +14,9 @@ object SettingsMerge {
 
     fun merge(current: AppSettings, patch: JsonObject): AppSettings {
         val base = json.encodeToJsonElement(AppSettings.serializer(), current).jsonObject
-        // The mode changes only through ModeSwitcher, which also moves the guard and the home screen.
-        val merged = JsonObject(base + patch.filterKeys { it in base && it != "mode" })
+        // The mode changes only through ModeSwitcher, which also moves the guard and the home screen;
+        // the category choices only through their own route.
+        val merged = JsonObject(base + patch.filterKeys { it in base && it !in OWN_ROUTES })
         return sanitize(json.decodeFromJsonElement(AppSettings.serializer(), merged))
     }
 
@@ -33,5 +34,8 @@ object SettingsMerge {
         }?.distinct()?.take(6),
         ratingCountry = settings.ratingCountry.trim().uppercase().takeIf { it.length == 2 && it.all(Char::isLetter) }.orEmpty(),
         previewMinutes = settings.previewMinutes.coerceIn(0, AppSettings.MAX_PREVIEW_MINUTES),
+        categoryChoices = CategoryVisibility.sanitize(settings.categoryChoices),
     )
+
+    private val OWN_ROUTES = setOf("mode", "categoryChoices")
 }

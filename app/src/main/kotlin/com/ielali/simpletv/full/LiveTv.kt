@@ -424,7 +424,9 @@ private fun Categories(b: Browse, active: Boolean, actions: LiveActions) {
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (b.total == 0 && b.rows.isEmpty()) {
+                if (b.open?.kind == CategoryKind.HIDDEN) {
+                    Text(stringResource(R.string.live_hidden_note), color = TellyColors.Muted, fontSize = TellyType.Body, modifier = Modifier.padding(14.dp))
+                } else if (b.total == 0 && b.rows.isEmpty()) {
                     Text(stringResource(R.string.live_nothing), color = TellyColors.Muted, fontSize = TellyType.Body, modifier = Modifier.padding(14.dp))
                 }
                 b.rows.forEachIndexed { r, ch ->
@@ -456,6 +458,7 @@ private fun Categories(b: Browse, active: Boolean, actions: LiveActions) {
 private fun categoryName(c: LiveCategory): String = when {
     c.kind == CategoryKind.MINE -> stringResource(R.string.my_channels)
     c.kind == CategoryKind.YOUTUBE -> stringResource(R.string.channel_list_kind_youtube)
+    c.kind == CategoryKind.HIDDEN -> stringResource(R.string.live_hidden)
     c.kind == CategoryKind.GROUP && c.id.isEmpty() -> stringResource(R.string.no_category)
     else -> c.name
 }
@@ -472,7 +475,7 @@ private fun CategoryRow(c: LiveCategory, focused: Boolean, selected: Boolean, on
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(categoryName(c), color = ink, fontSize = TellyType.Body, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        Text(
+        if (c.kind != CategoryKind.HIDDEN) Text(
             "%,d".format(Locale.ROOT, c.count), color = if (focused) TellyColors.TextOnFocusMuted else if (selected) Color(0xFFE6EEFF) else TellyColors.Muted,
             fontSize = 18.sp, style = TextStyle(textDirection = TextDirection.Ltr), modifier = Modifier.padding(start = 8.dp),
         )
