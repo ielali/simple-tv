@@ -14,7 +14,7 @@ object ProviderImport {
         val mine = existing.filter { it.providerId == provider.id }
         val knownUrls = mine.map { it.url }.toHashSet()
         val knownIds = mine.mapNotNull { it.sourceId }.toHashSet()
-        var next = (existing.maxOfOrNull { it.number } ?: 0) + 1
+        var next = MyChannelsEdit.nextNumber(existing)
         val headers = provider.authHeaders()
         val added = mutableListOf<Channel>()
         var skipped = 0
@@ -37,7 +37,8 @@ object ProviderImport {
             id = Portable.newId(),
             number = 0,
             name = it.name,
-            type = SourceType.STREAM,
+            // A YouTube link in a playlist plays through YouTube's own player, never as a stream (A4).
+            type = if (M3uParser.isYouTube(it.url!!)) SourceType.YOUTUBE else SourceType.STREAM,
             url = it.url!!,
             logoUrl = it.logo,
             group = it.group,

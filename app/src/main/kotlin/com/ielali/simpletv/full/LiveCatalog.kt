@@ -4,7 +4,10 @@ import com.ielali.simpletv.data.CatalogItem
 import com.ielali.simpletv.data.CatalogRepository
 import com.ielali.simpletv.data.CatalogType
 import com.ielali.simpletv.data.Channel
+import com.ielali.simpletv.data.ChannelList
 import com.ielali.simpletv.data.ChannelName
+import com.ielali.simpletv.data.MyChannelsEdit
+import com.ielali.simpletv.data.ProviderImport
 import com.ielali.simpletv.data.M3uParser
 import com.ielali.simpletv.data.ProviderRepository
 import com.ielali.simpletv.data.SourceType
@@ -21,10 +24,12 @@ import kotlinx.coroutines.withContext
 /**
  * Live TV's data (ADR-038): My channels from the lineup, everything else a page at a time from the
  * cache database, never with an address. [lineup] is My channels by number; [logo] finds a logo the
- * TV looked up for a lineup channel that has none (ADR-027).
+ * TV looked up for a lineup channel that has none (ADR-027). [save] changes My channels in one step
+ * (ChannelRepository.update), the file the page and Simple mode use.
  */
 class LiveCatalog(
     private val lineup: () -> List<Channel>,
+    private val save: suspend ((ChannelList) -> ChannelList) -> ChannelList = { error("read-only") },
     private val providers: ProviderRepository,
     private val catalogs: CatalogRepository,
     private val logo: (Channel) -> String? = { null },
@@ -96,6 +101,39 @@ class LiveCatalog(
             key = "item:$provider:${item.id}", name = parts.name, chips = parts.chips,
             logo = item.logo?.takeIf { it.isNotBlank() }, providerId = provider, itemId = item.id,
         )
+    }
+
+    /**
+     * Adds a subscription's channel as the page's "add to lineup" does (ProviderImport): the next free
+     * number, the subscription's sign-in with every request. A channel already in My channels keeps its number.
+     */
+    override suspend fun add(channel: LiveChannel): Int? = withContext(Dispatchers.IO) {
+        channel.lineupId?.let { id -> return@withContext lineup().firstOrNull { it.id == id }?.number }
+        val provider = channel.providerId?.let(providers::find) ?: return@withContext null
+        val id = channel.itemId ?: return@withContext null
+        if (!catalogs.isLoaded(provider.id)) return@withContext null
+        val items = catalogs.store().live(provider.id, setOf(id), emptySet())
+        if (items.isEmpty()) return@withContext null
+        var number: Int? = null
+        save { list ->
+            // No number past 9999: the page would refuse the list (ContentRoutes).
+            if (!MyChannelsEdit.canAdd(list.channels.map { it.number })) return@save list
+            val merged = ProviderImport.merge(list.channels, ProviderImport.fromCatalog(items), provider)
+            number = merged.numbers.firstOrNull()
+                ?: list.channels.firstOrNull { it.providerId == provider.id && it.sourceId == id }?.number
+            list.copy(channels = merged.channels)
+        }
+        number
+    }
+
+    override suspend fun remove(channel: LiveChannel) {
+        val id = channel.lineupId ?: return
+        withContext(Dispatchers.IO) { save { it.copy(channels = MyChannelsEdit.remove(it.channels, id)) } }
+    }
+
+    override suspend fun move(channel: LiveChannel, after: LiveChannel?) {
+        val id = channel.lineupId ?: return
+        withContext(Dispatchers.IO) { save { it.copy(channels = MyChannelsEdit.moveAfter(it.channels, id, after?.lineupId)) } }
     }
 
     /**

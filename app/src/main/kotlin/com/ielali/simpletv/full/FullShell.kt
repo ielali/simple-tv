@@ -85,6 +85,8 @@ fun FullShell(
     onMode: (TvMode) -> Unit = {},
     /** Live TV's content (slice 4); null shows the "later" message as the other tabs do. */
     live: (@Composable () -> Unit)? = null,
+    /** Drawn over everything: My channels' options and reorder list (M4). */
+    overlay: (@Composable () -> Unit)? = null,
 ) {
     MaterialTheme(colorScheme = darkColorScheme(background = TellyColors.Ground, surface = TellyColors.Card)) {
         Box(Modifier.fillMaxSize().background(TellyColors.Ground)) {
@@ -100,6 +102,7 @@ fun FullShell(
                 }
             }
             state.modeDialog?.let { ModeDialogView(it, onMode) }
+            overlay?.invoke()
         }
     }
 }

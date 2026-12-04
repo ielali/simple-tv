@@ -24,6 +24,7 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
 
     val catalog = LiveCatalog(
         lineup = { tv.channels.current().channels },
+        save = tv.channels::update,
         providers = tv.providers,
         catalogs = tv.catalogs,
         logo = { ch -> tv.logos.found.value[ch.id]?.takeIf { !it.off }?.url },

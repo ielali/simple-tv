@@ -169,9 +169,10 @@ class LiveControllerTest {
         assertEquals(0, c.state.value.homeFocus)
     }
 
-    @Test fun `up and BACK on home go to the tab row`() = runTest {
+    @Test fun `up past the hero's buttons and BACK on home go to the tab row`() = runTest {
         val c = live()
         c.enter()
+        assertFalse(c.press(RemoteKey.UP).toTabs)
         assertTrue(c.press(RemoteKey.UP).toTabs)
         assertFalse(c.state.value.active)
         c.enter()
