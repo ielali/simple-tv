@@ -29,8 +29,8 @@ import kotlinx.coroutines.withContext
  * cache database, never with an address. [lineup] is My channels by number; [logo] finds a logo the
  * TV looked up for a lineup channel that has none (ADR-027). [save] changes My channels in one step
  * (ChannelRepository.update), the file the page and Simple mode use. [choices] are the page's
- * shown and hidden categories (F4); hidden ones are left out of counts and lists, standing in one
- * "Some categories are hidden" row, until [revealed] says the PIN has shown them for the session.
+ * shown and hidden categories (F4); hidden ones are left out of counts and lists, and the source is
+ * marked as hiding some, until [revealed] says the PIN has shown them for the session.
  */
 class LiveCatalog(
     private val lineup: () -> List<Channel>,
@@ -53,11 +53,11 @@ class LiveCatalog(
         buildList {
             add(LiveSource(MINE, SourceKind.MINE, "", channels.size))
             for (p in providers.current().providers) {
-                val cats = visible(p.id, store.liveCategories(p.id)).first
+                val (cats, anyHidden) = visible(p.id, store.liveCategories(p.id))
                 add(
                     LiveSource(
                         p.id, SourceKind.SUBSCRIPTION, p.name, cats.sumOf { it.count }, cats.size,
-                        offline = !catalogs.status(p.id).ok,
+                        offline = !catalogs.status(p.id).ok, hidden = anyHidden,
                     ),
                 )
             }
@@ -74,11 +74,8 @@ class LiveCatalog(
             SourceKind.MINE -> listOf(mine)
             // The YouTube source opens on its own channels; My channels is a source of its own.
             SourceKind.YOUTUBE -> listOf(LiveCategory(YOUTUBE, "", channels.count { it.type == SourceType.YOUTUBE }, CategoryKind.YOUTUBE))
-            SourceKind.SUBSCRIPTION -> {
-                val (shown, anyHidden) = visible(source.id, catalogs.store().liveCategories(source.id))
-                listOf(mine) + shown.map { LiveCategory(it.grp, it.grp, it.count) } +
-                    listOfNotNull(LiveCategory(HIDDEN, "", 0, CategoryKind.HIDDEN).takeIf { anyHidden })
-            }
+            SourceKind.SUBSCRIPTION ->
+                listOf(mine) + visible(source.id, catalogs.store().liveCategories(source.id)).first.map { LiveCategory(it.grp, it.grp, it.count) }
         }
     }
 
@@ -92,7 +89,6 @@ class LiveCatalog(
                         .filter { ch -> words.all { ch.name.lowercase().contains(it) } }
                     LivePage(list.size, offset, list.drop(offset).take(limit).map { mineView(it, numbered = category.kind == CategoryKind.MINE) })
                 }
-                CategoryKind.HIDDEN -> LivePage(0, offset, emptyList())
                 CategoryKind.GROUP -> {
                     // A hidden category is never read, even asked for by name (F4).
                     if (!revealed() && CategoryVisibility.hidden(choices(), source.id, CatalogType.LIVE, category.id)) return@withContext LivePage(0, offset, emptyList())
@@ -177,7 +173,6 @@ class LiveCatalog(
     companion object {
         const val MINE = "mine"
         const val YOUTUBE = "youtube"
-        const val HIDDEN = "hidden"
         fun lineupKey(id: String) = "lineup:$id"
     }
 }

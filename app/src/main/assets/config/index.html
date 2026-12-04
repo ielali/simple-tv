@@ -1775,8 +1775,8 @@ screens.lineup = (() => {
 const nextNumber = () => (state.lineup && state.lineup.nextNumber) || 1;
 const numbersWords = (start, n) => n <= 0 ? '' : n === 1 ? `It'll get number ${start}.` : n <= 3
   ? `They'll get numbers ${listWords(Array.from({ length: n }, (_, i) => String(start + i)))}.` : `They'll get numbers ${start} to ${start + n - 1}.`;
-/** Names that suggest adult content; the film filter doesn't cover live channels. */
-const ADULT_RX = /(^|[^a-z])(adults?|xxx|porn|erotic|18\s*\+|\+\s*18|for adults)([^a-z]|$)/i;
+/** Channel names that suggest adult content: the TV's rule for categories (AdultNames), spelled the same. Categories carry the TV's own answer. */
+const ADULT_RX = /(^|[^a-z0-9\u0660-\u0669\u06F0-\u06F9])(adults?|xxx|porn|erotic|18\s*\+|\+\s*18|for adults|\u0661\u0668\s*\+|\+\s*\u0661\u0668)([^a-z0-9\u0660-\u0669\u06F0-\u06F9]|$)|\u0644\u0644\u0643\u0628\u0627\u0631|\u0643\u0628\u0627\u0631 \u0641\u0642\u0637/i;
 async function confirmMany(n, start, names = [], adult = false) {
   if (adult || names.some((x) => ADULT_RX.test(x || ''))) {
     if (!(await dialog({ title: 'This looks like adult content', text: 'The name suggests these channels are for adults. Hidden categories stay hidden on the TV, but channels in My channels play for anyone pressing channel up or a number.', ok: 'Add them anyway', danger: true }))) return false;
@@ -3500,7 +3500,7 @@ screens.settings = (() => {
 /* ---------- First run ---------- */
 /* ---------- Categories on the TV (F4) ---------- */
 screens.cats = (() => {
-  const v = { pid: null, type: 'live', q: '', view: null, busy: false };
+  const v = { pid: null, type: 'live', q: '', view: null, busy: false, err: false };
   const TYPES = [['live', 'Live TV'], ['film', 'Films'], ['series', 'Series']];
   async function render(el, seq) {
     if (!state.providers) { el.innerHTML = loadingCard(3); await loadCore(); if (stale(seq)) return; }
@@ -3512,7 +3512,11 @@ screens.cats = (() => {
   async function load(seq) {
     if (!v.pid) return;
     const pid = v.pid, type = v.type;
-    let r; try { r = await GET(`/api/catalog/${encodeURIComponent(pid)}/visibility?type=${type}`); } catch (e) { return; }
+    v.err = false;
+    let r; try { r = await GET(`/api/catalog/${encodeURIComponent(pid)}/visibility?type=${type}`); } catch (e) {
+      if ((seq != null && stale(seq)) || pid !== v.pid || type !== v.type || e.status === 401) return;
+      v.err = true; paint(); return;
+    }
     if ((seq != null && stale(seq)) || pid !== v.pid || type !== v.type) return;
     v.view = r; paint();
   }
@@ -3533,7 +3537,7 @@ screens.cats = (() => {
       <div class="f fw g12">${ps.length > 1 ? `<div class="seg" role="radiogroup" aria-label="Subscription">${ps.map((p) => `<button data-pid="${esc(p.id)}" class="${p.id === v.pid ? 'on' : ''}" role="radio" aria-checked="${p.id === v.pid}" dir="auto">${esc(p.name)}</button>`).join('')}</div>` : `<div style="font-weight:600" dir="auto">${esc(ps[0].name)}</div>`}
         <span class="grow"></span>${r && r.loaded ? `<span class="pill info">${fmtN(r.shown)} of ${fmtN(r.total)} shown</span>` : ''}</div>
       <div class="seg full" role="radiogroup" aria-label="Kind">${TYPES.map(([k, l]) => `<button data-type="${k}" class="${v.type === k ? 'on' : ''}" role="radio" aria-checked="${v.type === k}">${l}</button>`).join('')}</div>
-      ${!r ? loadingCard(2) : !r.loaded ? '<section class="card col g8"><p class="muted">This subscription’s list hasn’t loaded on the TV yet. Try again in a minute.</p></section>' : !r.total ? `<section class="card col g8"><p class="muted">This subscription has no ${v.type === 'live' ? 'live' : v.type === 'film' ? 'film' : 'series'} categories.</p></section>` : `
+      ${!r && v.err ? '<section class="card col g8"><p class="muted">The TV didn’t answer. Check it’s on, then try again.</p><div><button class="btn" id="catsRetry">Try again</button></div></section>' : !r ? loadingCard(2) : !r.loaded ? '<section class="card col g8"><p class="muted">This subscription’s list hasn’t loaded on the TV yet. Try again in a minute.</p></section>' : !r.total ? `<section class="card col g8"><p class="muted">This subscription has no ${v.type === 'live' ? 'live' : v.type === 'film' ? 'film' : 'series'} categories.</p></section>` : `
       <label class="inp big">${ico('search', 20)}<span class="sr">Search categories</span><input id="catsQ" type="search" value="${esc(v.q)}" placeholder="Search categories" autocomplete="off" dir="auto"></label>
       ${adult.length ? `<section class="card col g8">
         <div class="f g12"><div class="grow"><h2 class="sec">Hidden for adults</h2><p class="cap">Recognised by name and hidden by default. On the TV, the PIN shows them for that session.</p></div>${hiddenAdult ? `<span class="pill warn">${ico('lock', 14)}${fmtN(hiddenAdult)} hidden</span>` : ''}</div>
@@ -3548,6 +3552,7 @@ screens.cats = (() => {
     $$('[data-type]', el).forEach((b) => b.onclick = () => { if (v.type === b.dataset.type) return; v.type = b.dataset.type; v.view = null; v.q = ''; paint(); load(); });
     const q = $('#catsQ', el); if (q) q.oninput = () => { v.q = q.value; const at = q.selectionStart; paint(); const n = $('#catsQ'); if (n) { n.focus(); n.setSelectionRange(at, at); } };
     $$('[data-cat]', el).forEach((b) => b.onclick = () => { const c = all.find((x) => x.id === b.dataset.cat); if (c) change([c.id], !c.shown, c.shown ? `${c.name} is hidden on the TV.` : `${c.name} shows on the TV.`); });
+    const rt = $('#catsRetry', el); if (rt) rt.onclick = () => { v.err = false; paint(); load(); };
     const sa = $('#catsAll', el); if (sa) sa.onclick = () => bulk(shownList, true);
     const sn = $('#catsNone', el); if (sn) sn.onclick = () => bulk(shownList, false);
   }

@@ -61,9 +61,6 @@ class ContentRoutes(private val app: SimpleTvApp) {
     @Serializable data class CategoryView(val id: String, val name: String, val count: Int, val adult: Boolean)
     @Serializable data class CategoriesResponse(val loaded: Boolean, val refreshing: Boolean, val categories: List<CategoryView>, val status: ApiViews.StatusView)
 
-    /** "Categories on the TV": each category with whether Full mode's Live TV, Films and Series list it. */
-    @Serializable data class VisibleCategory(val id: String, val name: String, val count: Int, val adult: Boolean, val shown: Boolean)
-    @Serializable data class VisibilityView(val type: String, val loaded: Boolean, val shown: Int, val total: Int, val categories: List<VisibleCategory>)
     @Serializable data class VisibilityChange(val type: String = "live", val groups: List<String> = emptyList(), val shown: Boolean)
     @Serializable data class ItemsResponse(val loaded: Boolean, val refreshing: Boolean, val page: CatalogQuery.Page)
     @Serializable data class EntryView(val id: String, val title: String, val detail: String? = null)
@@ -214,14 +211,8 @@ class ContentRoutes(private val app: SimpleTvApp) {
 
     private suspend fun onTv(block: () -> Unit) = withContext(Dispatchers.Main) { block() }
 
-    private suspend fun visibilityView(pid: String, type: CatalogType): VisibilityView {
-        val cats = app.catalogs.store().categories(pid, type)
-        val choices = app.settings.current().categoryChoices
-        val list = cats.orEmpty().map { c ->
-            VisibleCategory(c.id, c.name, c.count, AdultNames.isAdult(c.id), !CategoryVisibility.hidden(choices, pid, type, c.id))
-        }
-        return VisibilityView(type.name.lowercase(), cats != null, list.count { it.shown }, list.size, list)
-    }
+    private suspend fun visibilityView(pid: String, type: CatalogType): CategoryVisibility.View =
+        CategoryVisibility.view(app.catalogs.store().categories(pid, type), app.settings.current().categoryChoices, pid, type)
 
     private fun parseType(raw: String?): CatalogType = when (raw?.lowercase()) {
         "film", "films", "movie", "movies" -> CatalogType.FILM
@@ -403,7 +394,12 @@ class ContentRoutes(private val app: SimpleTvApp) {
             val known = app.catalogs.store().categories(pid, type)?.mapTo(HashSet()) { it.id }
                 ?: return@put call.fail(HttpStatusCode.Conflict, "That subscription's categories haven't loaded yet.")
             val groups = req.groups.distinct().filter { it in known }
-            if (groups.isNotEmpty()) app.settings.update { it.copy(categoryChoices = CategoryVisibility.choose(it.categoryChoices, pid, type, groups, req.shown)) }
+            var fits = true
+            if (groups.isNotEmpty()) app.settings.update {
+                fits = CategoryVisibility.fits(it.categoryChoices, pid, type, groups, req.shown)
+                if (fits) it.copy(categoryChoices = CategoryVisibility.choose(it.categoryChoices, pid, type, groups, req.shown)) else it
+            }
+            if (!fits) return@put call.fail(HttpStatusCode.Conflict, "The TV can't keep that many category choices. Show or hide fewer at once, or undo some first.")
             call.respond(visibilityView(pid, type))
         }
         get("/api/catalog/{pid}/items") {

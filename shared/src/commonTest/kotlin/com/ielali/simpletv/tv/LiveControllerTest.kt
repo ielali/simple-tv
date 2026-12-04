@@ -20,6 +20,8 @@ class LiveControllerTest {
         val subs: List<String> = listOf("harbour"),
         val youtube: Int = 0,
         var mineCount: Int = 5,
+        /** Every subscription says some of its categories are hidden (F4). */
+        var hiding: Boolean = false,
         var sizes: Map<String, Int> = mapOf("News" to 214, "Sport" to 482, "Kids" to 9),
     ) : LiveData {
         val requests = mutableListOf<Triple<String, String, Int>>()
@@ -43,7 +45,7 @@ class LiveControllerTest {
 
         override suspend fun sources(): List<LiveSource> = wait().let { buildList {
             add(LiveSource("mine", SourceKind.MINE, "My channels", mineCount))
-            subs.forEach { add(LiveSource(it, SourceKind.SUBSCRIPTION, it, sizes.values.sum(), sizes.size)) }
+            subs.forEach { add(LiveSource(it, SourceKind.SUBSCRIPTION, it, sizes.values.sum(), sizes.size, hidden = hiding)) }
             if (youtube > 0) add(LiveSource("youtube", SourceKind.YOUTUBE, "YouTube", youtube))
         } }
 
@@ -268,6 +270,22 @@ class LiveControllerTest {
         assertEquals(2, b.channel)
     }
 
+    @Test fun `keys pressed while the categories are read again are kept`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN); runCurrent()
+        data.hold = true
+        c.refreshCategories(); runCurrent()
+        // Sources read; the categories' read is now on its way.
+        data.held.removeFirst().complete(Unit); runCurrent()
+        assertEquals(1, data.held.size)
+        c.press(RemoteKey.DOWN)
+        data.hold = false
+        data.held.toList().forEach { it.complete(Unit) }; runCurrent()
+        assertEquals("Sport", c.state.value.browse?.open?.id)
+    }
+
     @Test fun `Sources are read again when categories are hidden`() = runTest {
         val data = FakeData(subs = listOf("harbour", "dune"))
         val c = live(data)
@@ -275,6 +293,16 @@ class LiveControllerTest {
         data.sizes = mapOf("News" to 214)
         c.refreshCategories(); runCurrent()
         assertEquals(214, c.state.value.sources.first { it.id == "dune" }.channels)
+    }
+
+    @Test fun `the open source learns that categories were hidden`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        assertFalse(c.state.value.browse!!.source.hidden)
+        data.hiding = true
+        c.refreshCategories(); runCurrent()
+        assertTrue(c.state.value.browse!!.source.hidden)
     }
 
     @Test fun `categories open on the first with its first page`() = runTest {

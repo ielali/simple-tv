@@ -8,8 +8,12 @@ import kotlinx.serialization.Serializable
  * since `\s` and `\d` differ between the TV and the JVM (CLAUDE.md).
  */
 object AdultNames {
-    private val LATIN = Regex("(^|[^a-z])(adults?|xxx|porn|erotic|18[ \t\u00A0]*\\+|\\+[ \t\u00A0]*18|for adults)([^a-z]|$)")
-    private val ARABIC_AGE = Regex("١٨[ \t\u00A0]*\\+|\\+[ \t\u00A0]*١٨")
+    /** Spaces as the page's `\s` sees them, so both sides agree on "18 +" with any space between. */
+    private const val SP = "[ \\t\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]*"
+    /** Neither a letter nor a digit next to the words or ages, so "News 118+" and "+180" are not adult. */
+    private const val EDGE = "a-z0-9\\u0660-\\u0669\\u06F0-\\u06F9"
+    private val LATIN = Regex("(^|[^$EDGE])(adults?|xxx|porn|erotic|18$SP\\+|\\+${SP}18|for adults)([^$EDGE]|$)")
+    private val ARABIC_AGE = Regex("(^|[^$EDGE])(١٨$SP\\+|\\+${SP}١٨)([^$EDGE]|$)")
     private val ARABIC_WORDS = listOf("للكبار", "كبار فقط") // للكبار, كبار فقط
 
     fun isAdult(name: String): Boolean {
@@ -35,6 +39,31 @@ object CategoryVisibility {
     /** Whether [group] is hidden on the TV: the page's choice, else the name rule (F4). */
     fun hidden(choices: CategoryChoices, provider: String, type: CatalogType, group: String): Boolean =
         choices.lists[key(provider, type)]?.get(group)?.let { !it } ?: AdultNames.isAdult(group)
+
+    /**
+     * Whether [choose] can keep all of this change within the caps; past them the route refuses
+     * the change, so the page never confirms a choice the TV dropped.
+     */
+    fun fits(choices: CategoryChoices, provider: String, type: CatalogType, groups: List<String>, shown: Boolean): Boolean {
+        val k = key(provider, type)
+        val list = choices.lists[k].orEmpty().toMutableMap()
+        for (g in groups) if (shown == AdultNames.isAdult(g)) list[g] = shown else list.remove(g)
+        val lists = choices.lists.size + if (k !in choices.lists && list.isNotEmpty()) 1 else 0
+        return list.size <= MAX_PER_LIST && lists <= MAX_LISTS
+    }
+
+    /** One category as the page's "Categories on the TV" lists it. */
+    @Serializable
+    data class Row(val id: String, val name: String, val count: Int, val adult: Boolean, val shown: Boolean)
+
+    /** The page's view of one subscription's categories of one kind; [loaded] false before its first download. */
+    @Serializable
+    data class View(val type: String, val loaded: Boolean, val shown: Int, val total: Int, val categories: List<Row>)
+
+    fun view(categories: List<CatalogQuery.Category>?, choices: CategoryChoices, provider: String, type: CatalogType): View {
+        val rows = categories.orEmpty().map { c -> Row(c.id, c.name, c.count, AdultNames.isAdult(c.id), !hidden(choices, provider, type, c.id)) }
+        return View(type.name.lowercase(), categories != null, rows.count { it.shown }, rows.size, rows)
+    }
 
     /** The page shows ([shown] true) or hides these categories; a choice equal to the rule is dropped. */
     fun choose(choices: CategoryChoices, provider: String, type: CatalogType, groups: List<String>, shown: Boolean): CategoryChoices {

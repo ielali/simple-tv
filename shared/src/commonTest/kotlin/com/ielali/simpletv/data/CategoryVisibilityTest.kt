@@ -12,6 +12,7 @@ class CategoryVisibilityTest {
         listOf(
             "Adults only", "18+ Late night", "After dark 18+", "XXX", "UK | ADULT", "For adults", "+18 Movies", "18 + Club",
             "Erotic", "porn", "AR | للكبار فقط", "قنوات للكبار", "كبار فقط", "١٨+ ليلي", "Late +١٨",
+            "Late Night 18\u2003+", "18\u202F+ Club", "(18+)",
         ).forEach { assertTrue(AdultNames.isAdult(it), it) }
     }
 
@@ -20,6 +21,7 @@ class CategoryVisibilityTest {
         listOf(
             "Kids", "Adultes", "Sussex News", "Essex", "News 18", "Top 180", "Pornographic history", "XXXL Sport", "", "Comedy",
             "الأطفال", "كبار الشخصيات",
+            "News 118+", "Archive +180", "رياضة ١١٨+", "+١٨٠ قناة", "Channel 218 +", "XXX2",
         ).forEach { assertFalse(AdultNames.isAdult(it), it) }
     }
 
@@ -53,6 +55,33 @@ class CategoryVisibilityTest {
         assertEquals(listOf("News") to true, CategoryVisibility.visible(cats, { it }, c, "p", CatalogType.LIVE, revealed = false))
         assertEquals(listOf("News", "Kids") to false, CategoryVisibility.visible(listOf("News", "Kids"), { it }, CategoryChoices(), "p", CatalogType.LIVE, revealed = false))
         assertEquals(cats to false, CategoryVisibility.visible(cats, { it }, c, "p", CatalogType.LIVE, revealed = true))
+    }
+
+    @Test
+    fun thePageSeesEachCategoryWithTheTvsVerdict() {
+        val cats = listOf(CatalogQuery.Category("News", "News", 3), CatalogQuery.Category("XXX", "XXX", 2), CatalogQuery.Category("Kids", "Kids", 4))
+        val c = CategoryVisibility.choose(CategoryChoices(), "p", CatalogType.LIVE, listOf("Kids"), shown = false)
+        val v = CategoryVisibility.view(cats, c, "p", CatalogType.LIVE)
+        assertEquals(listOf(true, false, false), v.categories.map { it.shown })
+        assertEquals(listOf(false, true, false), v.categories.map { it.adult })
+        assertEquals(1 to 3, v.shown to v.total)
+        assertTrue(v.loaded)
+        // Another subscription's or kind's choices do not apply.
+        assertEquals(2, CategoryVisibility.view(cats, c, "q", CatalogType.LIVE).shown)
+        assertEquals(2, CategoryVisibility.view(cats, c, "p", CatalogType.FILM).shown)
+        assertFalse(CategoryVisibility.view(null, c, "p", CatalogType.LIVE).loaded)
+    }
+
+    @Test
+    fun aChangePastTheCapsIsRefusedNotDropped() {
+        val full = CategoryChoices(mapOf("p/LIVE" to (1..CategoryVisibility.MAX_PER_LIST).associate { "c$it" to false }))
+        assertFalse(CategoryVisibility.fits(full, "p", CatalogType.LIVE, listOf("News"), shown = false))
+        // Undoing a choice, or a choice equal to the rule, always fits.
+        assertTrue(CategoryVisibility.fits(full, "p", CatalogType.LIVE, listOf("c1"), shown = true))
+        assertTrue(CategoryVisibility.fits(full, "p", CatalogType.LIVE, listOf("XXX"), shown = false))
+        val many = CategoryChoices((1..CategoryVisibility.MAX_LISTS).associate { "p$it/LIVE" to mapOf("News" to false) })
+        assertFalse(CategoryVisibility.fits(many, "new", CatalogType.LIVE, listOf("News"), shown = false))
+        assertTrue(CategoryVisibility.fits(many, "p1", CatalogType.LIVE, listOf("Kids"), shown = false))
     }
 
     @Test
