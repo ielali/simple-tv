@@ -14,6 +14,10 @@ import com.ielali.simpletv.data.M3uParser
 import com.ielali.simpletv.data.ProviderRepository
 import com.ielali.simpletv.data.SourceType
 import com.ielali.simpletv.data.db.CategoryCount
+import com.ielali.simpletv.data.db.HiddenGroups
+import com.ielali.simpletv.tv.SearchData
+import com.ielali.simpletv.tv.SearchHit
+import com.ielali.simpletv.tv.SearchPage
 import com.ielali.simpletv.tv.CategoryKind
 import com.ielali.simpletv.tv.LiveCategory
 import com.ielali.simpletv.tv.LiveChannel
@@ -31,6 +35,9 @@ import kotlinx.coroutines.withContext
  * (ChannelRepository.update), the file the page and Simple mode use. [choices] are the page's
  * shown and hidden categories (F4); hidden ones are left out of counts and lists, and the source is
  * marked as hiding some, until [revealed] says the PIN has shown them for the session.
+ *
+ * It also answers Search (M4): every subscription's live channels, films and series by name, hidden
+ * categories left out the same way.
  */
 class LiveCatalog(
     private val lineup: () -> List<Channel>,
@@ -40,7 +47,7 @@ class LiveCatalog(
     private val logo: (Channel) -> String? = { null },
     private val choices: () -> CategoryChoices = { CategoryChoices() },
     private val revealed: () -> Boolean = { false },
-) : LiveData {
+) : LiveData, SearchData {
 
     private fun visible(provider: String, cats: List<CategoryCount>) =
         CategoryVisibility.visible(cats, { it.grp }, choices(), provider, CatalogType.LIVE, revealed())
@@ -88,6 +95,11 @@ class LiveCatalog(
                         .filter { category.kind == CategoryKind.MINE || it.type == SourceType.YOUTUBE }
                         .filter { ch -> words.all { ch.name.lowercase().contains(it) } }
                     LivePage(list.size, offset, list.drop(offset).take(limit).map { mineView(it, numbered = category.kind == CategoryKind.MINE) })
+                }
+                // Search's live results, as full screen's up and down read them.
+                CategoryKind.SEARCH -> {
+                    val page = find(filter, CatalogType.LIVE, offset, limit)
+                    LivePage(page.total, offset, page.items.map { LiveChannel(it.key, it.name, it.chips, logo = it.logo, providerId = it.providerId, itemId = it.itemId) })
                 }
                 CategoryKind.GROUP -> {
                     // A hidden category is never read, even asked for by name (F4).
@@ -180,6 +192,40 @@ class LiveCatalog(
                     headers = provider.authHeaders() + item.headers, providerId = provider.id, sourceId = item.id, epgId = item.epgId,
                 )
             }
+    }
+
+    /** Each subscription's categories the TV hides now (F4): none once the PIN has shown them. */
+    private suspend fun hiddenGroups(ids: List<String>): List<HiddenGroups> {
+        if (revealed()) return emptyList()
+        val store = catalogs.store()
+        val choices = choices()
+        return ids.flatMap { p ->
+            CatalogType.entries.mapNotNull { type ->
+                val groups = store.categoryCounts(p, type).map { it.grp }.filter { CategoryVisibility.hidden(choices, p, type, it) }
+                groups.takeIf { it.isNotEmpty() }?.let { HiddenGroups(p, type, it) }
+            }
+        }
+    }
+
+    override suspend fun counts(query: String): Map<CatalogType, Int> = withContext(Dispatchers.IO) {
+        val ids = providers.current().providers.map { it.id }
+        catalogs.store().searchCounts(query, ids, hiddenGroups(ids))
+    }
+
+    override suspend fun find(query: String, type: CatalogType?, offset: Int, limit: Int): SearchPage = withContext(Dispatchers.IO) {
+        val ids = providers.current().providers.map { it.id }
+        val (total, found) = catalogs.store().search(query, ids, type?.let(::listOf) ?: CatalogType.entries, hiddenGroups(ids), offset, limit)
+        SearchPage(
+            total,
+            found.map { (provider, item) ->
+                val parts = ChannelName.split(item.name)
+                SearchHit(
+                    key = "item:$provider:${item.id}", type = item.type, name = parts.name, chips = parts.chips,
+                    year = item.year?.takeIf { it.isNotBlank() }, logo = item.logo?.takeIf { it.isNotBlank() },
+                    providerId = provider, itemId = item.id,
+                )
+            },
+        )
     }
 
     companion object {

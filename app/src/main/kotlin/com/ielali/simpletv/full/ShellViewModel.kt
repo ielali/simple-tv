@@ -9,6 +9,7 @@ import com.ielali.simpletv.data.NowNext
 import com.ielali.simpletv.tv.LiveChannel
 import com.ielali.simpletv.tv.LiveController
 import com.ielali.simpletv.tv.PinPad
+import com.ielali.simpletv.tv.SearchController
 import com.ielali.simpletv.tv.ShellController
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,7 +45,9 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         verify = tv::checkPin,
         onUnlock = tv.reveal::show,
     )
-    val shell = ShellController(live, pad, tv.reveal)
+    /** Search (M4): every subscription's names, hidden categories left out unless shown. */
+    val search = SearchController(viewModelScope, catalog)
+    val shell = ShellController(live, pad, tv.reveal, search)
 
     /** The key of a channel Live TV was asked to play but cannot (gone from the catalog, no address). */
     val unplayable = MutableStateFlow<String?>(null)
@@ -60,11 +63,11 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             // The page shows or hides a category (F4): the TV's lists follow without a restart.
-            tv.settings.settings.map { it.categoryChoices }.distinctUntilChanged().drop(1).collect { live.refreshCategories() }
+            tv.settings.settings.map { it.categoryChoices }.distinctUntilChanged().drop(1).collect { live.refreshCategories(); search.refresh() }
         }
         viewModelScope.launch {
             // The PIN shows hidden categories, or they hide again: the lists follow at once.
-            tv.reveal.shown.drop(1).collect { live.refreshCategories() }
+            tv.reveal.shown.drop(1).collect { live.refreshCategories(); search.refresh() }
         }
     }
 

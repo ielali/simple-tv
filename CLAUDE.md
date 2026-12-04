@@ -114,11 +114,14 @@ shared/                   Kotlin Multiplatform core for Android, iOS and tvOS (A
                           tv/LiveController (Live TV: Home, Sources, Categories, paging, focus),
                           tv/PlaybackController (Full mode's full screen: up/down, numbers,
                           banner, Loading and No signal),
+                          tv/SearchController and SearchKeys (Full mode's Search: the key grids,
+                          filters, results across subscriptions),
                           data/ChannelName (provider tags and quality out of names, as chips).
                           data/db/ is the cache database (ADR-038, Room with the bundled SQLite):
                           TellyDatabase and its tables (schema in shared/schemas/, rebuilt not
                           migrated), CatalogDao, CatalogStore (the page's and film channels' catalog
-                          questions, same answers as CatalogQuery), CatalogFilter, GuideDao and
+                          questions, same answers as CatalogQuery), CatalogFilter, SearchFilter (Search's
+                          names-only query across subscriptions), GuideDao and
                           GuideImport (a guide streamed in, staged, swapped in whole)
 app/src/main/kotlin/com/ielali/simpletv/
   SimpleTvApp.kt          Application: owns ChannelRepository and starts ConfigServer
@@ -186,7 +189,8 @@ app/src/main/kotlin/com/ielali/simpletv/
   full/                   Full mode's screens (tv-material, ADR-034/036): theme/Tokens.kt, FullShell (tab row,
                           Settings, TV mode dialog), ShellViewModel, LiveTv (Home, Sources, Categories),
                           LiveCatalog (Live TV's data from My channels and the database), WindowVideo,
-                          FullPlayer (full screen: Loading, Playing and No-signal banners)
+                          FullPlayer (full screen: Loading, Playing and No-signal banners),
+                          SearchView (Search: field, key grid, filters, results)
   config/PinGate.kt       The sign-in gate on the routing tree: judges the matched route, so encoded or
                           doubled-slash spellings of /api routes meet it too (no-store, session once a PIN is set);
                           restoreGate: 409 on every /api write while a restore waits

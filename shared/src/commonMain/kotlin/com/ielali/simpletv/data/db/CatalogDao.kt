@@ -126,6 +126,24 @@ abstract class CatalogDao {
     @Query("SELECT id FROM catalog_item WHERE provider = :provider AND type = 'LIVE'")
     abstract suspend fun liveIds(provider: String): List<String>
 
+    /**
+     * One page of a search across subscriptions (SearchFilter) and the total it comes from, read in
+     * one transaction. [offset] is kept within the total. Rows carry no address.
+     */
+    @Transaction
+    open suspend fun search(filter: SearchFilter, offset: Int, limit: Int): Pair<Int, List<CatalogItemRow>> {
+        val total = rawCount(filter.query("SELECT COUNT(*) FROM catalog_item", "", ordered = false))
+        val from = offset.coerceIn(0, total)
+        return total to rawRows(filter.query("SELECT * FROM catalog_item", "LIMIT $limit OFFSET $from", ordered = true))
+    }
+
+    /** How many items of each type a search finds; types with none are left out. */
+    open suspend fun searchCounts(filter: SearchFilter): List<TypeCount> =
+        rawTypeCounts(filter.query("SELECT type, COUNT(*) AS count FROM catalog_item", "GROUP BY type", ordered = false))
+
+    @RawQuery
+    protected abstract suspend fun rawTypeCounts(query: RoomRawQuery): List<TypeCount>
+
     @RawQuery
     protected abstract suspend fun rawRows(query: RoomRawQuery): List<CatalogItemRow>
 

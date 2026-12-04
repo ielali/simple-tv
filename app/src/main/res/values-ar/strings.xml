@@ -160,4 +160,25 @@
     <string name="pin_none_title">لا يوجد رمز PIN بعد</string>
     <string name="pin_none_body">اختر رمز PIN من صفحة الويب أولًا. تبقى الفئات المخفية مخفية حتى ذلك الحين.</string>
     <string name="pin_never_shown">لا يظهر رمز PIN على هذه الشاشة أبداً.</string>
+    <!-- Search (M4) -->
+    <string name="search_field_hint">القنوات والأفلام والمسلسلات</string>
+    <string name="search_space">مسافة</string>
+    <string name="search_all">الكل</string>
+    <string name="search_live">مباشر</string>
+    <string name="search_films">أفلام</string>
+    <string name="search_series">مسلسلات</string>
+    <string name="search_short">اكتب حرفين أو أكثر.</string>
+    <string name="search_searching">جارٍ البحث…</string>
+    <string name="search_none">لم يُعثر على شيء.</string>
+    <string name="search_failed">تعذّر البحث. اكتب حرفًا للمحاولة مجددًا.</string>
+    <string name="search_later">تُفتح الأفلام والمسلسلات في تحديث لاحق.</string>
+    <string name="search_kind_live">قناة مباشرة</string>
+    <string name="search_kind_film">فيلم</string>
+    <string name="search_kind_series">مسلسل</string>
+    <string name="search_kind_film_year">فيلم · %1$s</string>
+    <string name="search_kind_series_year">مسلسل · %1$s</string>
+    <string name="search_to_latin_desc">الحروف الإنجليزية</string>
+    <string name="search_to_arabic_desc">الحروف العربية</string>
+    <string name="search_to_digits_desc">الأرقام والرموز</string>
+    <string name="hint_type">كتابة</string>
 </resources>

@@ -146,4 +146,31 @@
     <string name="pin_none_title">No PIN yet</string>
     <string name="pin_none_body">Choose a PIN on the web page first. Hidden categories stay hidden until then.</string>
     <string name="pin_never_shown">Your PIN is never shown on this screen.</string>
+    <!-- Search (M4) -->
+    <string name="search_field_hint">Channels, films and series</string>
+    <string name="search_space">space</string>
+    <string name="search_all">All</string>
+    <string name="search_live">Live</string>
+    <string name="search_films">Films</string>
+    <string name="search_series">Series</string>
+    <string name="search_short">Type two letters or more.</string>
+    <string name="search_searching">Searching…</string>
+    <string name="search_none">Nothing found.</string>
+    <string name="search_failed">Search did not work. Type a letter to try again.</string>
+    <string name="search_later">Films and series open in a later update.</string>
+    <string name="search_kind_live">Live channel</string>
+    <string name="search_kind_film">Film</string>
+    <string name="search_kind_series">Series</string>
+    <string name="search_kind_film_year">Film · %1$s</string>
+    <string name="search_kind_series_year">Series · %1$s</string>
+    <!-- Key labels in their own script, the same in every language. -->
+    <string name="search_letters_latin" translatable="false">abc</string>
+    <string name="search_letters_arabic" translatable="false">أبت</string>
+    <string name="search_to_latin" translatable="false">EN</string>
+    <string name="search_to_arabic" translatable="false">ع</string>
+    <string name="search_to_digits" translatable="false">123</string>
+    <string name="search_to_latin_desc">English letters</string>
+    <string name="search_to_arabic_desc">Arabic letters</string>
+    <string name="search_to_digits_desc">Numbers and signs</string>
+    <string name="hint_type">Type</string>
 </resources>

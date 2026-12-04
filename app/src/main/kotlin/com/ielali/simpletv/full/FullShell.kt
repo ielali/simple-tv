@@ -89,6 +89,8 @@ fun FullShell(
     hiddenShown: Boolean = false,
     /** Live TV's content (slice 4); null shows the "later" message as the other tabs do. */
     live: (@Composable () -> Unit)? = null,
+    /** Search's content (M4); null shows the "later" message. */
+    search: (@Composable () -> Unit)? = null,
     /** Drawn over everything: My channels' options and reorder list (M4). */
     overlay: (@Composable () -> Unit)? = null,
 ) {
@@ -101,6 +103,7 @@ fun FullShell(
                     when (state.tab) {
                         Tab.SETTINGS -> SettingsContent(state, settingsItems, hiddenShown, onSettingsItem)
                         Tab.LIVE -> live?.invoke() ?: Soon()
+                        Tab.SEARCH -> search?.invoke() ?: Soon()
                         else -> Soon()
                     }
                 }
