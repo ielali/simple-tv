@@ -78,18 +78,20 @@ private fun minutesSeconds(ms: Long): String {
 }
 
 /**
- * The leave-PIN band along the bottom (S6): number keys then OK. It shows how many digits are typed,
- * never which, and never says what the PIN unlocks.
+ * The leave-PIN band along the bottom (S6): number keys, or the pad's keys with the arrows (ADR-039),
+ * then OK. It shows how many digits are typed, never which, and never says what the PIN unlocks.
  */
 @Composable
 fun LeaveBandView(band: com.ielali.simpletv.tv.LeaveBand) {
     val now = ticking()
     val locked = band.lockedUntil?.takeIf { it > now }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        Column(
-            Modifier.fillMaxWidth().heightIn(min = 176.dp).background(BandBg).padding(horizontal = 48.dp, vertical = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        Row(
+            Modifier.fillMaxWidth().background(BandBg).padding(horizontal = 48.dp, vertical = 22.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(32.dp),
         ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val title = when {
                     locked != null -> R.string.simple_pin_locked
@@ -109,6 +111,39 @@ fun LeaveBandView(band: com.ielali.simpletv.tv.LeaveBand) {
                 else -> stringResource(R.string.simple_pin_hint)
             }
             Text(hint, color = BandDim, fontSize = 32.sp)
+        }
+        LeavePad(band.focus, dimmed = locked != null)
+        }
+    }
+}
+
+/** The band's number pad: 1–9, Delete, 0, OK, left to right in every language (handover section 6). */
+@Composable
+private fun LeavePad(focus: Int, dimmed: Boolean) {
+    val labels = com.ielali.simpletv.tv.PinPad.KEYS.mapIndexed { i, k ->
+        when (i) {
+            com.ielali.simpletv.tv.PinPad.DELETE -> stringResource(R.string.pin_delete)
+            com.ielali.simpletv.tv.PinPad.OK -> stringResource(R.string.hint_ok)
+            else -> k
+        }
+    }
+    androidx.compose.runtime.CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            labels.chunked(com.ielali.simpletv.tv.PinPad.COLUMNS).forEachIndexed { r, row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEachIndexed { c, label ->
+                        val on = !dimmed && r * com.ielali.simpletv.tv.PinPad.COLUMNS + c == focus
+                        Box(
+                            Modifier.width(132.dp).height(60.dp)
+                                .background(if (on) BandFg else BarTrack, RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(label, color = if (on) Ink else if (dimmed) BandDim.copy(alpha = 0.5f) else BandFg,
+                                fontSize = 32.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                }
+            }
         }
     }
 }

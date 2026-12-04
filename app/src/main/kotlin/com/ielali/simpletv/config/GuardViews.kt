@@ -19,7 +19,7 @@ object GuardViews {
         val atMillis: Long, val keyCode: Int, val name: String, val source: String, val action: String,
         val needed: Boolean, val blockedByDefault: Boolean, val blocked: Boolean, val blockable: Boolean,
         val returnsHome: Boolean,
-        /** "list", "previous" or "" (ButtonRoles), and whether the button may be given a job. */
+        /** "list", "previous", "menu" or "" (ButtonRoles), and whether the button may be given a job. */
         val role: String = "",
         val assignable: Boolean = false,
     )
@@ -35,9 +35,10 @@ object GuardViews {
                 blocked = guarded && it.keyCode in extra,
                 blockable = guarded && HomeGuardPolicy.isBlockable(it.keyCode),
                 returnsHome = guarded && it.keyCode in GuardKeys.GO_HOME,
-                role = when (ButtonRoles.roleOf(it.keyCode, s.listButtons, s.previousButtons)) {
+                role = when (ButtonRoles.roleOf(it.keyCode, s.listButtons, s.previousButtons, s.menuButtons)) {
                     ButtonRoles.Role.CHANNEL_LIST -> "list"
                     ButtonRoles.Role.PREVIOUS_CHANNEL -> "previous"
+                    ButtonRoles.Role.MENU -> "menu"
                     null -> ""
                 },
                 assignable = ButtonRoles.assignable(it.keyCode),

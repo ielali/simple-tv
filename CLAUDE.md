@@ -62,9 +62,9 @@ S4. **Never blank.** A missing number lands on the nearest real channel. An empt
     the config URL in large text.
 S5. **Text on the TV is huge.** Banner number 96sp, names 48sp, hints 32sp minimum. Light text on
     dark, no thin weights.
-S6. **Leaving Simple mode needs the household** (from M3). Only from the web page, or by holding MENU
-    for 5 s and typing the PIN with the number keys, also over YouTube. With no PIN set, the hold-MENU
-    route is off. Nothing a viewer can stumble into leaves Simple mode; entering Simple mode needs no
+S6. **Leaving Simple mode needs the household** (from M3). Only from the web page, or by holding OK
+    (or MENU, or a button the page made Menu) for 4 s and typing the PIN with the number keys, also
+    over YouTube (ADR-039). With no PIN set, the hold route is off. Nothing a viewer can stumble into leaves Simple mode; entering Simple mode needs no
     PIN, and turns the web server back on.
 S7. **The home guard runs only in Simple mode and only in the `sideload` build** (from M1). The `play`
     build has no accessibility service; there Simple mode relies on Telly being the home app (ADR-033).
@@ -109,7 +109,7 @@ shared/                   Kotlin Multiplatform core for Android, iOS and tvOS (A
                           pull parser: AndroidXmlPull wraps Android's; none on Apple yet),
                           data/GuidePlan (the guide's window, limited-guide rule, now/next choice),
                           data/TvMode (Simple or Full, ModeSwitcher: what a switch moves, ADR-033),
-                          tv/LeaveSimple (hold MENU and the PIN to leave Simple mode, S6),
+                          tv/LeaveSimple (hold OK or MENU and the PIN to leave Simple mode, S6),
                           tv/ShellController (Full mode's tab row, Settings, TV mode dialog, BACK),
                           tv/LiveController (Live TV: Home, Sources, Categories, paging, focus),
                           tv/PlaybackController (Full mode's full screen: up/down, numbers,

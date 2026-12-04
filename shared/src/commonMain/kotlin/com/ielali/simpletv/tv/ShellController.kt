@@ -63,6 +63,9 @@ class ShellController(
      * and holding BACK cannot run all the way out of Telly.
      */
     fun onKey(key: RemoteKey?, rtl: Boolean, repeat: Boolean = false): ShellResult {
+        // Another key while OK is down (BACK closing the PIN pad...): that OK's release does nothing,
+        // so it cannot act on whatever screen the other key opened.
+        if (okDown && !okActed && key != RemoteKey.OK) okActed = true
         var s = _state.value
         // The PIN pad has every key while it is open: number keys type, and tune nothing (ADR-036).
         if (pad != null && pad.isOpen) return ShellResult(pad.onKey(key, repeat))
@@ -198,12 +201,66 @@ class ShellController(
         }
     }
 
+    /** OK is down and has not acted yet, or has (a long press). */
+    private var okDown = false
+    private var okActed = false
+
+    /**
+     * OK pressed (ADR-039). Full mode's OK acts on release, so that holding it can mean MENU on remotes
+     * without one, like the Kogan's: [onOkHeld] at the platform's long press, [onOkUp] on release.
+     */
+    fun onOkDown(): Boolean {
+        // While the filter's field is open OK is the field's and the system keyboard's.
+        if (live?.editingFilter == true && _state.value.tab == Tab.LIVE && _state.value.focus == ShellFocus.CONTENT) {
+            okDown = false
+            return false
+        }
+        okDown = true
+        okActed = false
+        return true
+    }
+
+    /** The platform cancelled the press (focus left the window mid-press): its release does nothing. */
+    fun onOkCancel(): Boolean { val had = okDown; okDown = false; return had }
+
+    /**
+     * OK held past the long-press time: a channel's options where MENU opens them, else plain OK, once.
+     * Later repeats are swallowed, so holding OK cannot pass the Simple confirmation.
+     */
+    fun onOkHeld(rtl: Boolean): ShellResult {
+        if (!okDown) return NOT_HANDLED
+        if (okActed) return HANDLED
+        okActed = true
+        if (openOptionsByHold()) return HANDLED
+        return onKey(RemoteKey.OK, rtl)
+    }
+
+    /** OK let go: OK, unless the hold already acted. */
+    fun onOkUp(rtl: Boolean): ShellResult {
+        if (!okDown) return NOT_HANDLED
+        okDown = false
+        if (okActed) return HANDLED
+        okActed = true
+        return onKey(RemoteKey.OK, rtl)
+    }
+
+    /** MENU where Live TV's content would open a channel's options; whether they opened. */
+    private fun openOptionsByHold(): Boolean {
+        val s = _state.value
+        if (live == null || pad?.isOpen == true || fromSearch || live.player.state.value != null) return false
+        if (s.modeDialog != null || s.tab != Tab.LIVE || s.focus != ShellFocus.CONTENT) return false
+        val edit = live.editor.state.value
+        if (edit.options != null || edit.reorder != null) return false
+        live.onKey(RemoteKey.MENU, rtl = false)
+        return live.editor.state.value.options != null
+    }
+
     /** Whether [key] is one the shell would take, without acting on it (for a held key's repeats). */
     private fun onKeyDryRun(key: RemoteKey, s: ShellState): Boolean =
         s.modeDialog != null || key in setOf(RemoteKey.OK, RemoteKey.BACK, RemoteKey.ESCAPE)
 
     /** Full mode opens again (after Simple mode): on Live TV, the tab row focused, no dialog. */
-    fun reset() { _state.value = ShellState(); fromSearch = false; pad?.close(); live?.reset(); search?.reset() }
+    fun reset() { _state.value = ShellState(); fromSearch = false; okDown = false; pad?.close(); live?.reset(); search?.reset() }
 
     /** The switch to Simple did not save: the dialog comes back on Simple, saying so. */
     fun switchFailed() {

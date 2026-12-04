@@ -45,6 +45,7 @@ import com.ielali.simpletv.tv.LocaleSupport
 import com.ielali.simpletv.tv.PlayerScreen
 import com.ielali.simpletv.tv.RemoteKey
 import com.ielali.simpletv.tv.RemoteKeys
+import com.ielali.simpletv.tv.ScreenKeys
 import com.ielali.simpletv.tv.TvViewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -208,8 +209,17 @@ class MainActivity : ComponentActivity() {
             // mode's screen stays.
             val code = app().pinAuth.code.value
             if (code != null && code.expiresAt > System.currentTimeMillis() && key != null) {
+                // An OK pressed before the code appeared must not act once it is gone.
+                shellVm.shell.onOkCancel()
                 if (event.action == KeyEvent.ACTION_UP && (key == RemoteKey.OK || key == RemoteKey.BACK)) app().pinAuth.dismissCode()
                 return true
+            }
+            // The page's Remote buttons card finds a spare button in Full mode too; never while the PIN
+            // pad is open (what is typed there is the PIN).
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && shellVm.pad.state.value == null) {
+                KeyLog.shared.record(
+                    KeyLogEntry(System.currentTimeMillis(), event.keyCode, KeyEvent.keyCodeToString(event.keyCode), "app", "HANDLED")
+                )
             }
             return fullKey(key, event)
         }
@@ -223,22 +233,48 @@ class MainActivity : ComponentActivity() {
                 )
             )
         }
+        // Every release ends the hold its button started, even if its job changed mid-press and the
+        // screen no longer keeps it.
+        if (event.action == KeyEvent.ACTION_UP) vm.onKeyUp(event.keyCode, if (event.isCanceled) 0L else event.eventTime - event.downTime)
         if (!vm.handles(key, event.keyCode)) return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN) {
             if (event.repeatCount == 0) vm.onKeyDown(key, event.keyCode) else vm.onKeyRepeat(key)
-        } else if (event.action == KeyEvent.ACTION_UP) {
-            vm.onKeyUp(key, event.eventTime - event.downTime)
         }
         return true
     }
 
     /** Full mode: every key the shell has a use for is its; the rest (volume, power...) are the system's. */
-    private fun fullKey(key: RemoteKey?, event: KeyEvent): Boolean {
+    private fun fullKey(named: RemoteKey?, event: KeyEvent): Boolean {
+        // A caregiver's Menu button is MENU here too, for remotes without one (ADR-039).
+        val key = ScreenKeys.named(named, vm.controller.roleOf(event.keyCode))
+        // OK acts on release, so a long press can open a channel's options (ADR-039).
+        if (key == RemoteKey.OK) fullOk(event)?.let { return it }
         if (event.action == KeyEvent.ACTION_UP) return shellKeys.remove(event.keyCode) || super.dispatchKeyEvent(event)
         if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
         val r = shellVm.shell.onKey(key, rightToLeft(), repeat = event.repeatCount > 0)
         if (!r.handled) return super.dispatchKeyEvent(event)
         shellKeys += event.keyCode
+        act(r.action)
+        return true
+    }
+
+    /**
+     * Full mode's OK: nothing on the press, options on Android's long press, OK on release. Null when
+     * the shell did not take it (a release whose press was Simple mode's), for [fullKey] to carry on.
+     */
+    private fun fullOk(event: KeyEvent): Boolean? {
+        val shell = shellVm.shell
+        val r = when {
+            // Not while the filter's field has the keys: OK is the system keyboard's and the field's.
+            event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 -> return if (shell.onOkDown()) true else null
+            // A cancelled release: dropped if the shell had the press, else the field's (the filter).
+            event.action == KeyEvent.ACTION_UP && event.isCanceled -> return if (shell.onOkCancel()) true else null
+            // Android's first repeat comes at its long-press time (and carries FLAG_LONG_PRESS).
+            event.action == KeyEvent.ACTION_DOWN -> shell.onOkHeld(rightToLeft())
+            event.action == KeyEvent.ACTION_UP -> shell.onOkUp(rightToLeft())
+            else -> return null
+        }
+        if (!r.handled) return null
         act(r.action)
         return true
     }

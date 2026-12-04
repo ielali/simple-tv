@@ -111,6 +111,8 @@ class RemoteKeysEquivalenceTest {
         when (role) {
             ButtonRoles.Role.CHANNEL_LIST -> return ScreenKeys.KeyDown.ToggleList
             ButtonRoles.Role.PREVIOUS_CHANNEL -> return ScreenKeys.KeyDown.PreviousChannel
+            // Newer than this code (ADR-039); the settings compared here never give a button that job.
+            ButtonRoles.Role.MENU -> error("no Menu buttons before ADR-039")
             null -> Unit
         }
         if (listOpen) {

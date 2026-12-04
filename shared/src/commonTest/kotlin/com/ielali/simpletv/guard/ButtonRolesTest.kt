@@ -66,4 +66,24 @@ class ButtonRolesTest {
         assertEquals(ButtonRoles.Role.CHANNEL_LIST, ButtonRoles.roleOf(Keys.FEATURED_APP_1, ButtonRoles.DEFAULT_LIST, emptyList()), "the Kogan remote's Live TV button")
         assertNull(ButtonRoles.roleOf(Keys.INFO, ButtonRoles.DEFAULT_LIST, emptyList()))
     }
+
+    @Test
+    fun `a spare button can be Menu - list first then previous then menu - one job each`() {
+        val a = ButtonRoles.sanitize(
+            list = listOf(Keys.TV),
+            previous = listOf(Keys.BOOKMARK),
+            blocked = listOf(Keys.PROG_BLUE, 1000),
+            menu = listOf(Keys.TV, Keys.BOOKMARK, Keys.PROG_BLUE, Keys.MENU, Keys.DPAD_CENTER),
+        )
+        assertEquals(listOf(Keys.TV), a.list)
+        assertEquals(listOf(Keys.BOOKMARK), a.previous)
+        assertEquals(listOf(Keys.PROG_BLUE), a.menu)
+        assertEquals(listOf(1000), a.blocked)
+    }
+
+    @Test
+    fun `a Menu button has the MENU role`() {
+        assertEquals(ButtonRoles.Role.MENU, ButtonRoles.roleOf(Keys.PROG_BLUE, emptyList(), emptyList(), listOf(Keys.PROG_BLUE)))
+        assertNull(ButtonRoles.roleOf(Keys.PROG_BLUE, emptyList(), emptyList(), emptyList()))
+    }
 }

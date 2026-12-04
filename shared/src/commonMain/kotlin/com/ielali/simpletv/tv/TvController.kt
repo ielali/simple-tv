@@ -177,7 +177,7 @@ class TvController(
      * as settings.json stores buttons that way (ButtonRoles).
      */
     fun roleOf(keyCode: Int): ButtonRoles.Role? =
-        settings.value.let { ButtonRoles.roleOf(keyCode, it.listButtons, it.previousButtons) }
+        settings.value.let { ButtonRoles.roleOf(keyCode, it.listButtons, it.previousButtons, it.menuButtons) }
 
     fun isListOpen(): Boolean = _listIndex.value != null
 

@@ -183,6 +183,12 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Later
 
+- Play build: switching to Full from the page while a channel plays in the YouTube app may leave
+  YouTube in front, since without the guard Android can refuse to bring a background app forward
+  (found in ADR-039's review). The sideload build's guard asks first, before it goes off.
+- MENU (or a Menu button) with the channel list open on a channel that lives in the YouTube app:
+  closing the list sends that channel back to YouTube while the settings card opens behind it, so
+  the card is not seen. Older than ADR-039 for MENU itself (found in its review).
 - The page's address on the TV shows the placeholder `<tv-ip-address>` untranslated when the TV has
   no network (Simple mode's screens and Full mode's PIN panels share the helper). Say "No network"
   in the TV's language instead (found in the M4 slice 3 review).
@@ -285,6 +291,9 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Done
 
+- Remotes without MENU, found on the Kogan (ADR-039): holding OK for 4 s opens the leave-PIN band
+  (MENU too, now 4 s); in Full mode a long OK press opens a channel's options; the page's Remote
+  buttons card can make a spare button Menu, in both modes.
 - M4 My channels on the TV, Search, parental hiding (#7, ADR-036, ADR-038): MENU on a channel to
   add, move or remove it in My channels, the hero's Watch and Add, YouTube links added as YouTube
   (#46); adult categories hidden by one name rule for the TV and the page, which can show or hide

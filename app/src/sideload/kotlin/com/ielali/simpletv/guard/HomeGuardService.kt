@@ -181,6 +181,7 @@ class HomeGuardService : AccessibilityService() {
             allowedExternalPackages = GuardState.allowedExternalPackages,
             listKeys = s.listButtons.toSet(),
             previousKeys = s.previousButtons.toSet(),
+            menuKeys = s.menuButtons.toSet(),
         )
     }
 
@@ -344,16 +345,17 @@ class HomeGuardService : AccessibilityService() {
             HomeGuardPolicy.onKey(code, config(), now)
         }
         val firstDown = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
-        // A MENU hold over YouTube: Telly comes forward with the leave-PIN band when it reaches 5 s.
+        // An OK or MENU hold over YouTube: Telly comes forward with the leave-PIN band when it reaches 4 s.
         val leave = (application as SimpleTvApp).leave
-        if (HomeGuardPolicy.watchesMenuHold(code, config(), tv.isExternalFront(), now)) {
-            if (event.action == KeyEvent.ACTION_DOWN) leave.onMenuDown()
-            else if (event.action == KeyEvent.ACTION_UP) leave.onMenuUp(event.eventTime - event.downTime)
-        }
+        if (firstDown && HomeGuardPolicy.watchesMenuHold(code, config(), tv.isExternalFront(), now)) leave.onMenuDown(code)
+        // Every release ends the hold its button started, even if its job changed mid-press.
+        if (event.action == KeyEvent.ACTION_UP) leave.onMenuUp(if (event.isCanceled) 0L else event.eventTime - event.downTime, code)
         // While the leave-PIN band is up every key is the band's, on Telly's screen: no shortcut runs,
         // and nothing typed is kept in the key log (it would be the PIN).
         if (leave.isOpen) return false
-        if (firstDown) {
+        // Full mode logs its own presses, and never those typed into its PIN pad; a service Android
+        // left running there must not log them either.
+        if (firstDown && (application as SimpleTvApp).settings.current().mode == com.ielali.simpletv.data.TvMode.SIMPLE) {
             KeyLog.shared.record(
                 KeyLogEntry(System.currentTimeMillis(), code, KeyEvent.keyCodeToString(code), "guard", action.name)
             )

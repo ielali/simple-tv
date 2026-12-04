@@ -32,7 +32,7 @@
     <string name="settings_escape">To use the TV’s own settings, hold BACK for 5 seconds.</string>
     <!-- Simple mode: leaving it with the PIN (S6), and the one-time sign-in code (ADR-033, ADR-036) -->
     <string name="simple_pin_enter">Enter the PIN</string>
-    <string name="simple_pin_hint">Number keys, then OK. Press BACK to return to TV.</string>
+    <string name="simple_pin_hint">Number keys or arrows, then OK. Press BACK to return to TV.</string>
     <string name="simple_pin_wrong">Wrong PIN</string>
     <plurals name="simple_pin_tries">
         <item quantity="one">%1$d try left. Press BACK to return to TV.</item>
@@ -75,7 +75,7 @@
     <string name="live_badge">LIVE</string>
     <string name="browse_categories">Browse categories</string>
     <string name="my_channels_empty">My channels is empty</string>
-    <string name="my_channels_empty_hint">Browse a category, then press MENU on a channel to add it. Each channel you add gets the next free number.</string>
+    <string name="my_channels_empty_hint">Browse a category, then hold OK on a channel to add it. Each channel you add gets the next free number.</string>
     <string name="my_channels_add_slot">Add a channel</string>
     <!-- M4: Options, Mine-options, Mine-reorder and the hero's buttons -->
     <string name="options_title">Channel options</string>
@@ -87,7 +87,7 @@
     <string name="option_remove">Remove from My channels</string>
     <string name="reorder_moving">Moving %1$s. Numbers follow the order.</string>
     <string name="hint_move">Move</string>
-    <string name="hint_menu">MENU</string>
+    <string name="hint_menu">HOLD OK</string>
     <string name="hint_done">Done</string>
     <string name="choose_a_source">Choose a source</string>
     <string name="source_offline">Cannot reach server</string>

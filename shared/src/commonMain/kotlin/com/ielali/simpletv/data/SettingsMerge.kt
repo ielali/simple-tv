@@ -21,8 +21,13 @@ object SettingsMerge {
     }
 
     fun sanitize(settings: AppSettings): AppSettings {
-        val buttons = ButtonRoles.sanitize(settings.listButtons, settings.previousButtons, settings.guardBlockedKeys)
-        return sanitizeRest(settings.copy(listButtons = buttons.list, previousButtons = buttons.previous, guardBlockedKeys = buttons.blocked))
+        val buttons = ButtonRoles.sanitize(settings.listButtons, settings.previousButtons, settings.guardBlockedKeys, settings.menuButtons)
+        return sanitizeRest(
+            settings.copy(
+                listButtons = buttons.list, previousButtons = buttons.previous,
+                menuButtons = buttons.menu, guardBlockedKeys = buttons.blocked,
+            )
+        )
     }
 
     private fun sanitizeRest(settings: AppSettings): AppSettings = settings.copy(

@@ -290,6 +290,10 @@ class LiveController(
         _state.update { LiveState(mine = it.mine, playing = it.playing) }
     }
 
+    /** The filter's field is open on Categories: the system keyboard and the field have the keys. */
+    val editingFilter: Boolean
+        get() = _state.value.browse?.editingFilter == true && _state.value.screen == LiveScreen.CATEGORIES
+
     fun onKey(key: RemoteKey?, rtl: Boolean, repeat: Boolean = false): LiveResult {
         if (key == null) return NOT_HANDLED
         // While the filter's field is open the system keyboard and the field have every key, held or
