@@ -171,6 +171,76 @@ class TvControllerTest {
     }
 
     @Test
+    fun `a guard reopen before the wake is heard counts as reopened`() = runTest {
+        val r = rig(last = 2)
+        r.controller.onAppVisible(true); r.controller.onAppVisible(false)
+        advanceTimeBy(10_000)
+        r.controller.onSleep()
+        advanceTimeBy(60_000)
+        r.controller.onAppVisible(true) // the guard brought Telly forward before SCREEN_ON arrived
+        r.controller.onAppVisible(false)
+        r.controller.onWake()
+        advanceTimeBy(5000)
+        assertEquals(listOf(2, 2), r.launcher.opened)
+    }
+
+    @Test
+    fun `a late guard return after the wake reopen still reopens the channel`() = runTest {
+        val r = rig(last = 2)
+        r.controller.onAppVisible(true); r.controller.onAppVisible(false)
+        advanceTimeBy(10_000)
+        r.controller.onSleep()
+        advanceTimeBy(60_000)
+        r.controller.onWake()
+        advanceTimeBy(3001)
+        assertEquals(listOf(2, 2), r.launcher.opened)
+        advanceTimeBy(1500)
+        r.controller.onAppVisible(true) // the stock home showed late and the guard brought Telly forward
+        assertEquals(listOf(2, 2, 2), r.launcher.opened, "Telly is not left waiting for YouTube")
+    }
+
+    @Test
+    fun `waking leaves the TV alone while the guard is paused`() = runTest {
+        val r = rig(last = 2)
+        r.controller.reopensOnWake = { false }
+        r.controller.onAppVisible(true); r.controller.onAppVisible(false)
+        advanceTimeBy(10_000)
+        r.controller.onSleep()
+        advanceTimeBy(60_000)
+        r.controller.onWake()
+        advanceTimeBy(5000)
+        assertEquals(listOf(2), r.launcher.opened)
+    }
+
+    @Test
+    fun `what changes while the wake settles is honoured`() = runTest {
+        val r = rig(last = 2)
+        r.controller.onAppVisible(true); r.controller.onAppVisible(false)
+        advanceTimeBy(10_000)
+        r.controller.onSleep()
+        advanceTimeBy(60_000)
+        r.controller.onWake()
+        advanceTimeBy(1000)
+        r.settings.value = r.settings.value.copy(mode = com.ielali.simpletv.data.TvMode.FULL)
+        runCurrent()
+        advanceTimeBy(5000)
+        assertEquals(listOf(2), r.launcher.opened, "switched to Full mode before it fired")
+
+        r.settings.value = r.settings.value.copy(mode = com.ielali.simpletv.data.TvMode.SIMPLE)
+        runCurrent()
+        r.controller.onSleep()
+        advanceTimeBy(60_000)
+        r.controller.onWake()
+        advanceTimeBy(1000)
+        r.controller.onSleep() // the TV went back off before the wake settled
+        advanceTimeBy(5000)
+        assertEquals(listOf(2), r.launcher.opened)
+        r.controller.onWake() // and a wake that does settle still reopens
+        advanceTimeBy(3001)
+        assertEquals(listOf(2, 2), r.launcher.opened)
+    }
+
+    @Test
     fun `waking leaves Telly's own screen and other channels alone`() = runTest {
         val r = rig(last = 1)
         r.controller.onAppVisible(true); r.controller.onAppVisible(false)

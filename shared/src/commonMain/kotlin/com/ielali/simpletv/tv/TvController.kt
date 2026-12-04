@@ -271,22 +271,36 @@ class TvController(
     }
 
     private var wakeJob: Job? = null
+    private var sleptAt: Long? = null
+
+    /** False while the household has paused the guard: whatever is in front is theirs, so a wake leaves it. */
+    var reopensOnWake: () -> Boolean = { true }
+
+    /** The TV's screen turned off: any channel opened after this counts as reopened for [onWake]. */
+    fun onSleep() {
+        wakeJob?.cancel()
+        sleptAt = clock()
+    }
 
     /**
      * The TV woke up (screen on). Usually the stock home flashes and the guard brings Telly forward,
      * which reopens a YouTube channel ([onAppVisible]). But a TV woken over HDMI can go straight back
      * to the YouTube app, whose live video stalls where it was paused: if nothing has reopened the
-     * channel once the wake settles and YouTube is still in front, tune it again.
+     * channel since the screen went off, and YouTube is still in front once the wake settles, tune it
+     * again. This open does not start [onAppVisible]'s grace, so a guard that brings Telly forward
+     * later still gets the channel reopened rather than a waiting screen.
      */
     fun onWake() {
         wakeJob?.cancel()
-        val wokeAt = clock()
+        val since = sleptAt ?: clock()
         wakeJob = scope.launch {
             delay(wakeSettleMs)
             val ch = _current.value ?: return@launch
             val last = lastExternalOpen
-            if (last != null && last >= wokeAt) return@launch // Telly already reopened it
-            if (isExternalFront() && _listIndex.value == null && !holdsScreen()) openExternal(ch)
+            if (last != null && last >= since) return@launch // the guard or the viewer already reopened it
+            if (isExternalFront() && _listIndex.value == null && !holdsScreen() && reopensOnWake()) {
+                openExternal(ch, startsGrace = false)
+            }
         }
     }
 
@@ -323,9 +337,9 @@ class TvController(
         showBanner()
     }
 
-    private fun openExternal(channel: Channel) {
+    private fun openExternal(channel: Channel, startsGrace: Boolean = true) {
         handOff.allowedExternalPackages = YOUTUBE_PACKAGES
-        lastExternalOpen = clock()
+        if (startsGrace) lastExternalOpen = clock()
         handOff.externalLaunchedAt = clock()
         if (!launcher.open(channel)) {
             _externalUnavailable.value = true // the screen falls back to the embedded player
