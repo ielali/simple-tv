@@ -128,7 +128,7 @@
     <string name="settings_hidden">Hidden categories</string>
     <string name="hidden_state_hidden">Hidden</string>
     <string name="hidden_state_shown">Shown for now</string>
-    <string name="hidden_desc">Categories for adults, and any hidden on the web page, are left out of Live TV. The PIN shows them until Telly closes or the TV sleeps.</string>
+    <string name="hidden_desc">Some categories are hidden on this TV. The PIN shows them until Telly closes or the TV sleeps.</string>
     <string name="hidden_desc_shown">Hidden categories are shown until Telly closes or the TV sleeps. Press OK to hide them again now.</string>
     <string name="hidden_show">Show with the PIN</string>
     <string name="hidden_hide">Hide them again</string>

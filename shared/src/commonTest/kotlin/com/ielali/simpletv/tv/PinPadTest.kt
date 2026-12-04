@@ -110,14 +110,99 @@ class PinPadTest {
         assertEquals(listOf("123456"), r.lock.tried)
     }
 
-    @Test fun `a wrong PIN says the tries left and empties the slots`() = runTest {
+    @Test fun `a wrong PIN says the tries left, empties the slots and lands on 5`() = runTest {
         val r = rig()
         r.pad.open()
         r.pad.type("1111"); r.pad.press(PinPad.OK); runCurrent()
         val s = r.pad.state.value!!
         assertEquals(4, s.triesLeft)
         assertEquals(0, s.digits)
+        assertEquals(PinPad.FIVE, s.focus)
         assertEquals(0, r.unlocked)
+    }
+
+    @Test fun `while locked focus stays on Forgot PIN`() = runTest {
+        val r = rig()
+        r.lock.until = testScheduler.currentTime + 300_000
+        r.pad.open()
+        for (k in listOf(RemoteKey.UP, RemoteKey.LEFT, RemoteKey.RIGHT, RemoteKey.DOWN)) {
+            r.pad.onKey(k)
+            assertEquals(PinPad.FORGOT, r.pad.state.value!!.focus, "$k")
+        }
+    }
+
+    @Test fun `a lock that starts on the page while the pad is open holds at the next key`() = runTest {
+        val r = rig()
+        r.pad.open()
+        r.pad.type("24")
+        r.lock.until = testScheduler.currentTime + 300_000
+        r.pad.type("68")
+        val s = r.pad.state.value!!
+        assertTrue(s.locked(testScheduler.currentTime))
+        assertEquals(0, s.digits)
+        assertEquals(PinPad.FORGOT, s.focus)
+        r.pad.press(PinPad.OK); runCurrent()
+        assertTrue(r.lock.tried.isEmpty())
+    }
+
+    @Test fun `a lock the page clears (a new PIN) lets the pad type at once`() = runTest {
+        val r = rig()
+        r.lock.until = testScheduler.currentTime + 300_000
+        r.pad.open()
+        r.lock.until = 0
+        r.lock.pin = "1357"
+        r.pad.type("1357"); r.pad.press(PinPad.OK); runCurrent()
+        assertEquals(listOf("1357"), r.lock.tried)
+        assertEquals(1, r.unlocked)
+    }
+
+    @Test fun `a right PIN checked after the pad closed shows nothing`() = runTest {
+        val lock = Lock { testScheduler.currentTime }
+        var unlocked = 0
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val pad = PinPad(backgroundScope, { testScheduler.currentTime }, { true }, { 0L }, verify = { gate.await(); lock.check(it) }, onUnlock = { unlocked++ })
+        pad.open()
+        pad.type("2468"); pad.press(PinPad.OK); runCurrent()
+        pad.onKey(RemoteKey.BACK)
+        gate.complete(Unit); runCurrent()
+        assertEquals(0, unlocked)
+        assertNull(pad.state.value)
+    }
+
+    @Test fun `typing waits while a try is checked, so the slots always match what is sent`() = runTest {
+        val lock = Lock { testScheduler.currentTime }
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val pad = PinPad(backgroundScope, { testScheduler.currentTime }, { true }, { 0L }, verify = { gate.await(); lock.check(it) }, onUnlock = {})
+        pad.open()
+        pad.type("1111"); pad.press(PinPad.OK); runCurrent()
+        pad.type("12")
+        assertEquals(0, pad.state.value!!.digits)
+        gate.complete(Unit); runCurrent()
+        pad.type("2468"); pad.press(PinPad.OK); runCurrent()
+        assertEquals(listOf("1111", "2468"), lock.tried)
+    }
+
+    @Test fun `back from Forgot PIN reads the page again`() = runTest {
+        val r = rig()
+        r.lock.until = testScheduler.currentTime + 300_000
+        r.pad.open()
+        r.pad.press(PinPad.FORGOT)
+        r.lock.until = 0
+        r.pad.onKey(RemoteKey.BACK)
+        assertFalse(r.pad.state.value!!.locked(testScheduler.currentTime))
+        r.pad.press(PinPad.FORGOT)
+        r.lock.pin = null
+        r.pad.back()
+        assertEquals(PadPanel.NO_PIN, r.pad.state.value!!.panel)
+        r.pad.back()
+        assertNull(r.pad.state.value)
+    }
+
+    @Test fun `keys Telly has no name for go on to the system`() = runTest {
+        val r = rig()
+        r.pad.open()
+        assertFalse(r.pad.onKey(null))
+        assertFalse(r.pad.onKey(null, repeat = true))
     }
 
     @Test fun `the fifth wrong try locks the pad and focus goes to Forgot PIN`() = runTest {

@@ -145,7 +145,7 @@ class MainActivity : ComponentActivity() {
                     },
                     overlay = {
                         MineEditView(editState, choose = shellVm.live.editor::chooseAt)
-                        padState?.let { PinPadView(it, address = NetworkAddress.configUrl(app.page), press = shellVm.pad::press) }
+                        padState?.let { PinPadView(it, address = { NetworkAddress.configUrl(app.page) }, press = shellVm.pad::press, back = shellVm.pad::back) }
                     },
                 )
                 if (player == null && digits.isNotEmpty()) {

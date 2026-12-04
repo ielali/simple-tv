@@ -248,11 +248,19 @@ class SimpleTvApp : Application() {
                 }
         }
         // Hidden categories hide again when the TV's screen turns off (ADR-036) and when Simple mode starts.
-        registerReceiver(object : android.content.BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) { reveal.hide() }
-        }, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF))
+        androidx.core.content.ContextCompat.registerReceiver(
+            this,
+            object : android.content.BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) { reveal.hide() }
+            },
+            android.content.IntentFilter(Intent.ACTION_SCREEN_OFF),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         appScope.launch {
             settings.settings.map { it.mode }.distinctUntilChanged().collect { if (it == com.ielali.simpletv.data.TvMode.SIMPLE) reveal.hide() }
+        }
+        appScope.launch {
+            secrets.secrets.map { it.pin }.distinctUntilChanged().drop(1).collect { reveal.pinChanged() }
         }
         loader = ProviderLoader(HttpFetcher())
         val db = openTellyDatabase(this)

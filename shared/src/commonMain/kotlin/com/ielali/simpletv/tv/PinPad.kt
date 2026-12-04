@@ -50,10 +50,14 @@ class PinPad(
 
     private var entered = ""
     private var checking = false
+    /** Counts the pad's openings: a check that lands after the pad closed (or opened again) is dropped. */
+    private var session = 0
 
     val isOpen: Boolean get() = _state.value != null
 
     fun open() {
+        session++
+        checking = false
         entered = ""
         if (!pinSet()) { _state.value = PinPadState(panel = PadPanel.NO_PIN); return }
         val until = lockedUntil().takeIf { it > clock() }
@@ -61,18 +65,22 @@ class PinPad(
     }
 
     fun close() {
+        session++
+        checking = false
         entered = ""
         _state.value = null
     }
 
     /** Every key while open is the pad's (true); [repeat]: a held key, of which only the arrows act. */
     fun onKey(key: RemoteKey?, repeat: Boolean = false): Boolean {
+        if (_state.value == null) return false
+        // Keys Telly has no name for (volume, mute, power) go on to the system (A1).
+        if (key == null) return false
+        syncLock()
         val s = _state.value ?: return false
         if (repeat && key !in ARROWS) return true
         if (s.panel != PadPanel.PAD) {
-            if (key == RemoteKey.BACK || key == RemoteKey.ESCAPE || key == RemoteKey.OK) {
-                if (s.panel == PadPanel.FORGOT) _state.value = s.copy(panel = PadPanel.PAD) else close()
-            }
+            if (key == RemoteKey.BACK || key == RemoteKey.ESCAPE || key == RemoteKey.OK) back()
             return true
         }
         key?.digit?.let { type(it); return true }
@@ -88,13 +96,27 @@ class PinPad(
         return true
     }
 
+    /**
+     * Back from Forgot PIN? to the pad, as the page has things now (a PIN removed, a lock cleared);
+     * from the no-PIN panel, closed. Also a tap on the panel's BACK hint.
+     */
+    fun back() {
+        val s = _state.value ?: return
+        when {
+            s.panel == PadPanel.PAD -> close()
+            s.panel == PadPanel.NO_PIN -> close()
+            !pinSet() -> _state.value = PinPadState(panel = PadPanel.NO_PIN)
+            else -> { _state.value = s.copy(panel = PadPanel.PAD); syncLock() }
+        }
+    }
+
     /** A key of the pad pressed: OK on it, or a tap. */
     fun press(i: Int) {
         val s = _state.value ?: return
         if (s.panel != PadPanel.PAD) return
         _state.value = s.copy(focus = i.coerceIn(0, FORGOT))
         when (i) {
-            DELETE -> if (entered.isNotEmpty() && !lockedNow()) {
+            DELETE -> if (entered.isNotEmpty() && !checking && !lockedNow()) {
                 entered = entered.dropLast(1)
                 _state.value = _state.value?.copy(digits = entered.length)
             }
@@ -104,9 +126,25 @@ class PinPad(
         }
     }
 
+    /**
+     * The lock as the page's sign-in has it now: one that started on the page while the pad was open
+     * holds here too, and one a PIN change cleared lets the new PIN be typed at once.
+     */
+    private fun syncLock() {
+        val s = _state.value ?: return
+        if (s.panel != PadPanel.PAD) return
+        val until = lockedUntil().takeIf { it > clock() }
+        if (until == s.lockedUntil) return
+        _state.value = when {
+            until != null -> s.copy(lockedUntil = until, triesLeft = null, digits = 0, focus = FORGOT).also { entered = "" }
+            else -> s.copy(lockedUntil = null)
+        }
+    }
+
     private fun type(d: Int) {
         val s = _state.value ?: return
-        if (lockedNow() || entered.length >= MAX_DIGITS) return
+        // While a try is checked the slots belong to it; typing waits for the answer.
+        if (checking || lockedNow() || entered.length >= MAX_DIGITS) return
         entered += d
         // A lock that has run out is over once typing starts; the tries left stay said until the next OK.
         _state.value = s.copy(digits = entered.length, lockedUntil = null)
@@ -126,21 +164,27 @@ class PinPad(
         entered = ""
         checking = true
         _state.value = _state.value?.copy(digits = 0)
+        val mine = session
         scope.launch {
             try {
-                when (val v = verify(attempt)) {
+                val v = verify(attempt)
+                // Closed (BACK, Telly leaving) while it was checked: the answer shows nothing.
+                if (mine != session) return@launch
+                when (v) {
                     PinVerdict.Ok -> { onUnlock(); close() }
-                    is PinVerdict.Wrong -> _state.value = _state.value?.copy(digits = 0, triesLeft = v.triesLeft, lockedUntil = null)
+                    // Board Pin-wrong: the slots empty and focus goes back to 5 for the next try.
+                    is PinVerdict.Wrong -> _state.value = _state.value?.copy(digits = 0, triesLeft = v.triesLeft, lockedUntil = null, focus = FIVE)
                     is PinVerdict.Locked -> _state.value = _state.value?.copy(digits = 0, triesLeft = null, lockedUntil = v.until, focus = FORGOT)
                     PinVerdict.NoPin -> if (isOpen) _state.value = PinPadState(panel = PadPanel.NO_PIN)
                 }
             } finally {
-                checking = false
+                if (mine == session) checking = false
             }
         }
     }
 
-    private fun moveTo(i: Int) { _state.value = _state.value?.copy(focus = i) }
+    /** While locked the grid is dimmed and does nothing, so focus stays on Forgot PIN?. */
+    private fun moveTo(i: Int) { if (!lockedNow()) _state.value = _state.value?.copy(focus = i) }
 
     private fun up(i: Int) = when {
         i == FORGOT -> ZERO

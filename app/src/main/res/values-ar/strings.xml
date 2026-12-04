@@ -138,7 +138,7 @@
     <string name="settings_hidden">الفئات المخفية</string>
     <string name="hidden_state_hidden">مخفية</string>
     <string name="hidden_state_shown">ظاهرة الآن</string>
-    <string name="hidden_desc">فئات البالغين، وأي فئات أُخفيت من صفحة الويب، لا تظهر في التلفاز المباشر. رمز PIN يُظهرها حتى يُغلق Telly أو ينام التلفاز.</string>
+    <string name="hidden_desc">بعض الفئات مخفية على هذا التلفاز. رمز PIN يُظهرها حتى يُغلق Telly أو ينام التلفاز.</string>
     <string name="hidden_desc_shown">الفئات المخفية ظاهرة حتى يُغلق Telly أو ينام التلفاز. اضغط موافق لإخفائها الآن.</string>
     <string name="hidden_show">إظهار برمز PIN</string>
     <string name="hidden_hide">إخفاؤها من جديد</string>

@@ -61,8 +61,54 @@ class ShellPinTest {
         r.shell.press(RemoteKey.OK)
         r.shell.press(RemoteKey.DIGIT_2)
         assertEquals(1, r.pad.state.value!!.digits)
+        // Past the tuner's wait: still nothing tuned.
+        testScheduler.advanceTimeBy(PlaybackController.DIGIT_TIMEOUT_MS * 2); runCurrent()
         assertEquals(Tab.SETTINGS, r.shell.state.value.tab)
         assertNull(r.live.player.state.value)
+        assertTrue(r.pad.isOpen)
+    }
+
+    @Test fun `a number typed just before the pad opens never tunes over it`() = runTest {
+        val r = rig()
+        repeat(Tab.entries.size) { r.shell.press(RemoteKey.RIGHT) }
+        r.shell.press(RemoteKey.DOWN)
+        r.live.player.digit(2)
+        r.shell.press(RemoteKey.DOWN, RemoteKey.OK)
+        assertTrue(r.pad.isOpen)
+        testScheduler.advanceTimeBy(PlaybackController.DIGIT_TIMEOUT_MS * 2); runCurrent()
+        assertNull(r.live.player.state.value)
+        assertTrue(r.pad.isOpen)
+    }
+
+    @Test fun `the right PIN shows the hidden category in Live TV, and hiding takes it away`() = runTest {
+        val reveal = HiddenReveal()
+        val data = object : LiveData {
+            override suspend fun mine() = emptyList<LiveChannel>()
+            override suspend fun sources() = listOf(LiveSource("p", SourceKind.SUBSCRIPTION, "Night", 6, 2, hidden = !reveal.shown.value))
+            override suspend fun categories(source: LiveSource) =
+                listOf(LiveCategory("Family", "Family", 3)) + if (reveal.shown.value) listOf(LiveCategory("Adults only", "Adults only", 3)) else emptyList()
+            override suspend fun channels(source: LiveSource, category: LiveCategory, filter: String, offset: Int, limit: Int) =
+                LivePage(3, offset, (1..3).map { LiveChannel("${category.id}$it", "${category.id} $it", providerId = "p", itemId = "${category.id}$it") })
+        }
+        val live = LiveController(backgroundScope, data)
+        live.refreshMine(); runCurrent()
+        val pad = PinPad(
+            backgroundScope, clock = { testScheduler.currentTime }, pinSet = { true }, lockedUntil = { 0L },
+            verify = { if (it == "2468") PinVerdict.Ok else PinVerdict.Wrong(4) }, onUnlock = reveal::show,
+        )
+        val shell = ShellController(live, pad, reveal)
+        // Into Live TV: the Browse card at the end of the empty My channels opens the lone source's categories.
+        shell.press(RemoteKey.DOWN, RemoteKey.OK); runCurrent()
+        assertEquals(listOf("Family"), live.state.value.browse!!.categories.map { it.id })
+        shell.openSettingsItem(SettingsItem.HIDDEN_CATEGORIES)
+        "2468".forEach { shell.press(RemoteKey.DIGITS[it - '0']) }
+        pad.press(PinPad.OK); runCurrent()
+        // As the app does on each change of the reveal (ShellViewModel).
+        live.refreshCategories(); runCurrent()
+        assertEquals(listOf("Family", "Adults only"), live.state.value.browse!!.categories.map { it.id })
+        reveal.pinChanged()
+        live.refreshCategories(); runCurrent()
+        assertEquals(listOf("Family"), live.state.value.browse!!.categories.map { it.id })
     }
 
     @Test fun `BACK closes the pad and leaves Settings where it was`() = runTest {

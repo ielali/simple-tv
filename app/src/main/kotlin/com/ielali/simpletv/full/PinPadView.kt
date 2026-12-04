@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -58,22 +58,23 @@ import kotlinx.coroutines.delay
 /**
  * The PIN pad (boards Pin, Pin-wrong, Pin-locked): six slots whatever the PIN's length, a 3×4 grid
  * that never mirrors, Forgot PIN? below it. Its other panels (Forgot PIN, no PIN yet) show the page's
- * address and QR code. Keys go to PinPad; [press] is a tap on a key.
+ * address and QR code ([address] is read only for them, off the pad's every key). Keys go to PinPad;
+ * [press] is a tap on a key, [back] a tap on a panel's BACK.
  */
 @Composable
-fun PinPadView(state: PinPadState, address: String, press: (Int) -> Unit) {
+fun PinPadView(state: PinPadState, address: () -> String, press: (Int) -> Unit, back: () -> Unit) {
     Box(Modifier.fillMaxSize().background(TellyColors.Scrim), contentAlignment = Alignment.Center) {
         when (state.panel) {
             PadPanel.PAD -> Pad(state, press)
-            PadPanel.FORGOT -> AddressPanel(R.string.pin_forgot_title, R.string.pin_forgot_body, address)
-            PadPanel.NO_PIN -> AddressPanel(R.string.pin_none_title, R.string.pin_none_body, address)
+            PadPanel.FORGOT -> AddressPanel(R.string.pin_forgot_title, R.string.pin_forgot_body, address, back)
+            PadPanel.NO_PIN -> AddressPanel(R.string.pin_none_title, R.string.pin_none_body, address, back)
         }
     }
 }
 
 @Composable
 private fun Pad(state: PinPadState, press: (Int) -> Unit) {
-    val now = ticking(state.lockedUntil != null)
+    val now = ticking(state.lockedUntil)
     val locked = state.locked(now)
     val failed = locked || state.triesLeft != null
     val title = stringResource(R.string.pin_title)
@@ -140,7 +141,7 @@ private fun PadKey(key: String, focused: Boolean, primary: Boolean, modifier: Mo
     val delete = stringResource(R.string.pin_delete)
     val ok = stringResource(R.string.hint_ok)
     Box(
-        modifier.height(50.dp).scale(if (focused) 1.06f else 1f).background(fill, RoundedCornerShape(16.dp))
+        modifier.heightIn(min = 50.dp).scale(if (focused) 1.06f else 1f).background(fill, RoundedCornerShape(16.dp))
             .semantics { role = Role.Button; onClick { onClick(); true }; if (key == "DEL") contentDescription = delete },
         contentAlignment = Alignment.Center,
     ) {
@@ -154,8 +155,9 @@ private fun PadKey(key: String, focused: Boolean, primary: Boolean, modifier: Mo
 
 /** Forgot PIN? and no PIN yet: the page's address and QR code, and what to do there. OK or BACK goes back. */
 @Composable
-private fun AddressPanel(title: Int, body: Int, address: String) {
+private fun AddressPanel(title: Int, body: Int, addressOf: () -> String, back: () -> Unit) {
     val t = stringResource(title)
+    val address = remember { addressOf() }
     Row(
         Modifier.width(720.dp).background(TellyColors.Dialog, RoundedCornerShape(24.dp))
             .border(1.dp, TellyColors.Line, RoundedCornerShape(24.dp)).padding(28.dp)
@@ -170,7 +172,7 @@ private fun AddressPanel(title: Int, body: Int, address: String) {
                 stringResource(R.string.pin_never_shown), color = TellyColors.Muted,
                 fontSize = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 18.sp else 16.sp,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            Row(Modifier.semantics { role = Role.Button; onClick { back(); true } }, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 KeyHint(stringResource(R.string.hint_back), stringResource(R.string.hint_close))
             }
         }
@@ -178,17 +180,18 @@ private fun AddressPanel(title: Int, body: Int, address: String) {
     }
 }
 
-/** The clock, once a second, while a lock counts down. */
+/** The clock, once a second, while a lock counts down to [until]; it stops once the lock is over. */
 @Composable
-private fun ticking(running: Boolean): Long {
+private fun ticking(until: Long?): Long {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(running) {
-        while (running) {
-            now = System.currentTimeMillis()
+    LaunchedEffect(until) {
+        now = System.currentTimeMillis()
+        while (until != null && now < until) {
             delay(1_000)
+            now = System.currentTimeMillis()
         }
     }
-    return if (running) now else System.currentTimeMillis()
+    return now
 }
 
 /** m:ss, in ASCII digits whatever the language (ADR-035). */

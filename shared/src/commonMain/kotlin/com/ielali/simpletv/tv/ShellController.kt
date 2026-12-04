@@ -137,7 +137,11 @@ class ShellController(
     private fun openItem(item: SettingsItem, s: ShellState) {
         when (item) {
             SettingsItem.TV_MODE -> _state.value = s.copy(modeDialog = ModeDialog(focused = TvMode.FULL))
-            SettingsItem.HIDDEN_CATEGORIES -> if (reveal?.shown?.value == true) reveal.hide() else pad?.open()
+            SettingsItem.HIDDEN_CATEGORIES -> if (reveal?.shown?.value == true) reveal.hide() else {
+                // A number typed just before would tune a moment later, full screen over the pad.
+                live?.player?.cancelDigits()
+                pad?.open()
+            }
         }
     }
 
@@ -179,12 +183,12 @@ class ShellController(
     // Touch and accessibility actions (ADR-035): what a tap, or TalkBack's activate, does.
 
     /** Opens [tab]; focus stays on the tab row, as after moving to it with the arrows. */
-    fun selectTab(tab: Tab) { if (_state.value.modeDialog == null) move(tab) }
+    fun selectTab(tab: Tab) { if (_state.value.modeDialog == null && pad?.isOpen != true) move(tab) }
 
     /** A tap or TalkBack's activate in Live TV's content puts focus there. */
     fun focusLive() {
         val s = _state.value
-        if (live == null || s.modeDialog != null) return
+        if (live == null || s.modeDialog != null || pad?.isOpen == true) return
         if (s.tab != Tab.LIVE || s.focus != ShellFocus.CONTENT) live.enter()
         _state.value = s.copy(tab = Tab.LIVE, focus = ShellFocus.CONTENT)
     }
