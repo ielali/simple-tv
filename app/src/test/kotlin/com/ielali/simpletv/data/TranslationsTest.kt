@@ -26,6 +26,25 @@ class TranslationsTest {
         }
     }
 
+    private val plural = Regex("""<plurals name="([^"]+)">""")
+
+    @Test
+    fun `every plural has a translation for each supported language`() {
+        fun names(dir: String) = plural.findAll(File("src/main/res/$dir/strings.xml").readText()).map { it.groupValues[1] }.toSet()
+        val base = names("values")
+        TvLanguage.SUPPORTED.keys.filter { it != "en" }.forEach { lang ->
+            assertEquals("plurals in values-$lang", base, names("values-$lang"))
+        }
+    }
+
+    @Test
+    fun `arabic plurals are actually arabic`() {
+        val item = Regex("""<item quantity="([^"]+)">([^<]*)</item>""")
+        item.findAll(File("src/main/res/values-ar/strings.xml").readText()).forEach {
+            assertTrue("ar plural ${it.groupValues[1]} has no Arabic letters", it.groupValues[2].any { c -> c in '؀'..'ۿ' })
+        }
+    }
+
     @Test
     fun `arabic strings are actually arabic`() {
         strings("values-ar").forEach { (name, v) ->

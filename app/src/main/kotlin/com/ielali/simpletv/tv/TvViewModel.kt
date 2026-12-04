@@ -10,7 +10,6 @@ import com.ielali.simpletv.data.Channel
 import com.ielali.simpletv.data.ChannelList
 import com.ielali.simpletv.data.NowNext
 import com.ielali.simpletv.data.QueuePlayback
-import com.ielali.simpletv.data.SecretsStore
 import com.ielali.simpletv.data.SourceType
 import com.ielali.simpletv.data.playsOnSimpleTv
 import kotlinx.coroutines.delay
@@ -22,7 +21,9 @@ import com.ielali.simpletv.player.TrackPicker
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -39,8 +40,10 @@ data class TvUiState(
     val youtubeInApp: Boolean = false,
     /** Film or episode now playing on a film/series channel. */
     val nowTitle: String? = null,
-    /** The config page PIN, shown only on the TV's settings screen. */
-    val pin: String? = null,
+    /** Holding MENU to leave Simple mode: the PIN band (S6). The TV never shows the PIN itself (A8). */
+    val leaveBand: LeaveBand? = null,
+    /** The one-time sign-in code the page asked for (ADR-033). */
+    val signInCode: com.ielali.simpletv.config.PinAuth.OneTimeCode? = null,
     /** A film or episode paused with OK. */
     val paused: Boolean = false,
     /** Live channels: what is on now and next, from the TV guide. */
@@ -102,8 +105,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     val uiState: StateFlow<TvUiState> = combine(
         simpleTv.channels.channels, controller.current, controller.tuner.pendingDigits, controller.bannerVisible,
         settingsVisible, engine.state, simpleTv.settings.settings, controller.externalUnavailable,
-        simpleTv.queue.nowTitle, simpleTv.secrets.secrets, paused, simpleTv.guide.version, controller.listIndex,
-        playing, ytNow, hint, ytProblem, queueEmpty,
+        simpleTv.queue.nowTitle, simpleTv.leave.band, paused, simpleTv.guide.version, controller.listIndex,
+        playing, ytNow, hint, ytProblem, queueEmpty, simpleTv.pinAuth.code,
     ) { values ->
         val current = values[1] as Channel?
         @Suppress("UNCHECKED_CAST")
@@ -121,7 +124,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             youtubeInApp = controller.usesExternalPlayer(current),
             nowTitle = now?.takeIf { it.first == current?.id && current.playlist != null }?.second
                 ?: (values[14] as Pair<*, *>?)?.takeIf { it.first == current?.id }?.second as String?,
-            pin = (values[9] as SecretsStore.Secrets).pin,
+            leaveBand = values[9] as LeaveBand?,
+            signInCode = values[18] as com.ielali.simpletv.config.PinAuth.OneTimeCode?,
             paused = values[10] as Boolean,
             guide = current?.let { simpleTv.guide.nowNext(it) },
             listIndex = listIndex,
@@ -145,10 +149,23 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     private var queueItem: Pair<Channel, String>? = null
 
     init {
+        // The leave-PIN band replaces the settings card and the channel list.
+        viewModelScope.launch {
+            simpleTv.leave.band.collect { b -> if (b != null) { settingsVisible.value = false; controller.closeList() } }
+        }
+        // A sign-in code replaces the channel list, which would otherwise time out under it and reopen YouTube.
+        viewModelScope.launch {
+            simpleTv.pinAuth.code.collect { c -> if (c != null) { settingsVisible.value = false; controller.closeList() } }
+        }
         // Streams and film/series channels play on this screen; YouTube uses the WebView or the YouTube app.
         viewModelScope.launch {
-            controller.current.collectLatest { ch ->
+            // Only Simple mode plays its channel on this screen: in Full mode the channel waits, and Full
+            // mode's video window has the engine (fullPlay).
+            combine(controller.current, simpleTv.settings.settings.map { it.mode }.distinctUntilChanged()) { ch, mode ->
+                ch to (mode == com.ielali.simpletv.data.TvMode.SIMPLE)
+            }.collectLatest { (ch, simple) ->
                 saveQueueProgress()
+                if (!simple) { leaveQueueItem(); return@collectLatest }
                 ch?.let { c -> viewModelScope.launch { runCatching { simpleTv.guide.touch(c) } } }
                 // OK on a live channel already playing in the list's preview window: no new tuning.
                 if (ch != null && ch.type == SourceType.STREAM && ch.id == previewedId && ch.id == playing.value) {
@@ -173,7 +190,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
                     if (!open) return@collectLatest
                     open = false
                     val cur = controller.current.value
-                    if (cur?.id == openedOn && playing.value != expected(cur)) {
+                    if (cur?.id == openedOn && playing.value != expected(cur) && simpleMode()) {
                         previewedId = null
                         playChannel(cur)
                     }
@@ -200,6 +217,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         // Moves asked for on the config page (next, back to the start, pause, a chosen item).
         viewModelScope.launch {
             simpleTv.queue.commands.collect { c ->
+                if (!simpleMode()) return@collect
                 val ch = controller.current.value ?: return@collect
                 if (ch.id != c.channelId || ch.playlist == null) return@collect
                 if (c.reload) playQueued(ch, simpleTv.queue.current(ch), banner = true)
@@ -223,7 +241,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         // Flag channels that keep failing for the lineup page; clear the flag once they play.
         viewModelScope.launch {
             engine.state.collectLatest { st ->
-                val id = playing.value ?: return@collectLatest
+                // Only lineup channels carry the flag; Full mode's catalog channels are not on that page.
+                val id = playing.value?.takeIf { !it.startsWith("item:") } ?: return@collectLatest
                 when (st) {
                     PlaybackState.PLAYING -> simpleTv.catalog.reportPlayed(id)
                     PlaybackState.ERROR -> {
@@ -307,6 +326,39 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         teach(TvHint.CONTROLS, 10_000L)
     }
 
+    /**
+     * Full mode's video window (M3 slice 4): plays [ch] on the same engine, or nothing. Only in Full
+     * mode; Simple mode's channel, and the switch back to it, are left to the collector above.
+     */
+    fun fullPlay(ch: Channel?) {
+        if (simpleMode()) return
+        viewModelScope.launch {
+            if (simpleMode()) return@launch
+            leaveQueueItem()
+            previewedId = null
+            if (ch != null && ch.type == SourceType.STREAM) {
+                if (playing.value == ch.id && engine.state.value != PlaybackState.IDLE) { _fullPlaying.value = ch.id; return@launch }
+                playing.value = ch.id
+                engine.play(ch)
+                _fullPlaying.value = ch.id
+            } else {
+                playing.value = null
+                engine.stop()
+                _fullPlaying.value = null
+            }
+        }
+    }
+
+    private val _fullPlaying = MutableStateFlow<String?>(null)
+    /**
+     * The channel Full mode's engine is on (a lineup id, or a catalog channel's key), set once the
+     * engine has it, so [PlaybackEngine.state] always describes this channel and not the last one.
+     */
+    val fullPlaying: StateFlow<String?> = _fullPlaying.asStateFlow()
+
+    /** Only Simple mode plays on this screen for now; Full mode's screens come with their own player. */
+    private fun simpleMode() = simpleTv.settings.current().mode == com.ielali.simpletv.data.TvMode.SIMPLE
+
     /** What the player should be playing for [ch]: its id when it plays on this screen. */
     private fun expected(ch: Channel?): String? = if (ch != null && ch.playsOnSimpleTv) ch.id else null
 
@@ -335,6 +387,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
      * it back; YouTube, film and series channels show their logo instead (nothing plays).
      */
     private suspend fun preview(ch: Channel) {
+        if (!simpleMode()) return
         val cur = controller.current.value
         if (ch.id == cur?.id) {
             if (playing.value != expected(cur)) { previewedId = null; playChannel(cur) }
@@ -432,7 +485,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
      * Keys the TV owns. Everything else (volume, power, mute) must reach the system untouched. [key] is
      * the button's name in Telly (RemoteKeys), null when it has none; [keyCode] finds a caregiver's button.
      */
-    fun handles(key: RemoteKey?, keyCode: Int): Boolean = ScreenKeys.handles(
+    fun handles(key: RemoteKey?, keyCode: Int): Boolean =
+        (simpleTv.leave.isOpen && key != null) || (key == RemoteKey.BACK && codeShowing()) || ScreenKeys.handles(
         key,
         hasRole = controller.roleOf(keyCode) != null,
         listOpen = controller.isListOpen(),
@@ -441,6 +495,10 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Central remote handler for the first DOWN of a handled key. Returns true when consumed. */
     fun onKeyDown(key: RemoteKey?, keyCode: Int): Boolean {
+        // The leave-PIN band takes every key while it is open; BACK closes a sign-in code early.
+        if (simpleTv.leave.onKey(key)) return true
+        if (key == RemoteKey.BACK && codeShowing()) { simpleTv.pinAuth.dismissCode(); return true }
+        if (key == RemoteKey.MENU) simpleTv.leave.onMenuDown()
         // The caregiver's buttons first, as before: a settings save on the server's thread can change
         // them mid-press. Everything else read here only changes on this (the main) thread.
         val role = controller.roleOf(keyCode)
@@ -472,8 +530,16 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A held arrow or channel key keeps moving through the list. */
     fun onKeyRepeat(key: RemoteKey?) {
+        if (key == RemoteKey.MENU) simpleTv.leave.onMenuDown()
         if (ScreenKeys.repeatsInList(key, controller.isListOpen())) controller.onListKey(key)
     }
+
+    /** MENU let go: a hold shorter than 5 s opens nothing. */
+    fun onKeyUp(key: RemoteKey?, heldMs: Long) {
+        if (key == RemoteKey.MENU) simpleTv.leave.onMenuUp(heldMs)
+    }
+
+    private fun codeShowing() = simpleTv.pinAuth.code.value?.let { it.expiresAt > System.currentTimeMillis() } == true
 
     private companion object {
         /** YouTube player states the playlist page reports. */

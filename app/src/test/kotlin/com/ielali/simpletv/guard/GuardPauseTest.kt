@@ -20,6 +20,12 @@ class GuardPauseTest {
     }
 
     @Test
+    fun `in Full mode the guard is never paused`() {
+        val full = paused.copy(mode = com.ielali.simpletv.data.TvMode.FULL)
+        assertEquals(0L, GuardPause.shownUntil(full, guardAvailable = true))
+    }
+
+    @Test
     fun `a build without the guard is never paused, whatever settings json holds`() {
         assertEquals(0L, GuardPause.shownUntil(paused, guardAvailable = false))
     }

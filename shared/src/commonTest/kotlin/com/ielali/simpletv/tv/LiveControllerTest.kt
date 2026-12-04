@@ -1,0 +1,681 @@
+package com.ielali.simpletv.tv
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class LiveControllerTest {
+
+    /** Subscriptions whose categories hold "<category> n" channels; My channels holds [mineCount]. */
+    private class FakeData(
+        val subs: List<String> = listOf("harbour"),
+        val youtube: Int = 0,
+        var mineCount: Int = 5,
+        val sizes: Map<String, Int> = mapOf("News" to 214, "Sport" to 482, "Kids" to 9),
+    ) : LiveData {
+        val requests = mutableListOf<Triple<String, String, Int>>()
+        /** With [hold] on, every read waits for its own entry here to complete. */
+        var hold = false
+        val held = mutableListOf<CompletableDeferred<Unit>>()
+        /** With [fail] on, every read throws, as a provider that cannot be reached. */
+        var fail = false
+
+        private suspend fun wait() {
+            if (hold) CompletableDeferred<Unit>().also { held += it }.await()
+            if (fail) error("unreachable")
+        }
+
+        /** The first My channels number; 0 puts a new channel in front of the others. */
+        var mineFirst = 1
+
+        fun mineList() = (mineFirst..mineCount).map { LiveChannel("mine:$it", "Mine $it", number = it, lineupId = "l$it") }
+
+        override suspend fun mine() = mineList()
+
+        override suspend fun sources(): List<LiveSource> = wait().let { buildList {
+            add(LiveSource("mine", SourceKind.MINE, "My channels", mineCount))
+            subs.forEach { add(LiveSource(it, SourceKind.SUBSCRIPTION, it, sizes.values.sum(), sizes.size)) }
+            if (youtube > 0) add(LiveSource("youtube", SourceKind.YOUTUBE, "YouTube", youtube))
+        } }
+
+        override suspend fun categories(source: LiveSource): List<LiveCategory> = wait().let { when (source.kind) {
+            SourceKind.MINE -> listOf(LiveCategory("mine", "My channels", mineCount, CategoryKind.MINE))
+            SourceKind.YOUTUBE -> listOf(LiveCategory("youtube", "YouTube", youtube, CategoryKind.YOUTUBE))
+            SourceKind.SUBSCRIPTION -> listOf(LiveCategory("mine", "My channels", mineCount, CategoryKind.MINE)) +
+                sizes.map { (k, v) -> LiveCategory(k, k, v) }
+        } }
+
+        override suspend fun channels(source: LiveSource, category: LiveCategory, filter: String, offset: Int, limit: Int): LivePage {
+            requests += Triple(category.id, filter, offset)
+            wait()
+            val all = when (category.kind) {
+                CategoryKind.MINE -> mineList()
+                else -> (0 until (sizes[category.id] ?: category.count)).map {
+                    LiveChannel("${source.id}:${category.id}:$it", "${category.id} $it", providerId = source.id, itemId = "$it")
+                }
+            }.filter { ch -> filter.split(' ').filter(String::isNotEmpty).all { ch.name.contains(it, ignoreCase = true) } }
+            return LivePage(all.size, offset, all.drop(offset).take(limit))
+        }
+    }
+
+    private fun TestScope.live(data: FakeData = FakeData()): LiveController {
+        val c = LiveController(backgroundScope, data)
+        c.refreshMine()
+        runCurrent()
+        return c
+    }
+
+    private fun LiveController.press(vararg keys: RemoteKey, rtl: Boolean = false) = keys.map { onKey(it, rtl) }.last()
+
+    private fun TestScope.toBrowse(c: LiveController) {
+        c.enter()
+        repeat(c.state.value.mine.size) { c.press(RemoteKey.RIGHT) }
+        c.press(RemoteKey.OK)
+        runCurrent()
+    }
+
+    // Home
+
+    @Test fun `home lands on the playing channel`() = runTest {
+        val c = live()
+        c.startOn("l3")
+        c.enter()
+        assertEquals(2, c.state.value.homeFocus)
+        assertEquals("mine:3", c.state.value.hero?.key)
+    }
+
+    @Test fun `the channel to start on waits for My channels`() = runTest {
+        val c = LiveController(backgroundScope, FakeData())
+        c.startOn("l4")
+        c.refreshMine(); runCurrent()
+        assertEquals("mine:4", c.state.value.playing?.key)
+    }
+
+    @Test fun `with nothing playing home lands on the first card`() = runTest {
+        val c = live()
+        c.enter()
+        assertEquals(0, c.state.value.homeFocus)
+    }
+
+    @Test fun `empty My channels lands on the Browse card`() = runTest {
+        val c = live(FakeData(mineCount = 0))
+        c.enter()
+        assertTrue(c.state.value.onBrowseCard)
+    }
+
+    @Test fun `resting on a card plays it in the window`() = runTest {
+        val c = live()
+        c.enter()
+        c.press(RemoteKey.RIGHT)
+        advanceTimeBy(LiveController.PREVIEW_DELAY_MS - 1); runCurrent()
+        assertNull(c.state.value.playing)
+        advanceTimeBy(2); runCurrent()
+        assertEquals("mine:2", c.state.value.playing?.key)
+    }
+
+    @Test fun `passing over cards plays none of them`() = runTest {
+        val c = live()
+        c.enter()
+        c.press(RemoteKey.RIGHT); advanceTimeBy(300)
+        c.press(RemoteKey.RIGHT); advanceTimeBy(300)
+        c.press(RemoteKey.RIGHT); advanceTimeBy(300); runCurrent()
+        assertNull(c.state.value.playing)
+        advanceTimeBy(LiveController.PREVIEW_DELAY_MS); runCurrent()
+        assertEquals("mine:4", c.state.value.playing?.key)
+    }
+
+    @Test fun `OK plays the card at once`() = runTest {
+        val c = live()
+        c.enter()
+        c.press(RemoteKey.RIGHT, RemoteKey.OK); runCurrent()
+        assertEquals("mine:2", c.state.value.playing?.key)
+    }
+
+    @Test fun `the hero follows focus and falls back to what plays`() = runTest {
+        val c = live()
+        c.startOn("l1")
+        c.enter()
+        c.press(RemoteKey.RIGHT)
+        assertEquals("mine:2", c.state.value.hero?.key)
+        repeat(5) { c.press(RemoteKey.RIGHT) }
+        assertTrue(c.state.value.onBrowseCard)
+        assertEquals("mine:1", c.state.value.hero?.key)
+    }
+
+    @Test fun `the row stops at its ends`() = runTest {
+        val c = live()
+        c.enter()
+        c.press(RemoteKey.LEFT)
+        assertEquals(0, c.state.value.homeFocus)
+        repeat(20) { c.press(RemoteKey.RIGHT) }
+        assertEquals(5, c.state.value.homeFocus)
+    }
+
+    @Test fun `arabic mirrors the row`() = runTest {
+        val c = live()
+        c.enter()
+        c.press(RemoteKey.LEFT, rtl = true)
+        assertEquals(1, c.state.value.homeFocus)
+        c.press(RemoteKey.RIGHT, rtl = true)
+        assertEquals(0, c.state.value.homeFocus)
+    }
+
+    @Test fun `up and BACK on home go to the tab row`() = runTest {
+        val c = live()
+        c.enter()
+        assertTrue(c.press(RemoteKey.UP).toTabs)
+        assertFalse(c.state.value.active)
+        c.enter()
+        assertTrue(c.press(RemoteKey.BACK).toTabs)
+    }
+
+    @Test fun `My channels changing keeps focus on the same card`() = runTest {
+        val data = FakeData(mineCount = 5)
+        val c = LiveController(backgroundScope, data)
+        c.refreshMine(); runCurrent()
+        c.enter(); c.press(RemoteKey.RIGHT, RemoteKey.RIGHT)
+        data.mineFirst = 0
+        c.refreshMine(); runCurrent()
+        assertEquals(3, c.state.value.homeFocus, "a channel added in front: focus follows Mine 3")
+        assertEquals("mine:3", c.state.value.mine[c.state.value.homeFocus].key)
+    }
+
+    // Sources
+
+    @Test fun `one subscription opens its categories directly`() = runTest {
+        val c = live()
+        toBrowse(c)
+        assertEquals(LiveScreen.CATEGORIES, c.state.value.screen)
+        assertEquals("harbour", c.state.value.browse?.source?.id)
+    }
+
+    @Test fun `several subscriptions show Sources on the first subscription`() = runTest {
+        val c = live(FakeData(subs = listOf("harbour", "dune")))
+        toBrowse(c)
+        assertEquals(LiveScreen.SOURCES, c.state.value.screen)
+        assertEquals("harbour", c.state.value.sources[c.state.value.sourceFocus].id)
+        assertEquals(SourceKind.MINE, c.state.value.sources.first().kind)
+    }
+
+    @Test fun `a subscription and YouTube are two sources`() = runTest {
+        val c = live(FakeData(youtube = 3))
+        toBrowse(c)
+        assertEquals(LiveScreen.SOURCES, c.state.value.screen)
+    }
+
+    @Test fun `no subscription opens My channels as the one source`() = runTest {
+        val c = live(FakeData(subs = emptyList()))
+        toBrowse(c)
+        assertEquals(LiveScreen.CATEGORIES, c.state.value.screen)
+        assertEquals(SourceKind.MINE, c.state.value.browse?.source?.kind)
+    }
+
+    @Test fun `Sources lands on the source last used`() = runTest {
+        val c = live(FakeData(subs = listOf("harbour", "dune")))
+        toBrowse(c)
+        c.press(RemoteKey.RIGHT, RemoteKey.OK); runCurrent()
+        assertEquals("dune", c.state.value.browse?.source?.id)
+        c.press(RemoteKey.BACK)
+        assertEquals(LiveScreen.SOURCES, c.state.value.screen)
+        assertEquals("dune", c.state.value.sources[c.state.value.sourceFocus].id)
+        c.press(RemoteKey.BACK)
+        assertEquals(LiveScreen.HOME, c.state.value.screen)
+        assertTrue(c.state.value.onBrowseCard)
+        c.press(RemoteKey.OK); runCurrent()
+        assertEquals("dune", c.state.value.sources[c.state.value.sourceFocus].id)
+    }
+
+    // Categories and channels
+
+    @Test fun `categories open on the first with its first page`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        val b = c.state.value.browse!!
+        assertEquals(0, b.category)
+        assertEquals(LiveColumn.CATEGORIES, b.column)
+        assertEquals(5, b.total)
+        assertEquals(listOf(Triple("mine", "", 0)), data.requests)
+    }
+
+    @Test fun `moving through categories shows each one's channels`() = runTest {
+        val c = live()
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN); runCurrent()
+        val b = c.state.value.browse!!
+        assertEquals("Sport", b.open?.id)
+        assertEquals(482, b.total)
+        assertEquals(listOf("Sport 0", "Sport 1", "Sport 2", "Sport 3", "Sport 4", "Sport 5"), b.rows.map { it?.name })
+    }
+
+    @Test fun `channels page by fifty as focus moves down`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        data.requests.clear()
+        repeat(35) { c.press(RemoteKey.DOWN) }
+        runCurrent()
+        assertEquals(emptyList(), data.requests)
+        repeat(5) { c.press(RemoteKey.DOWN) }
+        runCurrent()
+        // Rows 35–40 on screen: the next page is fetched before it is reached, once.
+        assertEquals(listOf(Triple("Sport", "", 50)), data.requests)
+        repeat(20) { c.press(RemoteKey.DOWN) }
+        runCurrent()
+        val b = c.state.value.browse!!
+        assertEquals(60, b.channel)
+        assertEquals("Sport 60", b.rows[b.channel - b.firstChannel]?.name)
+        assertTrue(b.channel - b.firstChannel in 0 until LiveController.VISIBLE_CHANNELS)
+    }
+
+    @Test fun `rows still loading are empty then filled`() = runTest {
+        val c = live()
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        repeat(10) { c.onKey(RemoteKey.CHANNEL_DOWN, false) }
+        val before = c.state.value.browse!!
+        assertEquals(60, before.channel)
+        assertTrue(before.rows.any { it == null })
+        runCurrent()
+        assertTrue(c.state.value.browse!!.rows.all { it != null })
+    }
+
+    @Test fun `channel down and page down move a screenful`() = runTest {
+        val c = live()
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.CHANNEL_DOWN)
+        assertEquals(6, c.state.value.browse!!.channel)
+        c.press(RemoteKey.PAGE_DOWN)
+        assertEquals(12, c.state.value.browse!!.channel)
+        c.press(RemoteKey.CHANNEL_UP)
+        assertEquals(6, c.state.value.browse!!.channel)
+    }
+
+    @Test fun `a held arrow speeds up`() = runTest {
+        val c = live()
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.onKey(RemoteKey.DOWN, false)
+        repeat(LiveController.ACCEL_AFTER - 1) { c.onKey(RemoteKey.DOWN, false, repeat = true) }
+        val slow = c.state.value.browse!!.channel
+        assertEquals(LiveController.ACCEL_AFTER, slow)
+        c.onKey(RemoteKey.DOWN, false, repeat = true)
+        assertEquals(slow + 3, c.state.value.browse!!.channel)
+        repeat(LiveController.FAST_AFTER) { c.onKey(RemoteKey.DOWN, false, repeat = true) }
+        val fast = c.state.value.browse!!.channel
+        c.onKey(RemoteKey.DOWN, false, repeat = true)
+        assertEquals(fast + 10, c.state.value.browse!!.channel)
+        // Let go and press again: one row.
+        c.onKey(RemoteKey.DOWN, false)
+        assertEquals(fast + 11, c.state.value.browse!!.channel)
+    }
+
+    @Test fun `the list stops at its last channel`() = runTest {
+        val c = live()
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        repeat(20) { c.press(RemoteKey.DOWN) }
+        runCurrent()
+        val b = c.state.value.browse!!
+        assertEquals(8, b.channel)
+        assertEquals(3, b.firstChannel)
+    }
+
+    @Test fun `only a few pages are kept`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        repeat(60) { c.press(RemoteKey.CHANNEL_DOWN); runCurrent() }
+        data.requests.clear()
+        repeat(60) { c.press(RemoteKey.CHANNEL_UP); runCurrent() }
+        assertTrue(data.requests.any { it.third == 0 }, "the first page was dropped and read again")
+    }
+
+    @Test fun `left and right move between the lists mirrored in arabic`() = runTest {
+        val c = live()
+        toBrowse(c)
+        c.press(RemoteKey.LEFT, rtl = true); runCurrent()
+        assertEquals(LiveColumn.CHANNELS, c.state.value.browse!!.column)
+        c.press(RemoteKey.RIGHT, rtl = true)
+        assertEquals(LiveColumn.CATEGORIES, c.state.value.browse!!.column)
+    }
+
+    @Test fun `OK on a channel plays it full screen in its list`() = runTest {
+        val c = live()
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.DOWN, RemoteKey.OK)
+        val p = c.player.state.value!!
+        assertEquals("harbour:Sport:1", p.channel.key)
+        assertEquals(1, p.place.index)
+        assertEquals(482, p.place.total)
+        assertEquals("Sport", p.place.category.id)
+        runCurrent()
+        assertEquals("harbour:Sport:1", c.state.value.playing?.key)
+    }
+
+    @Test fun `BACK from full screen lands on the channel's row`() = runTest {
+        val c = live()
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.DOWN, RemoteKey.OK)
+        c.press(RemoteKey.UP, RemoteKey.UP); runCurrent()
+        assertEquals("Sport 3", c.player.state.value?.channel?.name, "up and down stay in Sport")
+        c.press(RemoteKey.BACK); runCurrent()
+        assertNull(c.player.state.value)
+        val b = c.state.value.browse!!
+        assertEquals(LiveScreen.CATEGORIES, c.state.value.screen)
+        assertEquals(LiveColumn.CHANNELS, b.column)
+        assertEquals(3, b.channel)
+        assertEquals("Sport 3", b.rows[b.channel - b.firstChannel]?.name)
+        assertEquals("harbour:Sport:3", c.state.value.playing?.key)
+    }
+
+    @Test fun `a filtered list keeps its filter across full screen`() = runTest {
+        val c = live()
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN); runCurrent()
+        c.setFilter("48"); runCurrent()
+        c.press(RemoteKey.RIGHT, RemoteKey.DOWN, RemoteKey.OK)
+        c.press(RemoteKey.UP); runCurrent()
+        assertEquals("Sport 248", c.player.state.value?.channel?.name)
+        c.press(RemoteKey.BACK); runCurrent()
+        val b = c.state.value.browse!!
+        assertEquals("48", b.filter)
+        assertEquals(2, b.channel)
+        assertEquals("Sport 248", b.rows[b.channel - b.firstChannel]?.name)
+    }
+
+    @Test fun `OK on a My channels card plays full screen and BACK returns to the card`() = runTest {
+        val c = live()
+        c.enter()
+        c.press(RemoteKey.RIGHT, RemoteKey.RIGHT, RemoteKey.OK)
+        assertEquals("mine:3", c.player.state.value?.channel?.key)
+        assertTrue(c.player.state.value!!.place.mine)
+        c.press(RemoteKey.UP); runCurrent()
+        c.press(RemoteKey.BACK)
+        assertEquals(LiveScreen.HOME, c.state.value.screen)
+        assertEquals(3, c.state.value.homeFocus, "on Mine 4's card, where up took it")
+        assertEquals("mine:4", c.state.value.playing?.key)
+    }
+
+    @Test fun `OK on a My channels entry in Categories returns to its card`() = runTest {
+        val c = live()
+        toBrowse(c)
+        c.press(RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.OK)
+        assertEquals("mine:3", c.player.state.value?.channel?.key)
+        c.press(RemoteKey.BACK); runCurrent()
+        val b = c.state.value.browse!!
+        assertEquals("mine", b.open?.id, "My channels within the subscription is a category like the others")
+        assertEquals(2, b.channel)
+    }
+
+    @Test fun `numbers tune My channels from Live TV's screens`() = runTest {
+        val c = live()
+        toBrowse(c)
+        c.press(RemoteKey.DIGIT_4)
+        assertEquals("4", c.player.digits.value)
+        assertEquals(LiveScreen.CATEGORIES, c.state.value.screen, "nothing moves while typing")
+        c.press(RemoteKey.OK); runCurrent()
+        assertEquals(4, c.player.state.value?.channel?.number)
+        c.press(RemoteKey.BACK)
+        assertEquals(LiveScreen.HOME, c.state.value.screen, "a My channels number returns to its card")
+        assertEquals(3, c.state.value.homeFocus)
+    }
+
+    @Test fun `BACK drops typed numbers before it steps back`() = runTest {
+        val c = live()
+        toBrowse(c)
+        c.press(RemoteKey.DIGIT_4, RemoteKey.BACK)
+        assertEquals("", c.player.digits.value)
+        assertEquals(LiveScreen.CATEGORIES, c.state.value.screen)
+        advanceTimeBy(PlaybackController.DIGIT_TIMEOUT_MS + 1); runCurrent()
+        assertNull(c.player.state.value)
+    }
+
+    @Test fun `numbers are the keyboard's while the filter is typed`() = runTest {
+        val c = live()
+        toBrowse(c)
+        c.press(RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.UP, RemoteKey.OK)
+        assertFalse(c.press(RemoteKey.DIGIT_4).handled)
+        assertEquals("", c.player.digits.value)
+    }
+
+    @Test fun `Categories lands on the category and channel last used`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        repeat(70) { c.press(RemoteKey.DOWN) }
+        runCurrent()
+        c.press(RemoteKey.BACK)
+        assertEquals(LiveScreen.HOME, c.state.value.screen)
+        assertTrue(c.state.value.onBrowseCard)
+        data.requests.clear()
+        c.press(RemoteKey.OK); runCurrent()
+        val b = c.state.value.browse!!
+        assertEquals("Sport", b.open?.id)
+        assertEquals(LiveColumn.CATEGORIES, b.column)
+        assertEquals(70, b.channel)
+        assertEquals("Sport 70", b.rows[b.channel - b.firstChannel]?.name)
+        assertEquals(Triple("Sport", "", 50), data.requests.first(), "reads the page focus is on, not the first")
+    }
+
+    @Test fun `up from the lists reaches the filter and the tab row`() = runTest {
+        val c = live()
+        toBrowse(c)
+        c.press(RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.UP)
+        assertEquals(LiveColumn.FILTER, c.state.value.browse!!.column)
+        assertTrue(c.press(RemoteKey.UP).toTabs)
+        c.enter()
+        assertEquals(LiveScreen.CATEGORIES, c.state.value.screen, "back down from the tabs to where it was")
+        c.press(RemoteKey.LEFT)
+        assertEquals(LiveColumn.CATEGORIES, c.state.value.browse!!.column)
+        assertTrue(c.press(RemoteKey.UP).toTabs, "up from the first category")
+    }
+
+    @Test fun `the filter narrows the open category and BACK clears it`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.UP, RemoteKey.OK)
+        assertTrue(c.state.value.browse!!.editingFilter)
+        // The keyboard has the keys while it is open.
+        assertFalse(c.onKey(RemoteKey.DIGIT_4, false).handled)
+        assertFalse(c.onKey(RemoteKey.LEFT, false).handled)
+        c.setFilter(" 48 "); runCurrent()
+        var b = c.state.value.browse!!
+        assertEquals("48", b.filter)
+        assertFalse(b.editingFilter)
+        assertEquals(LiveColumn.FILTER, b.column)
+        assertEquals(listOf("Sport 48", "Sport 148", "Sport 248", "Sport 348", "Sport 448"), b.rows.map { it?.name }.take(5))
+        assertEquals(7, b.total)
+        c.press(RemoteKey.DOWN, RemoteKey.BACK); runCurrent()
+        b = c.state.value.browse!!
+        assertEquals("", b.filter)
+        assertEquals(482, b.total)
+        assertEquals(LiveScreen.CATEGORIES, c.state.value.screen, "the first BACK only cleared the filter")
+    }
+
+    @Test fun `BACK with the keyboard gone keeps what was typed`() = runTest {
+        val c = live()
+        toBrowse(c)
+        c.press(RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.UP, RemoteKey.OK)
+        c.typeFilter("4")
+        c.typeFilter("48")
+        c.press(RemoteKey.BACK); runCurrent()
+        val b = c.state.value.browse!!
+        assertFalse(b.editingFilter)
+        assertEquals("48", b.filter)
+        assertEquals(LiveScreen.CATEGORIES, c.state.value.screen)
+    }
+
+    @Test fun `while typing even held keys are the keyboard's`() = runTest {
+        val c = live()
+        toBrowse(c)
+        c.press(RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.UP, RemoteKey.OK)
+        assertTrue(c.state.value.browse!!.editingFilter)
+        assertFalse(c.onKey(RemoteKey.DOWN, false, repeat = true).handled)
+        assertFalse(c.onKey(RemoteKey.CHANNEL_DOWN, false).handled)
+        assertTrue(c.state.value.browse!!.editingFilter)
+    }
+
+    @Test fun `a page read for an earlier list is dropped`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        data.hold = true
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN) // News, then Sport: two reads waiting
+        c.press(RemoteKey.DOWN, RemoteKey.UP) // Kids, then Sport again
+        runCurrent()
+        data.held.last().complete(Unit); runCurrent()
+        c.press(RemoteKey.RIGHT, RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.DOWN)
+        data.hold = false
+        data.held.forEach { it.complete(Unit) }; runCurrent()
+        val b = c.state.value.browse!!
+        assertEquals("Sport", b.open?.id)
+        assertEquals(482, b.total)
+        assertEquals(3, b.channel, "the earlier Sport read did not move focus back")
+        assertEquals("Sport 3", b.rows[b.channel - b.firstChannel]?.name)
+    }
+
+    @Test fun `keys pressed before the first page lands are kept`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        data.hold = true
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT)
+        repeat(8) { c.press(RemoteKey.DOWN) }
+        assertEquals(8, c.state.value.browse!!.channel)
+        data.hold = false
+        data.held.forEach { it.complete(Unit) }; runCurrent()
+        val b = c.state.value.browse!!
+        assertEquals(8, b.channel)
+        assertEquals("Sport 8", b.rows[b.channel - b.firstChannel]?.name)
+    }
+
+    @Test fun `BACK drops a source still opening`() = runTest {
+        val data = FakeData(subs = listOf("harbour", "dune"))
+        val c = live(data)
+        toBrowse(c)
+        assertEquals(LiveScreen.SOURCES, c.state.value.screen)
+        data.hold = true
+        c.press(RemoteKey.OK, RemoteKey.BACK)
+        data.held.forEach { it.complete(Unit) }; runCurrent()
+        assertEquals(LiveScreen.HOME, c.state.value.screen)
+        assertNull(c.state.value.browse)
+    }
+
+    @Test fun `reset closes full screen and forgets places`() = runTest {
+        val c = live()
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        repeat(5) { c.press(RemoteKey.DOWN) }
+        c.press(RemoteKey.OK)
+        c.reset()
+        assertNull(c.player.state.value, "reset closes full screen")
+        toBrowse(c)
+        val b = c.state.value.browse!!
+        assertEquals("mine", b.open?.id, "reset forgets places")
+        assertEquals(0, b.channel)
+    }
+
+    @Test fun `a read that fails leaves the screen and is asked again`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        c.enter()
+        repeat(5) { c.press(RemoteKey.RIGHT) }
+        data.fail = true
+        c.press(RemoteKey.OK); runCurrent()
+        assertEquals(LiveScreen.HOME, c.state.value.screen, "no sources read: still on Home")
+        data.fail = false
+        c.press(RemoteKey.OK); runCurrent()
+        assertEquals(LiveScreen.CATEGORIES, c.state.value.screen)
+        data.fail = true
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        assertTrue(c.state.value.browse!!.rows.all { it == null })
+        data.fail = false
+        c.press(RemoteKey.DOWN); runCurrent()
+        val b = c.state.value.browse!!
+        assertEquals("Sport 1", b.rows[b.channel - b.firstChannel]?.name)
+    }
+
+    @Test fun `a filter is dropped on another category`() = runTest {
+        val c = live()
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN); runCurrent()
+        c.setFilter("4"); runCurrent()
+        c.press(RemoteKey.LEFT, RemoteKey.DOWN); runCurrent()
+        assertEquals("", c.state.value.browse!!.filter)
+        assertEquals(9, c.state.value.browse!!.total)
+    }
+
+    @Test fun `a held OK or BACK acts once`() = runTest {
+        val c = live()
+        toBrowse(c)
+        assertTrue(c.onKey(RemoteKey.BACK, false, repeat = true).handled)
+        assertEquals(LiveScreen.CATEGORIES, c.state.value.screen)
+        assertTrue(c.onKey(RemoteKey.OK, false, repeat = true).handled)
+        assertEquals(LiveColumn.CATEGORIES, c.state.value.browse!!.column)
+    }
+
+    @Test fun `keys Live TV has no use for go to the system`() = runTest {
+        val c = live()
+        c.enter()
+        assertFalse(c.press(RemoteKey.PLAY_PAUSE).handled)
+        assertFalse(c.onKey(null, false).handled)
+    }
+
+    @Test fun `reset returns to Home and forgets places`() = runTest {
+        val c = live(FakeData(subs = listOf("harbour", "dune")))
+        toBrowse(c)
+        c.press(RemoteKey.RIGHT, RemoteKey.OK); runCurrent()
+        c.reset()
+        assertEquals(LiveScreen.HOME, c.state.value.screen)
+        assertNull(c.state.value.browse)
+        toBrowse(c)
+        assertEquals("harbour", c.state.value.sources[c.state.value.sourceFocus].id)
+    }
+
+    @Test fun `touch actions`() = runTest {
+        val c = live(FakeData(subs = listOf("harbour", "dune")))
+        c.chooseHome(1)
+        assertEquals("mine:2", c.player.state.value?.channel?.key)
+        c.press(RemoteKey.BACK)
+        c.chooseHome(5); runCurrent()
+        assertEquals(LiveScreen.SOURCES, c.state.value.screen)
+        c.chooseSource(2); runCurrent()
+        assertEquals("dune", c.state.value.browse?.source?.id)
+        c.chooseCategoryAt(2); runCurrent()
+        assertEquals("Sport", c.state.value.browse?.open?.id)
+        c.chooseChannel(3)
+        assertEquals("dune:Sport:3", c.player.state.value?.channel?.key)
+        assertEquals(3, c.player.state.value?.place?.index, "the row touched, so up and down and BACK start there")
+    }
+
+    @Test fun `the window moves as little as it can`() {
+        assertEquals(0, LiveController.window(3, 0, 100, 6))
+        assertEquals(1, LiveController.window(6, 0, 100, 6))
+        assertEquals(4, LiveController.window(4, 10, 100, 6))
+        assertEquals(94, LiveController.window(99, 0, 100, 6))
+        assertEquals(0, LiveController.window(4, 3, 5, 6))
+    }
+}

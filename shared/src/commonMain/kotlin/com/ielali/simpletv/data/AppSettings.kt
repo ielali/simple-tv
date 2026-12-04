@@ -54,6 +54,8 @@ data class AppSettings(
     val guideSources: List<String>? = null,
     /** How long the page's preview player plays a channel, in minutes of picture; 0 = until it is closed (ADR-029). */
     val previewMinutes: Int = DEFAULT_PREVIEW_MINUTES,
+    /** Simple or Full (ADR-033). Absent in every settings.json written before M3, so those TVs stay Simple (S8). */
+    val mode: TvMode = TvMode.SIMPLE,
 ) {
     companion object {
         /** The preview player's default length, in minutes of picture (PreviewSessions.DEFAULT_MINUTES). */

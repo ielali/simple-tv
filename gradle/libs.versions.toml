@@ -4,6 +4,8 @@ kotlin = "2.2.21"
 coroutines = "1.9.0"
 serialization = "1.7.3"
 composeBom = "2024.12.01"
+# 1.0.1, not 1.1.0: 1.1.0 needs Compose 1.10 and would move Simple mode's Compose with it (ADR-034).
+tvMaterial = "1.0.1"
 activityCompose = "1.9.3"
 coreKtx = "1.15.0"
 lifecycle = "2.8.7"
@@ -31,6 +33,7 @@ compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeB
 compose-ui = { module = "androidx.compose.ui:ui" }
 compose-foundation = { module = "androidx.compose.foundation:foundation" }
 compose-material3 = { module = "androidx.compose.material3:material3" }
+tv-material = { module = "androidx.tv:tv-material", version.ref = "tvMaterial" }
 compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
 compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
 core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }

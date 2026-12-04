@@ -117,6 +117,12 @@ class TvController(
         }
         scope.launch { channelList.collect { reconcile(it.sorted()) } }
         // Switching the YouTube mode on the config page re-applies the current channel.
+        // Leaving Simple mode closes its channel list, so nothing previews behind Full mode's screen.
+        scope.launch {
+            settings.map { it.mode }.distinctUntilChanged().drop(1).collect { m ->
+                if (m != com.ielali.simpletv.data.TvMode.SIMPLE) closeList()
+            }
+        }
         scope.launch {
             settings.map { it.youtubePlayback }.distinctUntilChanged().drop(1).collect {
                 _current.value?.let { ch -> switchTo(ch, launch = _appVisible.value || isExternalFront()) }
@@ -124,8 +130,22 @@ class TvController(
         }
     }
 
+    /**
+     * True while something on Telly's own screen must stay in front (the leave-PIN band, a sign-in
+     * code): a channel that lives in the YouTube app waits until it closes ([resumeExternal]).
+     */
+    var holdsScreen: () -> Boolean = { false }
+
+    /** After the band or code closes: a channel that lives in the YouTube app goes back there. */
+    fun resumeExternal() {
+        val ch = _current.value ?: return
+        if (_appVisible.value && _listIndex.value == null && usesExternalPlayer(ch)) openExternal(ch)
+    }
+
     fun usesExternalPlayer(channel: Channel?): Boolean =
-        channel?.type == SourceType.YOUTUBE &&
+        // Only Simple mode hands channels to the YouTube app; Full mode never opens it by itself.
+        settings.value.mode == com.ielali.simpletv.data.TvMode.SIMPLE &&
+            channel?.type == SourceType.YOUTUBE &&
             settings.value.youtubePlayback == YouTubePlayback.YOUTUBE_APP &&
             !_externalUnavailable.value &&
             // Playlist channels always play inside Simple TV, where the remote can move through them (ADR-023).
@@ -182,7 +202,7 @@ class TvController(
         listJob?.cancel()
         _listIndex.value = null
         val ch = _current.value
-        if (_appVisible.value && ch != null && usesExternalPlayer(ch)) openExternal(ch)
+        if (_appVisible.value && ch != null && usesExternalPlayer(ch) && !holdsScreen()) openExternal(ch)
     }
 
     /**
@@ -239,6 +259,7 @@ class TvController(
     fun onAppVisible(visible: Boolean) {
         _appVisible.value = visible
         if (!visible || _listIndex.value != null) return // the list is open over the channel
+        if (holdsScreen()) return // the leave-PIN band or a sign-in code is on Telly's screen
         val ch = _current.value
         // Back on Simple TV's screen while the channel lives in YouTube (boot, or YouTube closed itself):
         // reopen it, but not in a tight loop if YouTube keeps bouncing back.

@@ -2896,13 +2896,18 @@ screens.settings = (() => {
   const BK_MIN = 10, BK_MAX_BYTES = 16 * 1024 * 1024;
   const bkFresh = () => ({ pass: '', again: '', ipass: '', file: null, checkedName: '', summary: null, err: '', ierr: '', busy: '' });
   let bk = bkFresh();
+  let changeNote = false;
   async function render(el, seq) {
+    // Signed in with the TV's one-time code: open the PIN form straight away.
+    if (state.changePin) { state.changePin = false; changeNote = true; pinMode = 'set'; pinDraft = ''; }
     // Always ask the TV: which keys are saved can change from another phone, or after a restart.
     if (!state.settings || !state.status) el.innerHTML = loadingCard(4);
     const [st, se] = await Promise.all([GET('/api/status'), GET('/api/settings')]);
     if (stale(seq)) return;
     state.status = st; state.settings = se;
     paint();
+    // Signed in with the TV's code: the new-PIN form is far down the page, so take the household to it.
+    if (changeNote) { const pi = $('#pinIn'); if (pi) { pi.closest('section').scrollIntoView({ block: 'center' }); pi.focus(); } }
     loadGuideCard(); loadYtAccount();
     const [guard, keys, qr] = await Promise.all([GET('/api/guard').catch(() => null), GET('/api/keys').catch(() => []), state.qr ? state.qr : GET('/api/qr').catch(() => null), loadRatings(true)]);
     if (stale(seq)) return;
@@ -3022,20 +3027,58 @@ screens.settings = (() => {
   }
   /** The play build has no home guard (ADR-033): /api/guard says available: false. */
   const noGuard = () => !!state.guard && state.guard.available === false;
+  /* --- Mode (ADR-033): the TV moves its guard and home screen with it, so it has its own route. --- */
+  const MODES = [
+    ['SIMPLE', 'Simple mode', 'One channel at a time, a big number, no menus. The remote changes channel and nothing else. It plays My channels only.'],
+    ['FULL', 'Full mode', 'Live TV, a guide, films, series and search, all with the remote. For a household that wants to browse.'],
+  ];
+  const modeNow = () => (S().mode === 'FULL' ? 'FULL' : 'SIMPLE');
+  function modeCard() {
+    const m = modeNow(), name = m === 'FULL' ? 'Full' : 'Simple';
+    return `<section class="card col g12" id="modeCard">
+      <div class="f g12"><h2 class="sec grow" id="modeH">This TV is in ${name} mode</h2><span class="pill ok"><span class="dot"></span>${name}</span></div>
+      <div class="col g8" role="radiogroup" aria-labelledby="modeH">${MODES.map(([k, t, d]) => `<button class="opt ${m === k ? 'on' : ''}" data-mode="${k}" role="radio" aria-checked="${m === k}"><span class="radio"></span><div><div style="font-weight:600">${t}</div><div class="muted">${d}</div></div></button>`).join('')}</div>
+      <p class="hint">Your channels, subscriptions and PIN stay the same in both modes.${m === 'FULL' ? ' Full mode\u2019s screens are still being built: for now the TV shows how to come back here.' : ''}</p>
+    </section>`;
+  }
+  async function switchMode(to) {
+    if (to === modeNow()) return;
+    const full = to === 'FULL';
+    const ok = await dialog(full
+      ? { title: 'Switch this TV to Full mode?', text: 'Everyone using the remote will see Live TV, the guide, films, series and search.' + (noGuard() ? ' The Home button goes to Google TV.' : ' The home guard turns off, and the Home button goes to Google TV.'), ok: 'Switch to Full mode' }
+      : { title: 'Switch this TV to Simple mode?', text: 'The TV will show one channel at a time with a big number. Menus, the guide, films and search go away on the TV. Leaving Simple mode later needs this page.', ok: 'Switch to Simple mode' });
+    if (!ok) return;
+    try {
+      const r = await saving(() => PUT('/api/mode', { mode: to }), null);
+      state.settings = await GET('/api/settings');
+      // One message: what did not follow, else what to do when Android keeps Telly behind another app
+      // (no running guard), else plain success.
+      const missed = [!r.homeOk && 'its Home button', !r.guardOk && 'the home guard', !r.serverOk && 'this page'].filter(Boolean);
+      const name = full ? 'Full' : 'Simple';
+      if (missed.length) toast(`The TV is in ${name} mode, but ${missed.join(' and ')} did not follow. Restart the TV to finish.`, null, 8000);
+      else if (!full && !(r.guardAvailable && S().guardEnabled)) toast('The TV is in Simple mode. If it isn\u2019t showing your channel, press Home and choose Telly, or open Telly from the TV\u2019s apps.', null, 8000);
+      else toast(`The TV is in ${name} mode.`);
+      if (r.guardAvailable) { state.guard = await GET('/api/guard').catch(() => state.guard); if (state.guard) state.guard.fetchedAt = Date.now(); }
+      paint();
+    } catch (e) { paint(); }
+  }
   function guardCard() {
     const g = state.guard;
     if (noGuard()) return '';
     if (!g) return `<section class="card col g12"><h2 class="sec">Home guard</h2><div class="skel"></div></section>`;
-    const paused = g.pausedUntil > g.now; const left = Math.max(0, g.pausedUntil - g.now - (Date.now() - (g.fetchedAt || Date.now())));
-    const word = !g.guardEnabled ? 'Off' : !g.serviceEnabled ? 'Not active' : paused ? 'Paused' : 'On';
-    const pc = !g.guardEnabled ? 'info' : !g.serviceEnabled ? 'err' : paused ? 'warn' : 'ok';
+    // In Full mode the guard is off by design: no error, no pause, only the household's choice for Simple mode.
+    const inFull = modeNow() === 'FULL';
+    const paused = !inFull && g.pausedUntil > g.now; const left = Math.max(0, g.pausedUntil - g.now - (Date.now() - (g.fetchedAt || Date.now())));
+    const word = inFull ? 'Off in Full mode' : !g.guardEnabled ? 'Off' : !g.serviceEnabled ? 'Not active' : paused ? 'Paused' : 'On';
+    const pc = inFull || !g.guardEnabled ? 'info' : !g.serviceEnabled ? 'err' : paused ? 'warn' : 'ok';
     const mm = Math.floor(left / 60000), ss = Math.floor((left % 60000) / 1000);
     return `<section class="card col g12">
       <div class="f g12"><h2 class="sec grow">Home guard</h2><span class="pill ${pc}"><span class="dot"></span>${word}</span></div>
       <p class="muted">Keeps the TV on Telly. The Home button comes back here, and the assistant and app buttons do nothing.</p>
-      ${g.guardEnabled && !g.serviceEnabled ? `<p class="hint err">${g.canSelfManage ? 'The TV switched the guard off. Restart the TV, or turn the guard off and on again here.' : 'It needs a one-time setup from a computer (tools/tv-admin.sh guard-on).'}</p>` : ''}
+      ${inFull ? `<p class="hint">Off while the TV is in Full mode. When it is back in Simple mode the guard will be ${g.guardEnabled ? 'on' : 'off'}.</p>` : ''}
+      ${!inFull && g.guardEnabled && !g.serviceEnabled ? `<p class="hint err">${g.canSelfManage ? 'The TV switched the guard off. Restart the TV, or turn the guard off and on again here.' : 'It needs a one-time setup from a computer (tools/tv-admin.sh guard-on).'}</p>` : ''}
       ${paused ? `<div class="f fw g12 card" style="padding:12px"><div class="grow" style="min-width:160px"><div style="font-weight:600" id="pauseLeft">Paused. ${mm} min ${String(ss).padStart(2, '0')} s left</div><div class="cap">You can use the TV's own settings, like Wi-Fi, until then.</div></div><button class="btn pri" id="gResume">Resume now</button></div>` : ''}
-      <div class="f fw g8">${g.guardEnabled && !paused ? '<button class="btn" id="gPause">Pause for 15 minutes</button>' : ''}<button class="btn" id="gToggle">${g.guardEnabled ? 'Turn off' : 'Turn on'}</button></div>
+      <div class="f fw g8">${g.guardEnabled && !paused && !inFull ? '<button class="btn" id="gPause">Pause for 15 minutes</button>' : ''}<button class="btn" id="gToggle">${g.guardEnabled ? 'Turn off' : 'Turn on'}</button></div>
       <details><summary>${ico('right', 18)}YouTube account screen</summary><div class="col g8">
         <p class="muted">When YouTube asks who is watching, Telly can choose the first account. Show that screen on the TV, then press Remember.</p>
         <p class="cap">${!g.youtubePickerSupported ? 'Needs Android 13 or newer on the TV.' : g.youtubePickerLearnedAt ? `Remembered ${esc(whenPast(Date.now() - (g.now - g.youtubePickerLearnedAt)))}.${g.youtubePickerAt ? ' Last chose the first account ' + esc(whenPast(Date.now() - (g.now - g.youtubePickerAt))) + '.' : ''}` : 'Not remembered yet.'}</p>
@@ -3267,6 +3310,7 @@ screens.settings = (() => {
     el.innerHTML = `<div class="g2">
       <div class="col g24">
         <h2 class="grp">Viewing</h2>
+        ${modeCard()}
         <section class="card col g12"><h2 class="sec">TV language</h2>
           <div class="seg full" role="radiogroup">${[['', 'Same as the TV'], ['en', 'English'], ['ar', 'العربية']].map(([k, l]) => `<button data-lang="${k}" class="${lang === k ? 'on' : ''}" role="radio" aria-checked="${lang === k}" ${k === 'ar' ? 'lang="ar" dir="rtl"' : ''}>${l}</button>`).join('')}</div>
           <p class="hint">Changes the words on the TV screen, like the channel banner. This page stays in English.</p></section>
@@ -3288,7 +3332,8 @@ screens.settings = (() => {
         </section>
         <section class="card col g12">
           <div class="f g12"><h2 class="sec grow" id="pinH">Lock this page with a PIN</h2><button class="sw ${st.pinSet ? 'on' : ''}" id="pinSw" role="switch" aria-checked="${st.pinSet}" aria-labelledby="pinH"></button></div>
-          <p class="muted">${st.pinSet ? 'This page asks for the PIN. It also shows on the TV’s settings screen (press MENU on the remote).' : 'Anyone on your Wi-Fi can open this page today. A PIN of 4 to 6 digits keeps it to you. It also shows on the TV’s settings screen.'}</p>
+          <p class="muted">${st.pinSet ? 'This page asks for the PIN. It also leaves Simple mode on the TV: hold MENU on the remote for 5 seconds, then type it. The TV never shows it; if you forget it, this page can ask the TV for a one-time code.' : 'Anyone on your Wi-Fi can open this page today. A PIN of 4 to 6 digits keeps it to you, and lets you leave Simple mode from the remote.'}</p>
+          ${changeNote ? '<p class="hint">You signed in with the TV\u2019s code. Choose a new PIN now.</p>' : ''}
           ${pinMode ? `<label class="field"><span>${st.pinSet ? 'New PIN' : 'Choose a PIN'}</span>
               <div class="pin" aria-hidden="true">${Array.from({ length: 6 }, (_, i) => `<span class="${i === pinDraft.length ? 'cur' : ''}">${i < pinDraft.length ? '•' : ''}</span>`).join('')}</div>
               <input id="pinIn" class="sr" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" value="${esc(pinDraft)}" aria-label="PIN, 4 to 6 digits"></label>
@@ -3385,15 +3430,16 @@ screens.settings = (() => {
       pi.closest('label').onclick = () => pi.focus();
       pi.oninput = () => { pinDraft = pi.value.replace(/\D/g, '').slice(0, 6); paint(); const again = $('#pinIn'); again.focus(); again.setSelectionRange(pinDraft.length, pinDraft.length); };
       pi.onkeydown = (e) => { if (e.key === 'Enter' && pinDraft.length >= 4) $('#pinSave').click(); };
-      $('#pinCancel', el).onclick = () => { pinMode = null; pinDraft = ''; paint(); };
+      $('#pinCancel', el).onclick = () => { pinMode = null; pinDraft = ''; changeNote = false; paint(); };
       $('#pinSave', el).onclick = async () => {
         try {
-          const r = await saving(() => PUT('/api/auth/pin', { pin: pinDraft }), 'PIN saved. It also shows on the TV\u2019s settings screen.');
-          state.token = r.token; store.sset('stv.token', r.token); pinMode = null; pinDraft = ''; state.status = await GET('/api/status'); paint();
+          const r = await saving(() => PUT('/api/auth/pin', { pin: pinDraft }), 'PIN saved.');
+          state.token = r.token; store.sset('stv.token', r.token); pinMode = null; pinDraft = ''; changeNote = false; state.status = await GET('/api/status'); paint();
         } catch (e) { /* toast */ }
       };
     }
     const so = $('#signOut', el); if (so) so.onclick = async () => { try { await POST('/api/auth/logout'); } catch (e) { /* ignore */ } state.token = null; store.sset('stv.token', null); showLogin(); };
+    el.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => switchMode(b.dataset.mode); });
     const g = state.guard;
     const gp = $('#gPause', el); if (gp) gp.onclick = async () => { try { state.guard = await saving(() => POST('/api/guard/pause', { minutes: 15 }), 'Paused for 15 minutes.'); state.guard.fetchedAt = Date.now(); paint(); } catch (e) { /* toast */ } };
     const gr = $('#gResume', el); if (gr) gr.onclick = async () => { try { state.guard = await saving(() => POST('/api/guard/resume'), 'The guard is on again.'); state.guard.fetchedAt = Date.now(); paint(); } catch (e) { /* toast */ } };
@@ -3552,7 +3598,8 @@ screens.first = (() => {
 let loginShown = false;
 async function showLogin() {
   if (loginShown) return; loginShown = true;
-  let pin = ''; let msg = null; let lockedUntil = 0; let busy = false;
+  // 'pin', or 'code' once the TV shows a one-time code (ADR-033): the TV never shows the PIN itself.
+  let pin = ''; let msg = null; let lockedUntil = 0; let busy = false; let mode = 'pin';
   try { const a = await GET('/api/auth'); if (!a.pinSet || a.signedIn) { loginShown = false; render(); return; } lockedUntil = a.lockedUntil ? Date.now() + (a.lockedUntil - a.now) : 0; } catch (e) { /* show the form anyway */ }
   let tick = null;
   const locked = () => lockedUntil > Date.now();
@@ -3562,15 +3609,19 @@ async function showLogin() {
     $('#app').className = 'app ' + currentSize;
     $('#app').innerHTML = `<div class="solo grow"><div class="center col g24" style="max-width:420px">
       <div class="logo-mark">${TELLY_MARK}</div>
-      <div><h1 class="h1">Enter your PIN</h1><p class="muted">This keeps the TV settings to you. Your lineup is safe until you unlock.</p></div>
+      ${mode === 'code'
+        ? '<div><h1 class="h1">Enter the code from the TV</h1><p class="muted">The TV is showing a 6-digit code for 2 minutes. Type it here, then choose a new PIN.</p></div>'
+        : '<div><h1 class="h1">Enter your PIN</h1><p class="muted">This keeps the TV settings to you. Your lineup is safe until you unlock.</p></div>'}
       <label class="col g8"><span class="sr">PIN</span>
         <div class="pin ${msg && msg.k === 'err' ? 'bad' : ''} ${isLocked ? 'locked' : ''}" aria-hidden="true">${Array.from({ length: 6 }, (_, i) => `<span class="${i === pin.length && !isLocked ? 'cur' : ''}">${i < pin.length ? '•' : ''}</span>`).join('')}</div>
-        <input id="pinIn" class="sr" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" value="${esc(pin)}" ${isLocked ? 'disabled' : ''} aria-label="PIN">
+        <input id="pinIn" class="sr" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" value="${esc(pin)}" ${isLocked ? 'disabled' : ''} aria-label="${mode === 'code' ? 'Code from the TV' : 'PIN'}">
       </label>
       ${msg ? `<div class="pill ${msg.k} wrap" role="alert">${esc(msg.t)}</div>` : ''}
       <div class="keypad">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'].map((k) => k === '' ? '<span></span>' : `<button class="ibtn bd ${isLocked ? 'dis' : ''}" data-k="${k}" aria-label="${k === 'del' ? 'Delete' : 'Digit ' + k}">${k === 'del' ? '⌫' : k}</button>`).join('')}</div>
-      <button class="btn pri block ${isLocked || pin.length < 4 || busy ? 'dis' : ''}" id="unlock">${busy ? '<span class="spin"></span>' : ''}Unlock</button>
-      <details><summary>${ico('right', 18)}Forgot your PIN?</summary><p class="muted">The PIN is shown on the TV's settings screen. Press MENU on the remote, look there, then come back.</p></details>
+      <button class="btn pri block ${isLocked || pin.length < need() || busy ? 'dis' : ''}" id="unlock">${busy ? '<span class="spin"></span>' : ''}${mode === 'code' ? 'Sign in' : 'Unlock'}</button>
+      ${mode === 'code'
+        ? '<button class="btn block" id="newCode">Show a new code on the TV</button><button class="btn ghost block" id="usePin">I remember the PIN</button>'
+        : `<button class="btn ghost block ${isLocked ? 'dis' : ''}" id="forgot">Forgot PIN? Show a code on the TV</button>`}
     </div></div>`;
     document.title = 'Enter your PIN · Telly';
     const inp = $('#pinIn');
@@ -3579,13 +3630,30 @@ async function showLogin() {
     inp.onkeydown = (e) => { if (e.key === 'Enter') submit(); };
     $$('[data-k]').forEach((b) => b.onclick = () => { if (b.dataset.k === 'del') pin = pin.slice(0, -1); else if (pin.length < 6) pin += b.dataset.k; if (msg && msg.k === 'err') msg = null; paint(); });
     $('#unlock').onclick = submit;
+    const fg = $('#forgot'); if (fg) fg.onclick = forgot;
+    const nc = $('#newCode'); if (nc) nc.onclick = forgot;
+    const up = $('#usePin'); if (up) up.onclick = () => { mode = 'pin'; pin = ''; msg = null; paint(); };
+  }
+  const need = () => (mode === 'code' ? 6 : 4);
+  async function forgot() {
+    if (locked() || busy) return;
+    try {
+      const r = await POST('/api/auth/forgot');
+      if (r.state === 'nopin') { loginShown = false; clearInterval(tick); render(); return; }
+      if (r.state === 'locked') { lockedUntil = Date.now() + (r.retryAfterSeconds || 300) * 1000; msg = null; paint(); return; }
+      mode = 'code'; pin = '';
+      msg = r.state === 'showing' ? { k: 'info', t: 'The TV is already showing a code. Look at the TV.' } : null;
+      paint();
+    } catch (e) { msg = { k: 'err', t: e.status === 0 ? "Couldn't reach the TV. Check it's on." : e.message }; paint(); }
   }
   async function submit() {
-    if (locked() || pin.length < 4 || busy) return;
+    if (locked() || pin.length < need() || busy) return;
     busy = true; paint();
     try {
-      const r = await POST('/api/auth/login', { pin });
+      const r = await POST('/api/auth/login', mode === 'code' ? { code: pin } : { pin });
       state.token = r.token || null; store.sset('stv.token', state.token);
+      // Signed in with the TV's code: straight on to choosing a new PIN.
+      if (r.changePin) { state.changePin = true; location.hash = '#/settings'; }
       loginShown = false; clearInterval(tick); render();
     } catch (e) {
       busy = false; pin = '';

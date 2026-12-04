@@ -1,0 +1,198 @@
+package com.ielali.simpletv.full
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.tv.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ielali.simpletv.R
+import com.ielali.simpletv.data.NowNext
+import com.ielali.simpletv.full.theme.TellyColors
+import com.ielali.simpletv.full.theme.TellyDimens
+import com.ielali.simpletv.full.theme.TellyType
+import com.ielali.simpletv.tv.LiveChannel
+import com.ielali.simpletv.tv.Player
+import com.ielali.simpletv.tv.PlayerStage
+
+/**
+ * Full mode's full-screen playback (M3 slice 5, boards Loading, Playing, No-signal): the picture
+ * edge to edge and, over it, only solid panels (ADR-036: nothing see-through over playing video).
+ * [digits] are number keys typed and not yet tuned.
+ */
+@Composable
+fun FullPlayer(p: Player, digits: String, nowNext: NowNext?, video: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        if (p.stage != PlayerStage.ELSEWHERE) video()
+        when (p.stage) {
+            PlayerStage.LOADING -> Loading(p.channel)
+            PlayerStage.PLAYING -> if (p.banner) Banner { PlayingBanner(p.channel, nowNext) }
+            PlayerStage.NO_SIGNAL -> {
+                Box(Modifier.fillMaxSize().background(TellyColors.Scrim))
+                Banner { Notice(p.channel, R.string.player_no_signal, R.string.player_no_signal_body, spinner = true) }
+            }
+            PlayerStage.ELSEWHERE -> {
+                // The tile in the space above the banner.
+                Box(Modifier.fillMaxSize().background(TellyColors.Ground).padding(bottom = 200.dp), contentAlignment = Alignment.Center) { LogoTile(p.channel, 160.dp) }
+                Banner { Notice(p.channel, R.string.player_elsewhere, R.string.player_elsewhere_body, spinner = false) }
+            }
+        }
+        if (digits.isNotEmpty()) Digits(digits, Modifier.align(Alignment.TopEnd))
+    }
+}
+
+/** No picture yet (board Loading): one spinner, the channel's name, and what the keys do meanwhile. */
+@Composable
+private fun Loading(ch: LiveChannel) {
+    Box(Modifier.fillMaxSize().background(TellyColors.Ground)) {
+        Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Spinner(72)
+            Text(stringResource(R.string.player_loading, ch.name), color = TellyColors.Text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            Text(
+                ch.number?.let { stringResource(R.string.player_loading_number, it) } ?: stringResource(R.string.player_loading_plain),
+                color = Color(0xFFD9DFEB), fontSize = TellyType.Body,
+            )
+        }
+        Row(
+            Modifier.align(Alignment.BottomStart).padding(start = TellyDimens.SafeSideH, bottom = TellyDimens.SafeSideV),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            KeyHint(stringResource(R.string.hint_back), stringResource(R.string.hint_cancel))
+            KeyHint(stringResource(R.string.hint_up_down), stringResource(R.string.hint_channel))
+        }
+    }
+}
+
+/** The solid panel along the bottom that every banner uses. */
+@Composable
+private fun Banner(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        Column(Modifier.fillMaxWidth().heightIn(min = 200.dp).background(TellyColors.Dialog)) {
+            // The top edge runs the screen's full width, as the boards draw it.
+            Box(Modifier.fillMaxWidth().height(1.dp).background(TellyColors.Line))
+            Column(Modifier.padding(start = TellyDimens.SafeSideH, end = TellyDimens.SafeSideH, top = 28.dp, bottom = TellyDimens.SafeSideV)) {
+                content()
+            }
+        }
+    }
+}
+
+/**
+ * The channel's line: its tile, number, LIVE when the guide has a programme, chips and name. [name]
+ * false leaves the name to the big title below, so it is not said twice.
+ */
+@Composable
+private fun ChannelLine(ch: LiveChannel, live: Boolean, name: Boolean = true, end: @Composable () -> Unit = {}) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        LogoTile(ch, 40.dp)
+        ch.number?.let { Pill(it.toString(), TellyColors.Gold, TellyColors.Ground, ltr = true) }
+        if (live) Pill(stringResource(R.string.live_badge), TellyColors.Mint, TellyColors.MintInk)
+        ch.chips.forEach { Chip(it, focused = false) }
+        if (name) {
+            Text(
+                ch.name, color = TellyColors.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            )
+        } else {
+            Spacer(Modifier.weight(1f))
+        }
+        end()
+    }
+}
+
+/** Board Playing: what is on, how far through, what is next. */
+@Composable
+private fun PlayingBanner(ch: LiveChannel, guide: NowNext?) {
+    val now = guide?.now
+    ChannelLine(ch, live = now != null, name = now != null) {
+        Text(
+            clock(System.currentTimeMillis()), color = TellyColors.Text, fontSize = TellyType.Section, fontWeight = FontWeight.SemiBold,
+            style = TextStyle(textDirection = TextDirection.Ltr),
+        )
+    }
+    Text(
+        now?.title ?: ch.name, color = TellyColors.Text, fontSize = TellyType.Title, fontWeight = FontWeight.Bold,
+        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),
+    )
+    if (now != null) {
+        val nowMs = System.currentTimeMillis()
+        val through = ((nowMs - now.start) * 100 / (now.stop - now.start).coerceAtLeast(1)).toInt().coerceIn(0, 100)
+        Text(
+            listOf(stringResource(R.string.live_times, clock(now.start), clock(now.stop)), stringResource(R.string.live_through, through)).joinToString(" · "),
+            color = Color(0xFFD9DFEB), fontSize = 18.sp, maxLines = 1,
+        )
+        Box(Modifier.padding(top = 8.dp).fillMaxWidth().height(6.dp).background(TellyColors.Line, RoundedCornerShape(999.dp))) {
+            Box(Modifier.fillMaxWidth(through / 100f).height(6.dp).background(TellyColors.Sky, RoundedCornerShape(999.dp)))
+        }
+    }
+    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        // What is next takes the room the hints leave; with nothing next the hints still sit at the end.
+        val next = guide?.next
+        if (next != null) {
+            Text(
+                stringResource(R.string.live_next, next.title, clock(next.start)), color = Color(0xFFD9DFEB), fontSize = 18.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 20.dp),
+            )
+        } else {
+            Spacer(Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            KeyHint(stringResource(R.string.hint_up_down), stringResource(R.string.hint_channel))
+            KeyHint(stringResource(R.string.hint_back), stringResource(R.string.tab_live))
+        }
+    }
+}
+
+/** Boards No-signal and its kin: the channel, what is wrong, and that changing channel still works. */
+@Composable
+private fun Notice(ch: LiveChannel, title: Int, body: Int, spinner: Boolean) {
+    ChannelLine(ch, live = false) { if (spinner) Spinner(40) }
+    Text(stringResource(title), color = TellyColors.Text, fontSize = TellyType.Title, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+    Text(stringResource(body), color = Color(0xFFD9DFEB), fontSize = 18.sp)
+    Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+        KeyHint(stringResource(R.string.hint_up_down), stringResource(R.string.hint_channel))
+        KeyHint(stringResource(R.string.hint_back), stringResource(R.string.tab_live))
+    }
+}
+
+/** Number keys being typed: Simple mode's tuner, drawn at Full mode's size (F3). */
+@Composable
+internal fun Digits(digits: String, modifier: Modifier = Modifier) {
+    Row(
+        modifier.padding(top = TellyDimens.SafeSideV, end = TellyDimens.SafeSideH).background(TellyColors.Dialog, RoundedCornerShape(TellyDimens.RadiusCard))
+            .padding(horizontal = 24.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text(stringResource(R.string.hint_channel), color = TellyColors.Muted, fontSize = TellyType.Section, fontWeight = FontWeight.SemiBold)
+        Text(
+            digits + "_", color = TellyColors.Gold, fontSize = 48.sp, fontWeight = FontWeight.Bold,
+            maxLines = 1, style = TextStyle(textDirection = TextDirection.Ltr), modifier = Modifier.widthIn(min = 120.dp),
+        )
+    }
+}
+
+@Composable
+private fun Spinner(size: Int) {
+    CircularProgressIndicator(color = TellyColors.Gold, trackColor = TellyColors.Line, strokeWidth = 5.dp, modifier = Modifier.size(size.dp))
+}

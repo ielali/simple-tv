@@ -40,6 +40,10 @@ import com.ielali.simpletv.tv.TvController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 
 class SimpleTvApp : Application() {
 
@@ -54,6 +58,17 @@ class SimpleTvApp : Application() {
 
     /** The home guard in the sideload build; NoGuard in the play build (ADR-033, S7). */
     lateinit var guard: Guard
+        private set
+
+    /** Switches between Simple and Full mode (ADR-033). */
+    lateinit var modes: com.ielali.simpletv.data.ModeSwitcher
+        private set
+
+    /** The PIN's rules and the one-time code, shared by the page and the TV (ADR-033). */
+    val pinAuth = com.ielali.simpletv.config.PinAuth()
+
+    /** Holding MENU and typing the PIN to leave Simple mode (S6); driven by the screen and the guard. */
+    lateinit var leave: com.ielali.simpletv.tv.LeaveSimple
         private set
 
     /** The TV's channel state; app-scoped so it keeps working while the YouTube app is in front. */
@@ -137,6 +152,15 @@ class SimpleTvApp : Application() {
     /** After "Replace" staged an import: true when Telly restarts now (its screen is in front). */
     fun restartForRestore(): Boolean = resumed?.get()?.let(restarter::request) ?: false
 
+    /**
+     * Starts the setup page's server if it is not running. Simple mode needs it (S6); until M7 adds
+     * the switch to turn it off, it is always on and this only starts it once.
+     */
+    fun ensurePageServer(): Boolean = runCatching {
+        val server = configServer ?: ConfigServer(this, page).also { configServer = it }
+        server.start()
+    }.getOrElse { Log.e("SimpleTvPage", "Could not start the page", it); false }
+
     override fun onCreate() {
         super.onCreate()
         // An import staged before this start goes in place first, before any store reads its file.
@@ -172,10 +196,51 @@ class SimpleTvApp : Application() {
         guard = YieldingGuard(GuardFactory.create(this)) {
             BootTakeover.yieldsToRelease(packageName) { pkg -> runCatching { packageManager.getPackageInfo(pkg, 0) }.isSuccess }
         }
-        guard.ensureEnabledIfWanted(settings.current().guardEnabled)
-        tv = TvController(appScope, channels.channels, settings.settings, ExternalPlayer(this), PrefsLastChannelStore(this), GuardState,
+        val external = ExternalPlayer(this)
+        modes = com.ielali.simpletv.data.ModeSwitcher(
+            com.ielali.simpletv.boot.AndroidModeEffects(this, settings, guard, serverOn = ::ensurePageServer, bringForward = external::bringAppToFront)
+        )
+        // The home screen offer and the guard follow the saved mode (a switch cut short, a restored backup).
+        modes.reconcile(settings.current())
+        tv = TvController(appScope, channels.channels, settings.settings, external, PrefsLastChannelStore(this), GuardState,
             clock = System::currentTimeMillis)
         secrets = SecretsStore(this)
+        leave = com.ielali.simpletv.tv.LeaveSimple(
+            scope = appScope,
+            clock = System::currentTimeMillis,
+            pinSet = { !secrets.current().pin.isNullOrEmpty() },
+            lockedUntil = pinAuth::lockedUntil,
+            verify = { entered ->
+                when (val r = pinAuth.check(entered, secrets.current().pin)) {
+                    is com.ielali.simpletv.config.PinAuth.LoginResult.Ok -> com.ielali.simpletv.tv.PinVerdict.Ok
+                    is com.ielali.simpletv.config.PinAuth.LoginResult.Wrong -> com.ielali.simpletv.tv.PinVerdict.Wrong(r.triesLeft)
+                    is com.ielali.simpletv.config.PinAuth.LoginResult.Locked ->
+                        com.ielali.simpletv.tv.PinVerdict.Locked(System.currentTimeMillis() + r.retryAfterSeconds * 1000)
+                    com.ielali.simpletv.config.PinAuth.LoginResult.NoPin -> com.ielali.simpletv.tv.PinVerdict.NoPin
+                }
+            },
+            onUnlock = {
+                val r = modes.switchTo(com.ielali.simpletv.data.TvMode.FULL)
+                Log.i("TellyMode", "Left Simple mode from the remote: ${if (r.saved) "done" else "not saved"}")
+            },
+        )
+        // While the leave-PIN band or a sign-in code is on Telly's screen, a YouTube channel waits.
+        tv.holdsScreen = { leave.isOpen || pinAuth.code.value?.let { it.expiresAt > System.currentTimeMillis() } == true }
+        // A code that runs out leaves the screen by itself.
+        appScope.launch {
+            pinAuth.code.collectLatest { c ->
+                if (c != null) { kotlinx.coroutines.delay((c.expiresAt - System.currentTimeMillis()).coerceAtLeast(0)); pinAuth.expire(c) }
+            }
+        }
+        // Over the YouTube app (Simple mode), the band or a code brings Telly's screen forward; once
+        // both are gone, a channel that lives in the YouTube app goes back there.
+        appScope.launch {
+            kotlinx.coroutines.flow.combine(leave.band, pinAuth.code) { b, c -> b != null || c != null }
+                .distinctUntilChanged().drop(1).collect { held ->
+                    if (!held) tv.resumeExternal()
+                    else if (settings.current().mode == com.ielali.simpletv.data.TvMode.SIMPLE && !tv.appVisible.value) external.bringAppToFront()
+                }
+        }
         loader = ProviderLoader(HttpFetcher())
         val db = openTellyDatabase(this)
         catalogs = CatalogRepository(
@@ -201,7 +266,7 @@ class SimpleTvApp : Application() {
         logos = com.ielali.simpletv.data.LogoService(this, appScope, channels, guide, secrets, ytSuggestions, HttpFetcher(readTimeoutMs = 15_000))
         logos.start()
         catalog.startScheduler()
-        configServer = ConfigServer(this, page).also { it.start() }
+        ensurePageServer()
         // Without the lock some Wi-Fi drivers drop multicast, and questions never arrive.
         multicastLock = runCatching {
             (getSystemService(Context.WIFI_SERVICE) as WifiManager).createMulticastLock("telly-name").apply { setReferenceCounted(false); acquire() }

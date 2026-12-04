@@ -37,13 +37,21 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
-            <!-- Offer to become the home screen so pressing HOME returns to the TV, not to Google's launcher -->
+        </activity>
+
+        <!-- Offers Telly as the home screen so pressing HOME returns to the TV, not to Google's launcher.
+             An alias so the mode switch can turn it off: in Full mode Telly is an ordinary app (F5). -->
+        <activity-alias
+            android:name=".HomeEntry"
+            android:targetActivity=".MainActivity"
+            android:enabled="true"
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.HOME" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
-        </activity>
+        </activity-alias>
 
         <receiver
             android:name=".boot.BootReceiver"

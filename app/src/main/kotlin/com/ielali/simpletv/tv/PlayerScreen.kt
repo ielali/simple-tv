@@ -214,7 +214,9 @@ private fun PlayerBody(state: TvUiState, vm: TvViewModel) {
                 }
             }
         }
-        if (state.settingsVisible) SettingsOverlay(state.configUrl, state.pin)
+        if (state.settingsVisible) SettingsOverlay(state.configUrl)
+        state.signInCode?.let { CodeBand(it) }
+        state.leaveBand?.let { LeaveBandView(it) }
     }
 }
 
@@ -615,13 +617,12 @@ private fun NoChannels(configUrl: String) {
 }
 
 @Composable
-private fun SettingsOverlay(configUrl: String, pin: String?) {
-    // The page PIN is shown only here, on the TV itself, so whoever is in the room can sign in.
+private fun SettingsOverlay(configUrl: String) {
+    // The TV never shows the PIN (A8, ADR-033): the page's "Forgot PIN?" shows a one-time code instead.
     ConfigPrompt(
         title = stringResource(R.string.settings_title),
         hint = stringResource(R.string.settings_hint),
         configUrl = configUrl,
-        pin = pin?.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.settings_pin, it) },
         footer = listOf(stringResource(R.string.settings_escape), stringResource(R.string.settings_close)),
         modifier = Modifier.fillMaxSize().background(Color(0xE60B1220)),
     )
@@ -632,7 +633,7 @@ private fun SettingsOverlay(configUrl: String, pin: String?) {
  * opens it. Both carry the same URL so either works from across the room.
  */
 @Composable
-private fun ConfigPrompt(title: String, hint: String, configUrl: String, pin: String? = null, footer: List<String> = emptyList(), modifier: Modifier) {
+private fun ConfigPrompt(title: String, hint: String, configUrl: String, footer: List<String> = emptyList(), modifier: Modifier) {
     Row(
         modifier = modifier.padding(64.dp),
         horizontalArrangement = Arrangement.Center,
@@ -649,10 +650,6 @@ private fun ConfigPrompt(title: String, hint: String, configUrl: String, pin: St
             Text(configUrl, color = Accent, fontSize = 48.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(16.dp))
             Text(stringResource(R.string.scan_hint), color = Fg, fontSize = 32.sp)
-            if (pin != null) {
-                Spacer(Modifier.height(24.dp))
-                Text(pin, color = Fg, fontSize = 48.sp, fontWeight = FontWeight.Bold)
-            }
             if (footer.isNotEmpty()) {
                 Spacer(Modifier.height(32.dp))
                 footer.forEach { Text(it, color = Fg.copy(alpha = 0.85f), fontSize = 32.sp) }

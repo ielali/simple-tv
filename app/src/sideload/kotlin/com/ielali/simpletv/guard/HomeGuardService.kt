@@ -125,7 +125,7 @@ class HomeGuardService : AccessibilityService() {
         val app = application as SimpleTvApp
         Log.i(TAG, "BACK held: pausing the guard for 15 minutes and opening Wi-Fi settings")
         app.appScope.launch {
-            app.settings.replace(app.settings.current().copy(guardPausedUntil = System.currentTimeMillis() + 15 * 60_000L))
+            app.settings.update { it.copy(guardPausedUntil = System.currentTimeMillis() + 15 * 60_000L) }
         }
         val wifi = Intent(android.provider.Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { startActivity(wifi) }.onFailure {
@@ -174,7 +174,8 @@ class HomeGuardService : AccessibilityService() {
     private fun config(): GuardConfig {
         val s = (application as SimpleTvApp).settings.current()
         return GuardConfig(
-            enabled = s.guardEnabled,
+            // Never in Full mode, even if Android still has the service on (F5).
+            enabled = com.ielali.simpletv.data.ModeRules.guardWanted(s),
             pausedUntil = s.guardPausedUntil,
             extraBlockedKeys = s.guardBlockedKeys.toSet(),
             allowedExternalPackages = GuardState.allowedExternalPackages,
@@ -334,7 +335,8 @@ class HomeGuardService : AccessibilityService() {
     override fun onKeyEvent(event: KeyEvent?): Boolean {
         if (event == null) return false
         val code = event.keyCode
-        if (code == KeyEvent.KEYCODE_BACK) watchBackHold(event)
+        // The 5 s BACK hold is Simple mode's way to the TV's settings; in Full mode BACK is the app's own.
+        if (code == KeyEvent.KEYCODE_BACK && config().enabled) watchBackHold(event)
         val now = System.currentTimeMillis()
         val action = if (tv.isExternalFront()) {
             HomeGuardPolicy.onKeyDuringExternal(code, config(), now, tv.tuner.pendingDigits.value.isNotEmpty())
@@ -342,6 +344,15 @@ class HomeGuardService : AccessibilityService() {
             HomeGuardPolicy.onKey(code, config(), now)
         }
         val firstDown = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+        // A MENU hold over YouTube: Telly comes forward with the leave-PIN band when it reaches 5 s.
+        val leave = (application as SimpleTvApp).leave
+        if (HomeGuardPolicy.watchesMenuHold(code, config(), tv.isExternalFront(), now)) {
+            if (event.action == KeyEvent.ACTION_DOWN) leave.onMenuDown()
+            else if (event.action == KeyEvent.ACTION_UP) leave.onMenuUp(event.eventTime - event.downTime)
+        }
+        // While the leave-PIN band is up every key is the band's, on Telly's screen: no shortcut runs,
+        // and nothing typed is kept in the key log (it would be the PIN).
+        if (leave.isOpen) return false
         if (firstDown) {
             KeyLog.shared.record(
                 KeyLogEntry(System.currentTimeMillis(), code, KeyEvent.keyCodeToString(code), "guard", action.name)

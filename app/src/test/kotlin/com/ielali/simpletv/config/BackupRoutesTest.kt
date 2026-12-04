@@ -918,4 +918,50 @@ class BackupRoutesTest {
         // The old PIN no longer opens the page: no session outlives the change.
         assertEquals(login!!.text, 401, login!!.status)
     }
+
+    // "Forgot PIN?" (ADR-033): the TV shows a one-time code; the page signs in with it once and then sets a new PIN.
+
+    @Test
+    fun `forgot PIN shows a code on the TV without a session and the code signs in once`() {
+        setUpTv(pin = "1234")
+        serve(routes())
+        val first = ask("POST", "/api/auth/forgot", "{}".toByteArray())
+        assertEquals(200, first.status)
+        assertTrue(first.text.contains("\"state\":\"shown\""))
+        val code = auth.code.value!!.code
+        // Asking again keeps the same code on the TV.
+        assertTrue(ask("POST", "/api/auth/forgot", "{}".toByteArray()).text.contains("\"state\":\"showing\""))
+        assertEquals(code, auth.code.value!!.code)
+
+        val wrong = ask("POST", "/api/auth/login", """{"code":"${if (code == "000000") "111111" else "000000"}"}""".toByteArray())
+        assertEquals(401, wrong.status)
+
+        val ok = ask("POST", "/api/auth/login", """{"code":"$code"}""".toByteArray())
+        assertEquals(200, ok.status)
+        val answer = json.decodeFromString(ConfigServer.LoginResponse.serializer(), ok.text)
+        assertTrue(answer.changePin)
+        assertTrue(auth.isValid(answer.token))
+        assertEquals(null, auth.code.value)
+        assertEquals(401, ask("POST", "/api/auth/login", """{"code":"$code"}""".toByteArray()).status)
+
+        // The code's session may set the new PIN.
+        assertEquals(200, ask("PUT", "/api/auth/pin", """{"pin":"5678"}""".toByteArray(), token = answer.token).status)
+        assertEquals("5678", secrets.current().pin)
+    }
+
+    @Test
+    fun `forgot PIN with no PIN set shows nothing`() {
+        setUpTv(pin = null)
+        serve(routes())
+        assertTrue(ask("POST", "/api/auth/forgot", "{}".toByteArray()).text.contains("\"state\":\"nopin\""))
+        assertEquals(null, auth.code.value)
+    }
+
+    @Test
+    fun `a PIN sign-in never says to change the PIN`() {
+        setUpTv(pin = "1234")
+        serve(routes())
+        val ok = ask("POST", "/api/auth/login", """{"pin":"1234"}""".toByteArray())
+        assertFalse(json.decodeFromString(ConfigServer.LoginResponse.serializer(), ok.text).changePin)
+    }
 }

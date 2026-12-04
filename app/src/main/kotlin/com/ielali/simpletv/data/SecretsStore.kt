@@ -6,8 +6,8 @@ import kotlinx.serialization.Serializable
 import java.io.File
 
 /**
- * Secrets the config page sets but never reads back: the page PIN (shown on the TV's own settings
- * screen), the optional YouTube Data API key (ADR-014) and the optional TMDB key (ADR-018). App-private storage only.
+ * Secrets the config page sets but never reads back: the page PIN (never shown on the TV, ADR-033; it was on the settings
+ * screen before M3), the optional YouTube Data API key (ADR-014) and the optional TMDB key (ADR-018). App-private storage only.
  */
 class SecretsStore(context: Context) {
     @Serializable

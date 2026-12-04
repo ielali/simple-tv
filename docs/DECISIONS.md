@@ -1080,6 +1080,40 @@ M1 (#4) settled the open points, approved with the plan:
   merge. It is applied at Telly's next start, not in place (ADR-037).
 - The `play` build's Simple mode gets nothing extra in M1: it relies on Telly being the home app.
 
+M3 (#6) settled how the TV switches, approved with the plan:
+- The mode is `mode` in settings.json, `SIMPLE` when absent, so every earlier install stays Simple
+  (S8). A value Telly does not know reads as Simple rather than failing the file, which would reset
+  every setting. New installs also open in Simple until M7's first run asks.
+- The mode changes only through `PUT /api/mode` (and, from slice 2, the TV), never through the
+  settings route, so the guard and the home screen always move with it (`ModeSwitcher`). The mode is
+  saved first; a step that fails leaves the TV in the new mode and the next start puts it right
+  (`reconcile`). To Full: the guard goes off, then Telly stops offering itself as a home screen. To
+  Simple: the page's server comes on, the home offer returns, the guard goes back to the household's
+  choice (kept while in Full), and Telly asks to come to the front.
+- The home screen offer moved from `MainActivity` to the `HomeEntry` activity alias, which the switch
+  turns off in Full mode. Only Telly's own component changes; the stock home is never touched (A5).
+  On a box where someone had chosen Telly as the home app "Always", that choice pointed at
+  `MainActivity` and Android asks once more after this update; Google TV devices, the Kogan included,
+  never offered the choice, and their home stays Google's.
+- Coming to the front from the background needs an exemption: the guard gives one in the sideload
+  build. Without it (the play build, or the guard turned off) Android refuses, so the page says to
+  press Home, which Simple mode then answers.
+- In Full mode Telly does not start at boot (F5), and the channel does not play behind Full mode's
+  screen.
+- The TV never shows the PIN (A8). Holding MENU for 5 s opens the leave-PIN band (`LeaveSimple`),
+  timed from the first key-down until key-up, so remotes that send repeats and remotes that do not
+  both work; a remote whose long MENU press goes to the system cannot use it (checked on the
+  Kogan). Tries on the TV count against the page's lock (`PinAuth.check`, one `PinAuth` for both).
+  Over the YouTube app the guard watches the same hold and Telly comes forward with the band; while
+  the band or a code is up, a YouTube-app channel waits, and goes back to the YouTube app after.
+- "Forgot PIN?": `POST /api/auth/forgot`, open without a session, shows a 6-digit code on the TV for
+  2 minutes; a second request while one shows keeps it, so the page cannot keep changing the TV's
+  screen. The page signs in with it once (`{"code"}` on the login route), and wrong codes count as
+  wrong PINs. BACK on the TV closes it early and it then stops working; a lock or a PIN change clears
+  it. Signing in with it takes the page straight to choosing a new PIN.
+- Simple mode's bands are 95% near-black rather than the board's 80%: over Telly's own channel
+  cards (tuning, No signal) the card's text showed through. Full mode's code is the board's Forgot-PIN dialog: solid, Full mode's sizes, Done (OK or BACK).
+
 Consequences: CLAUDE.md's product rules are split into All modes, Simple mode and Full mode. Old
 rule 8 ("configuration happens off the TV") becomes A6, "configuration is possible off the TV".
 On-screen keyboards are allowed in Full mode only, always with a QR code to type on a phone
@@ -1104,6 +1138,11 @@ list, focus indication). Simple mode's screens stay on plain Compose and Materia
 change cannot touch them. The dependency is added in its own commit with M3.
 
 Consequences: one more library to keep current. Leanback fragments and XML layouts stay out.
+
+M3 added `tv-material` 1.0.1, not 1.1.0: 1.1.0 needs Compose 1.10, which would move every Compose
+module, Simple mode's included, off the BOM's 1.7.6. Full mode's screens use its theme, `Text` and
+`Icon`; focus is drawn from each screen's controller in `:shared` (ADR-035), not tv-material's focus
+system, so the TV, tvOS and touch screens share one model of where focus is.
 
 ## ADR-035 Ready for Apple platforms: a shared Kotlin core
 
@@ -1243,7 +1282,60 @@ Decision:
 
 Consequences: the handover's open questions (its section 8: what BACK does on Home, whether number
 keys tune from every screen, the one-time code and now-playing API, the guide's paging) are decided
-in the milestone that builds each screen and recorded here. Sizes are drawn, not yet seen on a TV:
+in the milestone that builds each screen and recorded here.
+
+Decided in M3 (#6):
+- **BACK at the top level**: from a tab's content, BACK goes to the tab row; on any other tab it goes
+  to Live TV; on Live TV's tab it leaves Telly for the TV's home, as an ordinary app does (F5).
+  `ShellController` holds it.
+- **Number keys** tune My channels from every Full mode screen except where typing happens (Search,
+  the PIN pad, typing fields); the channel then plays full screen with the banner.
+- **The one-time code and its API**: see ADR-033's M3 notes. "What is playing" reporting waits for M7.
+- **TV mode on the TV**: Settings' TV mode opens the board's dialog on the current mode; Simple
+  needs a second OK, and no PIN, since Simple mode only takes away (S6).
+- **Live TV's screens** (slice 4, `LiveController`): Home's My channels row ends with a **Browse
+  categories** card, the way to Sources and Categories (the boards draw no other). It opens Sources
+  when there are two or more sources besides My channels (subscriptions, and YouTube when My
+  channels holds YouTube channels), else the one source's categories directly. Sources lists My
+  channels first, with its gold outline.
+- **The video window** plays the channel Simple mode was on when Full mode opens, then the card the
+  viewer rests on for 0.7 s, or OK at once. It plays only while Home is on screen: nothing plays
+  unseen behind Sources, Categories or another tab. YouTube channels show their tile, not a preview.
+  OK on a channel plays it full screen (slice 5).
+- **Categories** keep the provider's order (the page sorts by size). Each subscription's list starts
+  with My channels. Lists draw only the rows on screen (6 channels, 7 categories) and read the
+  database 50 at a time, keeping four pages. A held arrow moves 1 row, then 3 after 8 repeats, then
+  10 after 24; channel and page up/down move a screenful. Focus and the open category are kept per
+  source for the session.
+- **Filter** opens a field for the system keyboard (F1; its QR code comes with M7's typing screens)
+  and applies when the keyboard's Done (or BACK, keeping what was typed) is pressed, not on every
+  letter, to spare the dongle. It narrows the open category; BACK clears it before leaving. In a
+  subscription's categories it matches the category's name too, as the page's search does, so
+  typing the category's own name keeps every channel; My channels and YouTube match names only.
+- **Names** lose their tags for display: a short capitalised tag before `|`, `:` or `-` (or in
+  bars or brackets) and quality words anywhere (`ChannelName`) become chips, at most three.
+- **Full screen** (slice 5, `PlaybackController`, `FullPlayer`): OK on a channel plays it edge to
+  edge with Simple mode's engine. Up and down (and channel up/down) move through the list it was
+  opened from, wrapping: the category with its filter, or My channels for Home's cards and numbers.
+  BACK cancels typed numbers first, then returns to the channel's row (the list scrolled to the
+  channel now playing), or to its card on Home. The now-playing banner (board Playing) shows for
+  5 s on each new picture and again on OK or INFO; it is a solid panel, as ADR-036 asks over video.
+  Until the picture comes a Loading card says the channel's name; after 15 s without one, or at
+  once on an error (also once the picture has played), the No-signal banner shows while the engine
+  keeps retrying (A2), and the picture coming back clears it. Number keys use Simple mode's tuner and
+  rule (the number, else the next one up, else the first) and, from any tab or the TV mode dialog,
+  switch to Live TV and play full screen; only the filter's typing keeps them. Full screen takes
+  every key wherever focus was when it opened, so BACK always closes it rather than leaving Telly.
+  The place BACK returns to moves only when the next channel has been read and shown.
+- **Film, series and YouTube channels** do not play in Full mode yet: full screen shows their tile
+  and says they play in Simple mode for now, and up/down still move on. Their players come with M5
+  (films and series) and later (YouTube).
+- **Left, right and MENU** do nothing in full screen for now; they are kept for the boards'
+  Mini-list (the channel list over the video) and Options.
+- **Hidden categories** (F4) are M4: until then Live TV hides nothing and does not show "Some
+  categories are hidden". The hero's Watch and Add buttons come with M4.
+
+Sizes are drawn, not yet seen on a TV:
 each screen is checked at 1080p on the Kogan. The Arabic strings are a draft.
 
 ## ADR-037 Backup file format

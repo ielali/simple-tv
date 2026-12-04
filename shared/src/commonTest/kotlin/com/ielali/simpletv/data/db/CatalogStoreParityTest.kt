@@ -57,6 +57,18 @@ class CatalogStoreParityTest {
         Channel(id = "c2", number = 9, name = "y", url = "", providerId = "other", sourceId = "l4"))
 
     @Test
+    fun `live TV reads categories in provider order and pages without addresses`() = runTest {
+        db.catalog().replace(catalog)
+        assertEquals(listOf("News" to 4, "Sport" to 4, "" to 4), store.liveCategories("p1").map { it.grp to it.count })
+        val (total, page) = store.livePage("p1", "News", "", 1, 2)
+        assertEquals(4, total)
+        assertEquals(listOf("Channel 3", "Channel 6"), page.map { it.name })
+        assertEquals(listOf(null, null), page.map { it.url })
+        assertEquals(listOf("Channel 9"), store.livePage("p1", "News", "channel 9", 0, 50).second.map { it.name })
+        assertEquals(listOf("Channel 2", "Channel 5", "Channel 8", "Channel 11"), store.livePage("p1", "", "", 0, 50).second.map { it.name })
+    }
+
+    @Test
     fun `categories match`() = runTest {
         assertNull(store.categories("p1", CatalogType.FILM))
         db.catalog().replace(catalog)

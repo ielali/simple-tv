@@ -6,7 +6,6 @@
     <string name="settings_title">Settings</string>
     <string name="settings_hint">Open this address on a phone or computer to change channels:</string>
     <string name="scan_hint">Or scan the code with the phone camera.</string>
-    <string name="settings_pin">Page PIN: %1$s</string>
     <string name="guide_now">Now</string>
     <string name="guide_next">Next</string>
     <string name="paused">Paused</string>
@@ -31,4 +30,85 @@
     <string name="checking_films">Checking the films…</string>
     <string name="no_films">Nothing to play on this channel yet</string>
     <string name="settings_escape">To use the TV’s own settings, hold BACK for 5 seconds.</string>
+    <!-- Simple mode: leaving it with the PIN (S6), and the one-time sign-in code (ADR-033, ADR-036) -->
+    <string name="simple_pin_enter">Enter the PIN</string>
+    <string name="simple_pin_hint">Number keys, then OK. Press BACK to return to TV.</string>
+    <string name="simple_pin_wrong">Wrong PIN</string>
+    <plurals name="simple_pin_tries">
+        <item quantity="one">%1$d try left. Press BACK to return to TV.</item>
+        <item quantity="other">%1$d tries left. Press BACK to return to TV.</item>
+    </plurals>
+    <string name="simple_pin_locked">Locked</string>
+    <string name="simple_pin_retry">Try again in %1$s. Press BACK to return to TV.</string>
+    <string name="code_title">Sign-in code</string>
+    <string name="code_hint">Type it on the setup page</string>
+    <string name="code_left">%1$s left</string>
+    <string name="code_done">Done</string>
+    <string name="full_code_title">One-time code</string>
+    <string name="full_code_body">Enter this code on the Telly web page to reset your PIN.</string>
+    <string name="full_code_expires">Expires in %1$s</string>
+    <string name="full_code_never">Your PIN is never shown on this screen.</string>
+    <!-- Full mode's shell (M3, ADR-036) -->
+    <string name="tab_live">Live TV</string>
+    <string name="tab_guide">Guide</string>
+    <string name="tab_films">Films</string>
+    <string name="tab_series">Series</string>
+    <string name="tab_search">Search</string>
+    <string name="tab_settings">Settings</string>
+    <string name="settings_tv_mode">TV mode</string>
+    <string name="mode_full">Full</string>
+    <string name="mode_simple">Simple</string>
+    <string name="mode_current">Current</string>
+    <string name="mode_full_desc">Live TV, guide, films, series and search for the whole household</string>
+    <string name="mode_simple_desc">One channel at a time, large print, My channels only</string>
+    <string name="mode_note">You can switch back from the Telly web page.</string>
+    <string name="mode_confirm">Press OK again to switch this TV to Simple mode.</string>
+    <string name="hint_ok">OK</string>
+    <string name="hint_back">BACK</string>
+    <string name="hint_choose">Choose</string>
+    <string name="hint_close">Close</string>
+    <string name="full_tab_soon">This part of Telly arrives in a later update.</string>
+    <string name="mode_failed">The TV could not switch. Press OK to try again.</string>
+    <string name="telly_mark" translatable="false">Telly</string>
+    <!-- Full mode, Live TV (M3 slice 4) -->
+    <string name="my_channels">My channels</string>
+    <string name="live_badge">LIVE</string>
+    <string name="browse_categories">Browse categories</string>
+    <string name="my_channels_empty">My channels is empty</string>
+    <string name="my_channels_empty_hint">Browse the categories to watch any channel. Add channels to My channels from the setup page.</string>
+    <string name="choose_a_source">Choose a source</string>
+    <string name="source_offline">Cannot reach server</string>
+    <string name="source_numbered">Numbered %1$d to %2$d</string>
+    <string name="source_your_list">Your list</string>
+    <string name="no_category">No category</string>
+    <string name="filter">Filter</string>
+    <string name="filter_with">Filter: %1$s</string>
+    <string name="filter_field">Channel name</string>
+    <string name="live_range">%1$d to %2$d of %3$d</string>
+    <string name="live_nothing">No channels here</string>
+    <string name="live_times">%1$s to %2$s</string>
+    <string name="live_through">%1$d%% through</string>
+    <string name="live_next">Next · %1$s, %2$s</string>
+    <string name="hint_watch">Watch</string>
+    <string name="hint_open">Open</string>
+    <string name="hint_home">Home</string>
+    <plurals name="live_channels">
+        <item quantity="one">%1$d channel</item>
+        <item quantity="other">%1$d channels</item>
+    </plurals>
+    <plurals name="live_categories">
+        <item quantity="one">%1$d category</item>
+        <item quantity="other">%1$d categories</item>
+    </plurals>
+    <!-- Full mode, full-screen playback (M3 slice 5) -->
+    <string name="player_loading">Loading %1$s</string>
+    <string name="player_loading_number">Channel %1$d · usually a few seconds</string>
+    <string name="player_loading_plain">Usually a few seconds</string>
+    <string name="player_no_signal">This channel isn\'t answering</string>
+    <string name="player_no_signal_body">Still trying. Wait, or change channel.</string>
+    <string name="player_elsewhere">This channel plays in Simple mode for now</string>
+    <string name="player_elsewhere_body">Film, series and YouTube channels come to Full mode later. Change channel, or press BACK.</string>
+    <string name="hint_up_down">UP DOWN</string>
+    <string name="hint_channel">Channel</string>
+    <string name="hint_cancel">Cancel</string>
 </resources>
