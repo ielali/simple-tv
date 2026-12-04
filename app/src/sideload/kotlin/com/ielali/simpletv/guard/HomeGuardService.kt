@@ -182,16 +182,21 @@ class HomeGuardService : AccessibilityService() {
             listKeys = s.listButtons.toSet(),
             previousKeys = s.previousButtons.toSet(),
             menuKeys = s.menuButtons.toSet(),
+            panelUntil = panelUntil,
         )
     }
+
+    /** Until when Google TV's quick-settings panel, opened by a Settings hold, may stay up. */
+    @Volatile private var panelUntil = 0L
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val pkg = event.packageName?.toString()
+        val cls = event.className?.toString()
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            HomeGuardPolicy.onWindow(pkg, config(), System.currentTimeMillis()) == WindowAction.GO_HOME
+            HomeGuardPolicy.onWindow(pkg, config(), System.currentTimeMillis(), cls) == WindowAction.GO_HOME
         ) {
-            goHome("window $pkg")
+            goHome("window $pkg $cls")
             return
         }
         if (pkg in HomeGuardPolicy.YOUTUBE_PACKAGES) handleYouTubeScreen(pkg!!)
@@ -381,6 +386,17 @@ class HomeGuardService : AccessibilityService() {
             KeyAction.PREVIOUS_CHANNEL -> {
                 if (firstDown) tv.previousChannel()
                 true
+            }
+            // Google TV opens its panel on Settings' release: only a 4 s hold's release gets through,
+            // and the guard leaves the panel up for a while (Inputs lives there; ADR-040).
+            KeyAction.SETTINGS_HOLD -> {
+                if (event.action != KeyEvent.ACTION_UP) return true
+                val passes = HomeGuardPolicy.settingsReleasePasses(event.eventTime - event.downTime, event.isCanceled)
+                if (passes) {
+                    panelUntil = System.currentTimeMillis() + HomeGuardPolicy.PANEL_MS
+                    Log.i(TAG, "Settings held: letting Google TV's panel through")
+                }
+                !passes
             }
         }
     }

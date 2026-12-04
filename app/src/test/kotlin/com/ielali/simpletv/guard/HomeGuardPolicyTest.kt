@@ -84,10 +84,42 @@ class HomeGuardPolicyTest {
     @Test
     fun `keys simple tv and the system need always pass`() {
         listOf(GuardKeys.DIGIT_0, GuardKeys.DIGIT_9, GuardKeys.CHANNEL_UP, GuardKeys.DPAD_CENTER, GuardKeys.BACK,
-            GuardKeys.VOLUME_UP, GuardKeys.VOLUME_MUTE, GuardKeys.POWER, GuardKeys.MENU, GuardKeys.SETTINGS,
+            GuardKeys.VOLUME_UP, GuardKeys.VOLUME_MUTE, GuardKeys.POWER, GuardKeys.MENU,
             GuardKeys.MEDIA_PLAY_PAUSE).forEach {
             assertEquals("key $it", KeyAction.PASS, HomeGuardPolicy.onKey(it, on, now))
         }
+    }
+
+    @Test
+    fun `Settings opens Google TV's panel only when held 4 s - on Telly's screen and over YouTube`() {
+        for (code in listOf(GuardKeys.SETTINGS, GuardKeys.NOTIFICATION)) { // the Kogan's gear sends NOTIFICATION
+            assertEquals("key $code", KeyAction.SETTINGS_HOLD, HomeGuardPolicy.onKey(code, on, now))
+            assertEquals("key $code", KeyAction.SETTINGS_HOLD, HomeGuardPolicy.onKeyDuringExternal(code, on, now, digitsPending = false))
+        }
+        assertFalse(HomeGuardPolicy.settingsReleasePasses(heldMs = 3_999, canceled = false))
+        assertTrue(HomeGuardPolicy.settingsReleasePasses(heldMs = 4_000, canceled = false))
+        assertFalse(HomeGuardPolicy.settingsReleasePasses(heldMs = 9_000, canceled = true))
+        // Paused, or in Full mode, Settings is the household's as before.
+        assertEquals(KeyAction.PASS, HomeGuardPolicy.onKey(GuardKeys.SETTINGS, on.copy(pausedUntil = now + 60_000), now))
+        assertEquals(KeyAction.PASS, HomeGuardPolicy.onKey(GuardKeys.SETTINGS, on.copy(enabled = false), now))
+        // A caregiver who gave Settings a job keeps it.
+        assertEquals(KeyAction.CHANNEL_LIST, HomeGuardPolicy.onKey(GuardKeys.SETTINGS, on.copy(listKeys = setOf(GuardKeys.SETTINGS)), now))
+    }
+
+    @Test
+    fun `after a Settings hold the panel stays up for a while - the home never`() {
+        val panel = "com.google.android.apps.tv.launcherx.dashboard.DashboardHandler"
+        val open = on.copy(panelUntil = now + 1)
+        assertEquals(WindowAction.NONE, HomeGuardPolicy.onWindow(HomeGuardPolicy.STOCK_LAUNCHER, open, now, panel))
+        assertEquals(WindowAction.GO_HOME, HomeGuardPolicy.onWindow(HomeGuardPolicy.STOCK_LAUNCHER, open, now,
+            "com.google.android.apps.tv.launcherx.home.HomeActivity"))
+        assertEquals(WindowAction.GO_HOME, HomeGuardPolicy.onWindow(HomeGuardPolicy.STOCK_LAUNCHER, open, now, null))
+        assertEquals(WindowAction.GO_HOME, HomeGuardPolicy.onWindow(HomeGuardPolicy.STOCK_LAUNCHER, on, now, panel))
+        assertEquals(WindowAction.GO_HOME, HomeGuardPolicy.onWindow(HomeGuardPolicy.STOCK_LAUNCHER, open, now + 1, panel))
+        // Meanwhile Settings is Google TV's: it closes the panel, or opens it if the release did not.
+        assertEquals(KeyAction.PASS, HomeGuardPolicy.onKey(GuardKeys.SETTINGS, open, now))
+        assertEquals(KeyAction.PASS, HomeGuardPolicy.onKeyDuringExternal(GuardKeys.SETTINGS, open, now, digitsPending = false))
+        assertEquals(KeyAction.SETTINGS_HOLD, HomeGuardPolicy.onKey(GuardKeys.SETTINGS, open, now + 1))
     }
 
     @Test

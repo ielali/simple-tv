@@ -1620,7 +1620,8 @@ leaving Live TV and Search empty until the daily refresh. The page's search keep
 
 ## ADR-039 Remotes without MENU: hold OK, and a Menu button on the page
 
-**Context.** The Kogan's remote (RemoteG11, Google TV) has no MENU or Settings button: its key map
+**Context.** The Kogan's remote (RemoteG11, Google TV) has no MENU or Settings button (its gear sends
+NOTIFICATION, Google TV's Dashboard key; see ADR-040): its key map
 sends power, voice, the arrows, OK, BACK, HOME, volume and a few app buttons. Leaving Simple mode
 (hold MENU 5 s, S6), the settings card and Full mode's channel options (MENU, ADR-036) were out of
 reach from it. Its OK held for a count of ten reached Telly as 5.02 s, so the remote may let go of a
@@ -1652,3 +1653,23 @@ held button at about 5 s.
   hold; mapping a fixed app button, which differs per remote and may open its app before Telly sees it.
 
 **Consequences.** S6 reads "hold OK (or MENU) for 4 s". Remotes with MENU work as before, 1 s sooner.
+
+## ADR-040 Google TV's quick-settings panel behind a 4 s hold
+
+**Context.** On the Kogan the TV's input can only be changed from Google TV's quick-settings panel
+(Inputs): the remote has no Input button. Its gear button sends KEYCODE_NOTIFICATION (the key layout
+calls it Dashboard), Settings does the same on other remotes, and Google TV opens the panel on the
+key's release. The panel belongs to the stock home app, so in Simple mode the guard covered it within
+half a second, and Telly can't open it itself (it needs STATUS_BAR_SERVICE).
+
+**Decision.** In Simple mode the guard swallows Settings and the gear, except the release of a 4 s
+hold, which reaches Google TV and opens the panel. For 2 minutes after that the guard leaves windows
+of the panel (`launcherx.dashboard.*`) alone, never the home itself, and Settings and the gear are
+Google TV's (a second press opens the panel if the release did not, or closes it). A short press
+does nothing, on Telly's screen and over YouTube. The play build has no guard, so the panel opens as
+on any Google TV.
+
+**Consequences.** A viewer won't open the panel by accident, and the household can switch inputs
+without the web page. From the panel the household can also reach Google TV's settings, as with the
+5 s BACK hold (ADR-024). Settings no longer shows Telly's settings card in the sideload build; MENU,
+an OK hold and a Menu button still do.

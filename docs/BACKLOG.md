@@ -291,6 +291,9 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Done
 
+- Switching TV inputs in Simple mode (Kogan, ADR-040): holding Settings or the remote's gear for 4 s
+  opens Google TV's quick-settings panel, which the guard then leaves up for 2 minutes; a short press
+  does nothing. Before, the guard covered the panel at once, and the Kogan has no Input button.
 - Remotes without MENU, found on the Kogan (ADR-039): holding OK for 4 s opens the leave-PIN band
   (MENU too, now 4 s); in Full mode a long OK press opens a channel's options; the page's Remote
   buttons card can make a spare button Menu, in both modes.
