@@ -2,6 +2,7 @@ package com.ielali.simpletv.tv
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -37,11 +38,11 @@ class MineEditorTest {
         )
 
         override suspend fun channels(source: LiveSource, category: LiveCategory, filter: String, offset: Int, limit: Int): LivePage {
-            val all = if (category.kind == CategoryKind.MINE) mine() else (0 until 20).map { i ->
+            val all = (if (category.kind == CategoryKind.MINE) mine() else (0 until 20).map { i ->
                 // A channel already added shows as its lineup entry, unnumbered, as LiveCatalog does.
                 mine().firstOrNull { it.itemId == "$i" }?.copy(number = null)
                     ?: LiveChannel("item:sub:$i", "News $i", providerId = "sub", itemId = "$i")
-            }
+            }).filter { ch -> filter.split(' ').filter(String::isNotEmpty).all { ch.name.contains(it, ignoreCase = true) } }
             return LivePage(all.size, offset, all.drop(offset).take(limit))
         }
 
@@ -58,10 +59,13 @@ class MineEditorTest {
             stored.remove(channel.lineupId)
         }
 
-        override suspend fun reorder(lineupIds: List<String>) {
-            log += "reorder ${lineupIds.joinToString(",")}"
-            val slots = lineupIds.mapNotNull { stored[it] }.sorted()
-            lineupIds.filter { it in stored }.forEachIndexed { i, id -> stored[id] = slots[i] }
+        override suspend fun move(channel: LiveChannel, after: LiveChannel?) {
+            log += "move ${channel.lineupId} after ${after?.lineupId}"
+            val order = stored.entries.sortedBy { it.value }.map { it.key }
+            val slots = order.map { stored.getValue(it) }
+            val rest = order - channel.lineupId!!
+            val moved = rest.toMutableList().apply { add(if (after == null) 0 else rest.indexOf(after.lineupId) + 1, channel.lineupId) }
+            moved.forEachIndexed { i, id -> stored[id] = slots[i] }
         }
     }
 
@@ -83,7 +87,7 @@ class MineEditorTest {
 
     /** From Home to the News category's channels (one subscription: its categories open directly). */
     private fun TestScope.toNews(c: LiveController) {
-        c.onKey(RemoteKey.RIGHT, false); c.onKey(RemoteKey.RIGHT, false); c.onKey(RemoteKey.RIGHT, false); c.onKey(RemoteKey.RIGHT, false)
+        repeat(c.state.value.mine.size) { c.onKey(RemoteKey.RIGHT, false) }
         assertTrue(c.state.value.onBrowseCard)
         press(c, RemoteKey.OK)
         press(c, RemoteKey.DOWN, RemoteKey.RIGHT)
@@ -116,10 +120,17 @@ class MineEditorTest {
         assertEquals("News 2", c.state.value.mine.last().name)
         val b = c.state.value.browse!!
         assertEquals(2, b.channel)
-        // The row is now the lineup's entry, so MENU on it offers Move and Remove.
+        // The row is now the lineup's entry: in the subscription's category its options land on Watch,
+        // offer Remove in place of Add, and show no number (F3).
         assertEquals("lineup:lsub2", b.rows[2]?.key)
         press(c, RemoteKey.MENU)
-        assertEquals(listOf(ChannelOption.WATCH, ChannelOption.MOVE, ChannelOption.REMOVE), c.options()!!.items)
+        val o = c.options()!!
+        assertEquals(listOf(ChannelOption.WATCH, ChannelOption.REMOVE), o.items)
+        assertEquals(ChannelOption.WATCH, o.focused)
+        assertNull(o.number)
+        press(c, RemoteKey.DOWN, RemoteKey.OK)
+        assertEquals(listOf("add 2", "remove lsub2"), data.log)
+        assertEquals("item:sub:2", c.state.value.browse!!.rows[2]?.key)
     }
 
     @Test
@@ -192,7 +203,7 @@ class MineEditorTest {
         assertTrue(data.log.isEmpty())
         press(c, RemoteKey.OK)
         assertNull(c.reorder())
-        assertEquals(listOf("reorder l2,l3,l1,l7"), data.log)
+        assertEquals(listOf("move l1 after l3"), data.log)
         assertEquals(listOf("l2" to 1, "l3" to 2, "l1" to 3, "l7" to 7), c.state.value.mine.map { it.lineupId to it.number })
         // Back on Home, focus on the channel moved.
         assertEquals(2, c.state.value.homeFocus)
@@ -206,14 +217,85 @@ class MineEditorTest {
         press(c, RemoteKey.UP, RemoteKey.UP, RemoteKey.UP)
         assertEquals(0, c.reorder()!!.moving)
         assertEquals("l2", c.reorder()!!.rows.first().lineupId)
-        press(c, RemoteKey.DIGIT_5)
-        assertEquals(0, c.reorder()!!.moving, "number keys do nothing while a row moves")
         press(c, RemoteKey.BACK)
         assertNull(c.reorder())
         assertTrue(data.log.isEmpty())
         assertEquals(listOf("l1", "l2", "l3", "l7"), c.state.value.mine.map { it.lineupId })
         assertEquals(1, c.state.value.homeFocus)
         assertNull(c.player.state.value)
+    }
+
+    @Test
+    fun okWithTheRowWhereItStartedSavesNothing() = runTest {
+        val data = EditData()
+        val c = live(data)
+        press(c, RemoteKey.MENU, RemoteKey.OK, RemoteKey.DOWN, RemoteKey.UP, RemoteKey.OK)
+        assertNull(c.reorder())
+        assertTrue(data.log.isEmpty())
+    }
+
+    @Test
+    fun aNumberInTheReorderListDropsTheMoveAndTunes() = runTest {
+        val data = EditData()
+        val c = live(data)
+        press(c, RemoteKey.MENU, RemoteKey.OK, RemoteKey.DOWN, RemoteKey.DIGIT_7, RemoteKey.OK)
+        assertNull(c.reorder())
+        assertTrue(data.log.isEmpty())
+        assertEquals("lineup:l7", c.player.state.value?.channel?.key)
+    }
+
+    @Test
+    fun aNumberTypedJustBeforeMenuIsDroppedSoItCannotTuneUnderTheOptions() = runTest {
+        val c = live()
+        press(c, RemoteKey.DIGIT_3, RemoteKey.MENU, RemoteKey.OK)
+        advanceTimeBy(PlaybackController.DIGIT_TIMEOUT_MS + 1); runCurrent()
+        assertNull(c.player.state.value)
+        assertEquals(0, c.reorder()!!.moving)
+    }
+
+    @Test
+    fun aRemovedNumberTunesTheNextOneUp() = runTest {
+        val c = live()
+        press(c, RemoteKey.RIGHT, RemoteKey.MENU, RemoteKey.DOWN, RemoteKey.OK)
+        press(c, RemoteKey.DIGIT_2, RemoteKey.OK)
+        assertEquals("lineup:l3", c.player.state.value?.channel?.key)
+    }
+
+    @Test
+    fun removingTheLastChannelLeavesHomeEmpty() = runTest {
+        val c = live(EditData(listOf(4)))
+        press(c, RemoteKey.UP, RemoteKey.DOWN)            // the window plays channel 4
+        assertEquals("lineup:l4", c.state.value.playing?.key)
+        press(c, RemoteKey.MENU, RemoteKey.DOWN, RemoteKey.OK)
+        assertTrue(c.state.value.mine.isEmpty())
+        assertNull(c.state.value.playing, "nothing left to show but Empty-mine")
+        assertTrue(c.state.value.heroButtons.isEmpty())
+    }
+
+    @Test
+    fun aMoveInAFilteredListKeepsFocusOnTheChannelMoved() = runTest {
+        val data = EditData(listOf(1, 2, 3, 4, 5))
+        data.names["l3"] = "Sports One"; data.names["l4"] = "Sports Two"; data.names["l5"] = "Sports Three"
+        val c = live(data)
+        toNews(c)
+        press(c, RemoteKey.LEFT, RemoteKey.UP)
+        c.setFilter("sports"); runCurrent()
+        press(c, RemoteKey.RIGHT)
+        assertEquals("Sports One", c.state.value.browse!!.rows[0]?.name)
+        press(c, RemoteKey.MENU, RemoteKey.OK, RemoteKey.DOWN, RemoteKey.OK)
+        assertEquals(listOf("move l3 after l4"), data.log)
+        val b = c.state.value.browse!!
+        assertEquals("Sports One", b.rows[b.channel - b.firstChannel]?.name)
+        assertEquals(1, b.channel)
+    }
+
+    @Test
+    fun addIsOfferedOnlyWhileANumberUpTo9999IsLeft() = runTest {
+        val c = live(EditData(listOf(1, 9999)))
+        toNews(c)
+        press(c, RemoteKey.MENU)
+        assertEquals(listOf(ChannelOption.WATCH), c.options()!!.items)
+        assertEquals(ChannelOption.WATCH, c.options()!!.focused)
     }
 
     @Test
@@ -273,7 +355,7 @@ class MineEditorTest {
         press(c, RemoteKey.LEFT, RemoteKey.UP, RemoteKey.RIGHT)   // My channels, first row
         assertEquals(CategoryKind.MINE, c.state.value.browse?.open?.kind)
         press(c, RemoteKey.MENU, RemoteKey.OK, RemoteKey.DOWN, RemoteKey.OK)
-        assertEquals(listOf("reorder l2,l1,l3,l7"), data.log)
+        assertEquals(listOf("move l1 after l2"), data.log)
         val b = c.state.value.browse!!
         assertEquals(LiveScreen.CATEGORIES, c.state.value.screen)
         assertEquals(1, b.channel)

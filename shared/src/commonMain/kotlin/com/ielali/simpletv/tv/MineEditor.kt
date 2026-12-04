@@ -30,7 +30,7 @@ data class OptionsDialog(
  * where they are; the channels move through them, plan Q2), [moving] the row being moved and [first]
  * the top row drawn.
  */
-data class Reorder(val rows: List<LiveChannel>, val numbers: List<Int>, val moving: Int, val first: Int = 0)
+data class Reorder(val rows: List<LiveChannel>, val numbers: List<Int>, val moving: Int, val first: Int = 0, val from: Int = moving)
 
 data class MineEditState(val options: OptionsDialog? = null, val reorder: Reorder? = null)
 
@@ -52,17 +52,25 @@ class MineEditor(
 
     val isOpen: Boolean get() = _state.value.options != null || _state.value.reorder != null
 
-    /** Opens [ch]'s options; false when it has none (not a lineup entry, nor a subscription's channel). */
-    fun open(ch: LiveChannel): Boolean {
-        val list = mine()
-        val next = (list.mapNotNull { it.number }.maxOrNull() ?: 0) + 1
+    /**
+     * Opens [ch]'s options; false when it has none (not a lineup entry, nor a subscription's channel).
+     * [inMine]: chosen in My channels (Home's cards, its category, YouTube's), so Mine-options with Move.
+     * A lineup entry met in a subscription's category gets the Options board instead, on Watch, with no
+     * number (F3) and Remove in place of Add. Add is left out once the next number would pass 9999.
+     */
+    fun open(ch: LiveChannel, inMine: Boolean = true): Boolean {
+        val numbers = mine().mapNotNull { it.number }
+        val next = MyChannelsEdit.next(numbers)
         val dialog = when {
-            ch.lineupId != null -> OptionsDialog(
+            ch.lineupId != null && inMine -> OptionsDialog(
                 ch, listOf(ChannelOption.WATCH, ChannelOption.MOVE, ChannelOption.REMOVE), focus = 1, nextNumber = next,
-                number = ch.number ?: list.firstOrNull { it.lineupId == ch.lineupId }?.number,
+                number = ch.number ?: mine().firstOrNull { it.lineupId == ch.lineupId }?.number,
             )
-            ch.providerId != null && ch.itemId != null ->
-                OptionsDialog(ch, listOf(ChannelOption.WATCH, ChannelOption.ADD), focus = 1, nextNumber = next)
+            ch.lineupId != null -> OptionsDialog(ch, listOf(ChannelOption.WATCH, ChannelOption.REMOVE), focus = 0, nextNumber = next)
+            ch.providerId != null && ch.itemId != null -> {
+                val items = listOf(ChannelOption.WATCH) + listOfNotNull(ChannelOption.ADD.takeIf { MyChannelsEdit.canAdd(numbers) })
+                OptionsDialog(ch, items, focus = items.lastIndex, nextNumber = next)
+            }
             else -> return false
         }
         _state.value = MineEditState(options = dialog)
@@ -77,13 +85,13 @@ class MineEditor(
     }
 
     /**
-     * A key while the options or the reorder list is open; they take every key. Returns false only for
-     * a number in the options, which closes them and is left to tune (F3).
+     * A key while the options or the reorder list is open; they take every key but a number, which
+     * closes them (a move not yet kept is dropped) and is left to tune My channels (F3, ADR-036).
      */
     fun onKey(key: RemoteKey, repeat: Boolean): Boolean {
+        if (key.digit != null) { close(); return false }
         _state.value.reorder?.let { reorderKey(key, it, repeat); return true }
         val o = _state.value.options ?: return false
-        if (key.digit != null) { close(); return false }
         when (key) {
             RemoteKey.UP -> _state.value = MineEditState(options = o.copy(focus = (o.focus - 1).coerceAtLeast(0)))
             RemoteKey.DOWN -> _state.value = MineEditState(options = o.copy(focus = (o.focus + 1).coerceAtMost(o.items.lastIndex)))
@@ -130,9 +138,10 @@ class MineEditor(
             RemoteKey.OK -> {
                 if (repeat) return
                 close()
+                if (r.moving == r.from) return
                 val moved = r.rows[r.moving]
                 scope.launch {
-                    if (runCatching { data.reorder(r.rows.mapNotNull { it.lineupId }) }.isSuccess) changed(moved.key)
+                    if (runCatching { data.move(moved, r.rows.getOrNull(r.moving - 1)) }.isSuccess) changed(moved.key)
                 }
             }
             RemoteKey.BACK, RemoteKey.ESCAPE -> if (!repeat) close()

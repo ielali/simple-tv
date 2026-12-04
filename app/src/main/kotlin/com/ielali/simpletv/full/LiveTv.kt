@@ -254,10 +254,10 @@ private fun MineRow(state: LiveState, actions: LiveActions) {
         modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
     ) {
         itemsIndexed(state.mine, key = { _, ch -> ch.key }) { i, ch ->
-            MineCard(ch, focused = state.active && focus == i, playing = state.playing?.key == ch.key) { actions.home(i) }
+            MineCard(ch, focused = state.active && state.heroFocus == null && focus == i, playing = state.playing?.key == ch.key) { actions.home(i) }
         }
         item(key = "browse") {
-            BrowseCard(focused = state.active && state.onBrowseCard) { actions.home(state.mine.size) }
+            BrowseCard(focused = state.active && state.heroFocus == null && state.onBrowseCard) { actions.home(state.mine.size) }
         }
     }
 }

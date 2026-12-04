@@ -2,6 +2,8 @@ package com.ielali.simpletv.data
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class MyChannelsEditTest {
 
@@ -16,6 +18,32 @@ class MyChannelsEditTest {
     }
 
     @Test
+    fun nothingIsAddedPastTheHighestNumberThePageAccepts() {
+        assertEquals(9999, MyChannelsEdit.next(listOf(1, 9998)))
+        assertEquals(10000, MyChannelsEdit.next(listOf(9999)))
+        assertTrue(MyChannelsEdit.canAdd(listOf(1, 9998)))
+        assertFalse(MyChannelsEdit.canAdd(listOf(9999)))
+        assertTrue(MyChannelsEdit.canAdd(emptyList()))
+    }
+
+    @Test
+    fun theImportUsesTheSameNextNumber() {
+        // The page's add and the TV's add both number through ProviderImport.merge.
+        val provider = Provider(id = "p", name = "P", url = "http://p", kind = ProviderKind.M3U)
+        val merged = ProviderImport.merge(listOf(ch("a", 4), ch("b", 9)), listOf(ch("new", 0).copy(sourceId = "s1")), provider)
+        assertEquals(listOf(MyChannelsEdit.next(listOf(4, 9))), merged.numbers)
+    }
+
+    @Test
+    fun aYouTubeLinkInAPlaylistIsAddedAsAYouTubeChannel() {
+        val items = listOf(
+            CatalogItem(id = "1", type = CatalogType.LIVE, name = "Clip", url = "https://youtu.be/abcdefghijk"),
+            CatalogItem(id = "2", type = CatalogType.LIVE, name = "Stream", url = "http://p/live/2.ts"),
+        )
+        assertEquals(listOf(SourceType.YOUTUBE, SourceType.STREAM), ProviderImport.fromCatalog(items).map { it.type })
+    }
+
+    @Test
     fun removeDropsOnlyThatChannelAndLeavesItsNumberFree() {
         val list = listOf(ch("a", 1), ch("b", 2), ch("c", 3))
         assertEquals(listOf("a" to 1, "c" to 3), numbers(MyChannelsEdit.remove(list, "b")))
@@ -23,17 +51,24 @@ class MyChannelsEditTest {
     }
 
     @Test
-    fun reorderKeepsTheNumbersInTheirSlots() {
-        // Numbers 1, 2, 5 (a gap at 3 and 4): c moves to the top and takes 1, the others shift down.
-        val list = listOf(ch("a", 1), ch("b", 2), ch("c", 5))
-        assertEquals(listOf("c" to 1, "a" to 2, "b" to 5), numbers(MyChannelsEdit.reorder(list, listOf("c", "a", "b"))))
+    fun moveAfterPutsOneChannelBehindAnotherAndTheNumbersStayInTheirSlots() {
+        val list = listOf(ch("a", 1), ch("b", 2), ch("c", 5), ch("d", 6))
+        assertEquals(listOf("b" to 1, "a" to 2, "c" to 5, "d" to 6), numbers(MyChannelsEdit.moveAfter(list, "a", after = "b")))
+        assertEquals(listOf("d" to 1, "a" to 2, "b" to 5, "c" to 6), numbers(MyChannelsEdit.moveAfter(list, "d", after = null)))
     }
 
     @Test
-    fun reorderOfAListThatChangedMeanwhileTouchesOnlyTheChannelsStillThere() {
-        // The page removed b and added d while the TV was moving: c and a swap their slots, d stays put.
-        val now = listOf(ch("a", 1), ch("c", 3), ch("d", 4))
-        assertEquals(listOf("c" to 1, "a" to 3, "d" to 4), numbers(MyChannelsEdit.reorder(now, listOf("c", "b", "a"))))
+    fun moveAfterKeepsWhatThePageChangedMeanwhile() {
+        // The TV moved a below b while the page swapped c and d: both changes are kept.
+        val stored = listOf(ch("a", 1), ch("b", 2), ch("d", 3), ch("c", 4))
+        assertEquals(listOf("b" to 1, "a" to 2, "d" to 3, "c" to 4), numbers(MyChannelsEdit.moveAfter(stored, "a", after = "b")))
+    }
+
+    @Test
+    fun moveAfterAChannelThatIsGoneChangesNothing() {
+        val list = listOf(ch("a", 1), ch("b", 2))
+        assertEquals(list, MyChannelsEdit.moveAfter(list, "a", after = "gone"))
+        assertEquals(list, MyChannelsEdit.moveAfter(list, "gone", after = "a"))
     }
 
     @Test

@@ -6,22 +6,34 @@ package com.ielali.simpletv.data
  */
 object MyChannelsEdit {
 
+    /** The highest number the page accepts (ContentRoutes' 1–9999). */
+    const val MAX_NUMBER = 9999
+
     /** The number an added channel gets: one after the highest, as the page does. A removal's gap is not refilled. */
-    fun nextNumber(channels: List<Channel>): Int = (channels.maxOfOrNull { it.number } ?: 0) + 1
+    fun nextNumber(channels: List<Channel>): Int = next(channels.map { it.number })
+
+    fun next(numbers: List<Int>): Int = (numbers.maxOrNull() ?: 0) + 1
+
+    /** Whether one more channel still gets a number the page accepts. */
+    fun canAdd(numbers: List<Int>): Boolean = next(numbers) <= MAX_NUMBER
 
     fun remove(channels: List<Channel>, id: String): List<Channel> = channels.filterNot { it.id == id }
 
     /**
-     * Puts the channels in the order of [ids] while the numbers stay in their slots: the first id takes
-     * the lowest number among them, and so on, so gaps stay where they were. Ids no longer in the list
-     * are skipped and channels not named keep their numbers (the page may have changed the list meanwhile).
+     * Moves channel [id] to just after [after] (null: to the top) in number order, the numbers staying
+     * in their slots: the channels between its old and new place shift by one slot, gaps stay where they
+     * were. Only this one move is applied to the list as stored, so whatever the page changed meanwhile
+     * is kept. Either id gone: nothing changes.
      */
-    fun reorder(channels: List<Channel>, ids: List<String>): List<Channel> {
-        val byId = channels.associateBy { it.id }
-        val moving = ids.distinct().mapNotNull { byId[it] }
-        val slots = moving.map { it.number }.sorted()
-        val renumbered = moving.mapIndexed { i, c -> c.id to slots[i] }.toMap()
-        return channels.map { c -> renumbered[c.id]?.let { c.copy(number = it) } ?: c }
+    fun moveAfter(channels: List<Channel>, id: String, after: String?): List<Channel> {
+        val order = channels.sortedBy { it.number }
+        val moving = order.firstOrNull { it.id == id } ?: return channels
+        val rest = order.filterNot { it.id == id }
+        val at = if (after == null) 0 else rest.indexOfFirst { it.id == after }.takeIf { it >= 0 }?.plus(1) ?: return channels
+        val moved = rest.toMutableList().apply { add(at, moving) }
+        val slots = order.map { it.number }
+        val numbers = moved.mapIndexed { i, c -> c.id to slots[i] }.toMap()
+        return channels.map { c -> c.copy(number = numbers.getValue(c.id)) }
     }
 
     /** [items] with the one at [from] taken out and put back at [to] (clamped to the list). */

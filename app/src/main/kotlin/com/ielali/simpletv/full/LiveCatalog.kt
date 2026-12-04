@@ -116,6 +116,8 @@ class LiveCatalog(
         if (items.isEmpty()) return@withContext null
         var number: Int? = null
         save { list ->
+            // No number past 9999: the page would refuse the list (ContentRoutes).
+            if (!MyChannelsEdit.canAdd(list.channels.map { it.number })) return@save list
             val merged = ProviderImport.merge(list.channels, ProviderImport.fromCatalog(items), provider)
             number = merged.numbers.firstOrNull()
                 ?: list.channels.firstOrNull { it.providerId == provider.id && it.sourceId == id }?.number
@@ -129,8 +131,9 @@ class LiveCatalog(
         withContext(Dispatchers.IO) { save { it.copy(channels = MyChannelsEdit.remove(it.channels, id)) } }
     }
 
-    override suspend fun reorder(lineupIds: List<String>) {
-        withContext(Dispatchers.IO) { save { it.copy(channels = MyChannelsEdit.reorder(it.channels, lineupIds)) } }
+    override suspend fun move(channel: LiveChannel, after: LiveChannel?) {
+        val id = channel.lineupId ?: return
+        withContext(Dispatchers.IO) { save { it.copy(channels = MyChannelsEdit.moveAfter(it.channels, id, after?.lineupId)) } }
     }
 
     /**
