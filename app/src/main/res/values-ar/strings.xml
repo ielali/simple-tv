@@ -135,4 +135,29 @@
     <string name="hint_up_down">أعلى أسفل</string>
     <string name="hint_channel">القناة</string>
     <string name="hint_cancel">إلغاء</string>
+    <string name="settings_hidden">الفئات المخفية</string>
+    <string name="hidden_state_hidden">مخفية</string>
+    <string name="hidden_state_shown">ظاهرة الآن</string>
+    <string name="hidden_desc">بعض الفئات مخفية على هذا التلفاز. رمز PIN يُظهرها حتى يُغلق Telly أو ينام التلفاز.</string>
+    <string name="hidden_desc_shown">الفئات المخفية ظاهرة حتى يُغلق Telly أو ينام التلفاز. اضغط موافق لإخفائها الآن.</string>
+    <string name="hidden_show">إظهار برمز PIN</string>
+    <string name="hidden_hide">إخفاؤها من جديد</string>
+    <string name="pin_title">إظهار الفئات المخفية</string>
+    <string name="pin_body">أدخل رمز PIN. تبقى الفئات المخفية ظاهرة طوال هذه الجلسة.</string>
+    <plurals name="pin_wrong">
+        <item quantity="zero">الرمز خاطئ. لم تبقَ محاولات.</item>
+        <item quantity="one">الرمز خاطئ. بقيت محاولة واحدة.</item>
+        <item quantity="two">الرمز خاطئ. بقيت محاولتان.</item>
+        <item quantity="few">الرمز خاطئ. بقيت %1$s محاولات.</item>
+        <item quantity="many">الرمز خاطئ. بقيت %1$s محاولة.</item>
+        <item quantity="other">الرمز خاطئ. بقيت %1$s محاولة.</item>
+    </plurals>
+    <string name="pin_locked">محاولات كثيرة. حاول مجددًا بعد %1$s</string>
+    <string name="pin_forgot">نسيت الرمز؟</string>
+    <string name="pin_delete">حذف</string>
+    <string name="pin_forgot_title">نسيت رمز PIN؟</string>
+    <string name="pin_forgot_body">افتح هذا العنوان على هاتف متصل بنفس شبكة Wi-Fi واختر «نسيت الرمز؟». سيعرض التلفاز عندها رمزًا لمرة واحدة.</string>
+    <string name="pin_none_title">لا يوجد رمز PIN بعد</string>
+    <string name="pin_none_body">اختر رمز PIN من صفحة الويب أولًا. تبقى الفئات المخفية مخفية حتى ذلك الحين.</string>
+    <string name="pin_never_shown">لا يظهر رمز PIN على هذه الشاشة أبداً.</string>
 </resources>

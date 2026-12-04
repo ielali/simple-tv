@@ -125,4 +125,25 @@
     <string name="hint_up_down">UP DOWN</string>
     <string name="hint_channel">Channel</string>
     <string name="hint_cancel">Cancel</string>
+    <string name="settings_hidden">Hidden categories</string>
+    <string name="hidden_state_hidden">Hidden</string>
+    <string name="hidden_state_shown">Shown for now</string>
+    <string name="hidden_desc">Some categories are hidden on this TV. The PIN shows them until Telly closes or the TV sleeps.</string>
+    <string name="hidden_desc_shown">Hidden categories are shown until Telly closes or the TV sleeps. Press OK to hide them again now.</string>
+    <string name="hidden_show">Show with the PIN</string>
+    <string name="hidden_hide">Hide them again</string>
+    <string name="pin_title">Show hidden categories</string>
+    <string name="pin_body">Enter your PIN. Hidden categories stay visible for this session.</string>
+    <plurals name="pin_wrong">
+        <item quantity="one">Wrong PIN. %1$s try left.</item>
+        <item quantity="other">Wrong PIN. %1$s tries left.</item>
+    </plurals>
+    <string name="pin_locked">Too many tries. Try again in %1$s</string>
+    <string name="pin_forgot">Forgot PIN?</string>
+    <string name="pin_delete">Delete</string>
+    <string name="pin_forgot_title">Forgot your PIN?</string>
+    <string name="pin_forgot_body">Open this address on a phone on the same Wi-Fi and choose Forgot PIN?. The TV then shows a one-time code for it.</string>
+    <string name="pin_none_title">No PIN yet</string>
+    <string name="pin_none_body">Choose a PIN on the web page first. Hidden categories stay hidden until then.</string>
+    <string name="pin_never_shown">Your PIN is never shown on this screen.</string>
 </resources>

@@ -8,6 +8,7 @@ import com.ielali.simpletv.data.Channel
 import com.ielali.simpletv.data.NowNext
 import com.ielali.simpletv.tv.LiveChannel
 import com.ielali.simpletv.tv.LiveController
+import com.ielali.simpletv.tv.PinPad
 import com.ielali.simpletv.tv.ShellController
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,9 +31,20 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         catalogs = tv.catalogs,
         logo = { ch -> tv.logos.found.value[ch.id]?.takeIf { !it.off }?.url },
         choices = { tv.settings.current().categoryChoices },
+        revealed = { tv.reveal.shown.value },
     )
     val live = LiveController(viewModelScope, catalog)
-    val shell = ShellController(live)
+
+    /** The PIN pad that shows hidden categories for the session (F4); tries count with the page's. */
+    val pad = PinPad(
+        viewModelScope,
+        clock = System::currentTimeMillis,
+        pinSet = { !tv.secrets.current().pin.isNullOrEmpty() },
+        lockedUntil = tv.pinAuth::lockedUntil,
+        verify = tv::checkPin,
+        onUnlock = tv.reveal::show,
+    )
+    val shell = ShellController(live, pad, tv.reveal)
 
     /** The key of a channel Live TV was asked to play but cannot (gone from the catalog, no address). */
     val unplayable = MutableStateFlow<String?>(null)
@@ -49,6 +61,10 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             // The page shows or hides a category (F4): the TV's lists follow without a restart.
             tv.settings.settings.map { it.categoryChoices }.distinctUntilChanged().drop(1).collect { live.refreshCategories() }
+        }
+        viewModelScope.launch {
+            // The PIN shows hidden categories, or they hide again: the lists follow at once.
+            tv.reveal.shown.drop(1).collect { live.refreshCategories() }
         }
     }
 

@@ -11,8 +11,8 @@ enum class Tab { LIVE, GUIDE, FILMS, SERIES, SEARCH, SETTINGS }
 /** Where focus is: the tab row, or the open tab's content. */
 enum class ShellFocus { TABS, CONTENT }
 
-/** Settings' rows. M3 has only the TV mode; M7 brings the rest of the Settings board. */
-enum class SettingsItem { TV_MODE }
+/** Settings' rows: the TV mode (M3) and hidden categories (M4); M7 brings the rest of the Settings board. */
+enum class SettingsItem { TV_MODE, HIDDEN_CATEGORIES }
 
 /** The TV mode dialog (board Mode): the focused card, and whether Simple waits for a second OK. */
 data class ModeDialog(val focused: TvMode, val confirming: Boolean = false, val failed: Boolean = false)
@@ -41,7 +41,14 @@ data class ShellResult(val handled: Boolean, val action: ShellAction? = null)
 class ShellController(
     /** Live TV's content (slice 4); without it the tab says "later", as the other tabs do. */
     private val live: LiveController? = null,
+    /** The PIN pad that shows hidden categories (M4); without it Settings has only the TV mode. */
+    private val pad: PinPad? = null,
+    private val reveal: HiddenReveal? = null,
 ) {
+    /** Settings' rows, top to bottom. */
+    val settingsItems: List<SettingsItem> =
+        if (pad != null && reveal != null) SettingsItem.entries else listOf(SettingsItem.TV_MODE)
+
     private val _state = MutableStateFlow(ShellState())
     val state: StateFlow<ShellState> = _state.asStateFlow()
 
@@ -52,6 +59,8 @@ class ShellController(
      */
     fun onKey(key: RemoteKey?, rtl: Boolean, repeat: Boolean = false): ShellResult {
         var s = _state.value
+        // The PIN pad has every key while it is open: number keys type, and tune nothing (ADR-036).
+        if (pad != null && pad.isOpen) return ShellResult(pad.onKey(key, repeat))
         // Full screen has every key, wherever focus was when it opened (a number typed just before UP
         // took focus to the tab row tunes a moment later): BACK must close it, never leave Telly.
         if (live != null && live.player.state.value != null) {
@@ -105,17 +114,35 @@ class ShellController(
         }
     }
 
-    private fun onContentKey(key: RemoteKey?, s: ShellState): ShellResult = when (key) {
-        // Settings' list has one row in M3: up from its top goes back to the tab row.
-        RemoteKey.UP, RemoteKey.BACK, RemoteKey.ESCAPE -> { _state.value = s.copy(focus = ShellFocus.TABS); HANDLED }
-        RemoteKey.OK -> {
-            if (s.tab == Tab.SETTINGS && s.settingsItem == SettingsItem.TV_MODE) {
-                _state.value = s.copy(modeDialog = ModeDialog(focused = TvMode.FULL))
+    private fun onContentKey(key: RemoteKey?, s: ShellState): ShellResult {
+        val i = settingsItems.indexOf(s.settingsItem).coerceAtLeast(0)
+        return when (key) {
+            // Up from Settings' top row, or BACK, goes back to the tab row.
+            RemoteKey.UP -> {
+                _state.value = if (i > 0) s.copy(settingsItem = settingsItems[i - 1]) else s.copy(focus = ShellFocus.TABS)
+                HANDLED
             }
-            HANDLED
+            RemoteKey.BACK, RemoteKey.ESCAPE -> { _state.value = s.copy(focus = ShellFocus.TABS); HANDLED }
+            RemoteKey.DOWN -> { _state.value = s.copy(settingsItem = settingsItems[(i + 1).coerceAtMost(settingsItems.lastIndex)]); HANDLED }
+            RemoteKey.OK -> { if (s.tab == Tab.SETTINGS) openItem(s.settingsItem, s); HANDLED }
+            RemoteKey.LEFT, RemoteKey.RIGHT -> HANDLED
+            else -> NOT_HANDLED
         }
-        RemoteKey.DOWN, RemoteKey.LEFT, RemoteKey.RIGHT -> HANDLED
-        else -> NOT_HANDLED
+    }
+
+    /**
+     * OK on a Settings row. Hidden categories: the PIN pad while they are hidden; once shown, OK hides
+     * them again, which needs no PIN.
+     */
+    private fun openItem(item: SettingsItem, s: ShellState) {
+        when (item) {
+            SettingsItem.TV_MODE -> _state.value = s.copy(modeDialog = ModeDialog(focused = TvMode.FULL))
+            SettingsItem.HIDDEN_CATEGORIES -> if (reveal?.shown?.value == true) reveal.hide() else {
+                // A number typed just before would tune a moment later, full screen over the pad.
+                live?.player?.cancelDigits()
+                pad?.open()
+            }
+        }
     }
 
     /** The dialog keeps every named key while it is open; two cards, Full first. */
@@ -146,7 +173,7 @@ class ShellController(
         s.modeDialog != null || key in setOf(RemoteKey.OK, RemoteKey.BACK, RemoteKey.ESCAPE)
 
     /** Full mode opens again (after Simple mode): on Live TV, the tab row focused, no dialog. */
-    fun reset() { _state.value = ShellState(); live?.reset() }
+    fun reset() { _state.value = ShellState(); pad?.close(); live?.reset() }
 
     /** The switch to Simple did not save: the dialog comes back on Simple, saying so. */
     fun switchFailed() {
@@ -156,21 +183,22 @@ class ShellController(
     // Touch and accessibility actions (ADR-035): what a tap, or TalkBack's activate, does.
 
     /** Opens [tab]; focus stays on the tab row, as after moving to it with the arrows. */
-    fun selectTab(tab: Tab) { if (_state.value.modeDialog == null) move(tab) }
+    fun selectTab(tab: Tab) { if (_state.value.modeDialog == null && pad?.isOpen != true) move(tab) }
 
     /** A tap or TalkBack's activate in Live TV's content puts focus there. */
     fun focusLive() {
         val s = _state.value
-        if (live == null || s.modeDialog != null) return
+        if (live == null || s.modeDialog != null || pad?.isOpen == true) return
         if (s.tab != Tab.LIVE || s.focus != ShellFocus.CONTENT) live.enter()
         _state.value = s.copy(tab = Tab.LIVE, focus = ShellFocus.CONTENT)
     }
 
-    /** Opens a Settings row: in M3, the TV mode dialog. */
+    /** Opens a Settings row (a tap): the TV mode dialog, or the hidden categories' PIN pad. */
     fun openSettingsItem(item: SettingsItem) {
-        if (item == SettingsItem.TV_MODE) {
-            _state.value = ShellState(tab = Tab.SETTINGS, focus = ShellFocus.CONTENT, modeDialog = ModeDialog(TvMode.FULL))
-        }
+        if (item !in settingsItems || _state.value.modeDialog != null || pad?.isOpen == true) return
+        val s = ShellState(tab = Tab.SETTINGS, focus = ShellFocus.CONTENT, settingsItem = item)
+        _state.value = s
+        openItem(item, s)
     }
 
     /** A mode card chosen directly: Full closes the dialog, Simple asks for the same confirmation. */
