@@ -32,7 +32,7 @@
     <string name="settings_escape">To use the TV’s own settings, hold BACK for 5 seconds.</string>
     <!-- Simple mode: leaving it with the PIN (S6), and the one-time sign-in code (ADR-033, ADR-036) -->
     <string name="simple_pin_enter">Enter the PIN</string>
-    <string name="simple_pin_hint">Number keys, then OK. Press BACK to return to TV.</string>
+    <string name="simple_pin_hint">Number keys or arrows, then OK. Press BACK to return to TV.</string>
     <string name="simple_pin_wrong">Wrong PIN</string>
     <plurals name="simple_pin_tries">
         <item quantity="one">%1$d try left. Press BACK to return to TV.</item>

@@ -183,6 +183,9 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Later
 
+- MENU (or a Menu button) with the channel list open on a channel that lives in the YouTube app:
+  closing the list sends that channel back to YouTube while the settings card opens behind it, so
+  the card is not seen. Older than ADR-039 for MENU itself (found in its review).
 - The page's address on the TV shows the placeholder `<tv-ip-address>` untranslated when the TV has
   no network (Simple mode's screens and Full mode's PIN panels share the helper). Say "No network"
   in the TV's language instead (found in the M4 slice 3 review).

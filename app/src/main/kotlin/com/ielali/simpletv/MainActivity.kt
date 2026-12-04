@@ -212,6 +212,13 @@ class MainActivity : ComponentActivity() {
                 if (event.action == KeyEvent.ACTION_UP && (key == RemoteKey.OK || key == RemoteKey.BACK)) app().pinAuth.dismissCode()
                 return true
             }
+            // The page's Remote buttons card finds a spare button in Full mode too; never while the PIN
+            // pad is open (what is typed there is the PIN).
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && shellVm.pad.state.value == null) {
+                KeyLog.shared.record(
+                    KeyLogEntry(System.currentTimeMillis(), event.keyCode, KeyEvent.keyCodeToString(event.keyCode), "app", "HANDLED")
+                )
+            }
             return fullKey(key, event)
         }
         // Nothing typed into the leave-PIN band reaches the key log: it would be the PIN.
@@ -226,9 +233,9 @@ class MainActivity : ComponentActivity() {
         }
         if (!vm.handles(key, event.keyCode)) return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN) {
-            if (event.repeatCount == 0) vm.onKeyDown(key, event.keyCode) else vm.onKeyRepeat(key, event.keyCode)
+            if (event.repeatCount == 0) vm.onKeyDown(key, event.keyCode) else vm.onKeyRepeat(key)
         } else if (event.action == KeyEvent.ACTION_UP) {
-            vm.onKeyUp(key, event.keyCode, event.eventTime - event.downTime)
+            vm.onKeyUp(event.keyCode, if (event.isCanceled) 0L else event.eventTime - event.downTime)
         }
         return true
     }
@@ -255,7 +262,9 @@ class MainActivity : ComponentActivity() {
     private fun fullOk(event: KeyEvent): Boolean? {
         val shell = shellVm.shell
         val r = when {
-            event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 -> { shell.onOkDown(); return true }
+            // Not while the filter's field has the keys: OK is the system keyboard's and the field's.
+            event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 -> return if (shell.onOkDown()) true else null
+            event.action == KeyEvent.ACTION_UP && event.isCanceled -> { shell.onOkCancel(); return true }
             // Android's first repeat comes at its long-press time (and carries FLAG_LONG_PRESS).
             event.action == KeyEvent.ACTION_DOWN -> shell.onOkHeld(rightToLeft())
             event.action == KeyEvent.ACTION_UP -> shell.onOkUp(rightToLeft())

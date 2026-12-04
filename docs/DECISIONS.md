@@ -1629,17 +1629,26 @@ held button at about 5 s.
 **Decision.**
 - **Hold OK for 4 s** opens the leave-PIN band, on Telly's screen and over YouTube (where OK still
   reaches YouTube). MENU's hold stays and is 4 s too. Every remote has OK; 4 s ends well inside
-  what the remote sends. A viewer who holds OK by accident only sees the band, which needs the PIN
-  and closes on BACK or after 20 s.
+  what the remote sends. The press still does what OK does first (watches the list's channel, pauses
+  a film channel); only a hold also opens the band, which needs the PIN and closes on BACK or after
+  20 s. Making Simple mode's OK act on release instead would change every viewer's OK (S8).
+- **The band has a number pad**: the Kogan remote has no number keys either. The same 3×4 grid as
+  Full mode's PIN pad (1–9, Delete, 0, OK), moved with the arrows, never mirrored; number keys still
+  type and move focus to the pad's OK, so "number keys, then OK" works as before. It shows only after
+  the hold, for the household; the viewer's screens stay without a keyboard (S2).
+- **A hold belongs to the button that started it**: only its first press starts one and only its
+  release ends it, so a press that began in Full mode, or a job changed on the page mid-press, cannot
+  leave a hold running.
 - **Full mode: a long OK press** (Android's long-press time) opens a focused channel's options where
   MENU would; elsewhere it is plain OK, once. Full mode's OK therefore acts on release, the usual
-  Google TV way; the hint reads "HOLD OK".
+  Google TV way; the hint reads "HOLD OK". Another key during the press, or a cancelled press,
+  drops it; while the category filter is typed in, OK stays the field's.
 - **A Menu job on the page's Remote buttons card**, beside channel list and previous channel: a
   spare button acts as MENU in both modes (settings card, its hold, channel options). One job per
-  button, list first, then previous, then Menu. With the guard, a Menu button is never blocked and
+  button, list first, then previous, then Menu; up to 4 buttons per job, and the page says so. The
+  key log records Full mode's presses too (never while the PIN pad is open), so the card finds them. With the guard, a Menu button is never blocked and
   is MENU over YouTube (a short press does nothing there).
 - Not adopted: a press pattern (OK three times), which a viewer can stumble into more easily than a
   hold; mapping a fixed app button, which differs per remote and may open its app before Telly sees it.
 
 **Consequences.** S6 reads "hold OK (or MENU) for 4 s". Remotes with MENU work as before, 1 s sooner.
-

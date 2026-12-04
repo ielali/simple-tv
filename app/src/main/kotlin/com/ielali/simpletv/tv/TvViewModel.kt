@@ -502,7 +502,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         // them mid-press. Everything else read here only changes on this (the main) thread.
         val role = controller.roleOf(keyCode)
         // Holding OK or MENU (or a caregiver's Menu button) for 4 s asks for the PIN (S6, ADR-039).
-        if (LeaveSimple.holdKey(ScreenKeys.named(key, role))) simpleTv.leave.onMenuDown()
+        if (LeaveSimple.holdKey(ScreenKeys.named(key, role))) simpleTv.leave.onMenuDown(keyCode)
         val q = queueChannel()
         val decision = ScreenKeys.onKeyDown(
             key,
@@ -530,14 +530,15 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** A held arrow or channel key keeps moving through the list. */
-    fun onKeyRepeat(key: RemoteKey?, keyCode: Int) {
-        if (LeaveSimple.holdKey(ScreenKeys.named(key, controller.roleOf(keyCode)))) simpleTv.leave.onMenuDown()
+    fun onKeyRepeat(key: RemoteKey?) {
+        // A hold starts on the first press only: repeats of a press that began in Full mode (the OK that
+        // confirmed Simple) must not start one here.
         if (ScreenKeys.repeatsInList(key, controller.isListOpen())) controller.onListKey(key)
     }
 
-    /** OK or MENU let go: a hold shorter than 4 s opens nothing. */
-    fun onKeyUp(key: RemoteKey?, keyCode: Int, heldMs: Long) {
-        if (LeaveSimple.holdKey(ScreenKeys.named(key, controller.roleOf(keyCode)))) simpleTv.leave.onMenuUp(heldMs)
+    /** A button let go: it ends the hold it started (whatever its job is now); shorter than 4 s opens nothing. */
+    fun onKeyUp(keyCode: Int, heldMs: Long) {
+        simpleTv.leave.onMenuUp(heldMs, keyCode)
     }
 
     private fun codeShowing() = simpleTv.pinAuth.code.value?.let { it.expiresAt > System.currentTimeMillis() } == true

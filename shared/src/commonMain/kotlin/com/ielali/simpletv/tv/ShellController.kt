@@ -63,6 +63,9 @@ class ShellController(
      * and holding BACK cannot run all the way out of Telly.
      */
     fun onKey(key: RemoteKey?, rtl: Boolean, repeat: Boolean = false): ShellResult {
+        // Another key while OK is down (BACK closing the PIN pad...): that OK's release does nothing,
+        // so it cannot act on whatever screen the other key opened.
+        if (okDown && !okActed && key != RemoteKey.OK) okActed = true
         var s = _state.value
         // The PIN pad has every key while it is open: number keys type, and tune nothing (ADR-036).
         if (pad != null && pad.isOpen) return ShellResult(pad.onKey(key, repeat))
@@ -206,7 +209,19 @@ class ShellController(
      * OK pressed (ADR-039). Full mode's OK acts on release, so that holding it can mean MENU on remotes
      * without one, like the Kogan's: [onOkHeld] at the platform's long press, [onOkUp] on release.
      */
-    fun onOkDown() { okDown = true; okActed = false }
+    fun onOkDown(): Boolean {
+        // While the filter's field is open OK is the field's and the system keyboard's.
+        if (live?.editingFilter == true && _state.value.tab == Tab.LIVE && _state.value.focus == ShellFocus.CONTENT) {
+            okDown = false
+            return false
+        }
+        okDown = true
+        okActed = false
+        return true
+    }
+
+    /** The platform cancelled the press (focus left the window mid-press): its release does nothing. */
+    fun onOkCancel() { okDown = false }
 
     /**
      * OK held past the long-press time: a channel's options where MENU opens them, else plain OK, once.

@@ -3476,6 +3476,9 @@ screens.settings = (() => {
     $$('[data-job]', el).forEach((sel) => sel.onchange = async () => {
       const code = +sel.dataset.job; const job = sel.value; const se = state.settings;
       const without = (a) => (a || []).filter((c) => c !== code);
+      // The TV keeps 4 buttons per job (ButtonRoles): say so rather than lose this button's old job.
+      const field = { list: 'listButtons', previous: 'previousButtons', menu: 'menuButtons' }[job];
+      if (field && without(se[field]).length >= 4) { toast('Up to 4 buttons can have that job. Give one of them another job first.'); paint(); return; }
       const patch = { listButtons: without(se.listButtons), previousButtons: without(se.previousButtons), menuButtons: without(se.menuButtons), guardBlockedKeys: without(se.guardBlockedKeys) };
       if (job === 'list') patch.listButtons.push(code);
       if (job === 'previous') patch.previousButtons.push(code);

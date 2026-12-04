@@ -239,11 +239,14 @@ class SimpleTvApp : Application() {
             }
         }
         // Over the YouTube app (Simple mode), the band or a code brings Telly's screen forward; once
-        // both are gone, a channel that lives in the YouTube app goes back there.
+        // both are gone, a channel that lives in the YouTube app goes back there. Not when the band
+        // closed because the PIN left Simple mode: the saved mode is read here, since the controller's
+        // copy of the settings may not have caught up, and Full mode (no guard) must stay on Telly
+        // rather than land in YouTube, where BACK would browse YouTube itself.
         appScope.launch {
             kotlinx.coroutines.flow.combine(leave.band, pinAuth.code) { b, c -> b != null || c != null }
                 .distinctUntilChanged().drop(1).collect { held ->
-                    if (!held) tv.resumeExternal()
+                    if (!held && settings.current().mode == com.ielali.simpletv.data.TvMode.SIMPLE) tv.resumeExternal()
                     else if (settings.current().mode == com.ielali.simpletv.data.TvMode.SIMPLE && !tv.appVisible.value) external.bringAppToFront()
                 }
         }

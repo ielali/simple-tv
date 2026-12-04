@@ -72,4 +72,23 @@ class ShellOkHoldTest {
     @Test fun `a release without its press is not the shell's`() {
         assertFalse(ShellController().onOkUp(rtl = false).handled)
     }
+
+    @Test fun `another key during OK drops that OK - its release acts on nothing`() = runTest {
+        val r = rig()
+        r.shell.onOkDown()
+        r.shell.onKey(RemoteKey.RIGHT, rtl = false)
+        assertTrue(r.shell.onOkUp(rtl = false).handled)
+        runCurrent()
+        assertNull(r.live.player.state.value)
+        assertNull(r.live.editor.state.value.options)
+    }
+
+    @Test fun `a cancelled press does nothing on release`() = runTest {
+        val r = rig()
+        r.shell.onOkDown()
+        r.shell.onOkCancel()
+        assertFalse(r.shell.onOkUp(rtl = false).handled)
+        runCurrent()
+        assertNull(r.live.player.state.value)
+    }
 }

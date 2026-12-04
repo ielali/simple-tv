@@ -84,8 +84,10 @@ data class ModeResult(
  * Switches the TV between modes, one switch at a time (ADR-033).
  *
  * The mode is saved first, so a step that fails leaves the TV in the new mode with that step to put
- * right at the next start ([reconcile]), never half in the old one. To Full: the guard goes off, then
- * Telly stops offering itself as the home screen. To Simple: the page's server comes on (it is how
+ * right at the next start ([reconcile]), never half in the old one. To Full: Telly comes to the front
+ * (a channel may be playing in the YouTube app, where without the guard BACK would browse YouTube
+ * itself), while the guard can still start it; then the guard goes off and Telly stops offering itself
+ * as the home screen. To Simple: the page's server comes on (it is how
  * Simple mode is set up), Telly offers itself as the home screen again, the guard goes back to the
  * household's choice, and Telly comes to the front so the viewer sees their channel.
  */
@@ -98,6 +100,7 @@ class ModeSwitcher(private val effects: ModeEffects) {
             ?: return@withLock ModeResult(current.mode, saved = false)
         when (target) {
             TvMode.FULL -> {
+                if (current.mode != TvMode.FULL) effects.bringForward()
                 val guardOk = effects.applyGuard(false)
                 val homeOk = effects.offerHome(false)
                 ModeResult(TvMode.FULL, saved = true, homeOk = homeOk, guardOk = guardOk, serverOk = true)
