@@ -22,6 +22,8 @@ import com.ielali.simpletv.guard.KeyLog
 import com.ielali.simpletv.guard.KeyLogEntry
 import com.ielali.simpletv.data.TvMode
 import com.ielali.simpletv.tv.ForgotPinDialog
+import com.ielali.simpletv.full.PinPadView
+import com.ielali.simpletv.config.NetworkAddress
 import com.ielali.simpletv.data.SourceType
 import com.ielali.simpletv.full.Digits
 import com.ielali.simpletv.full.FullPlayer
@@ -121,6 +123,8 @@ class MainActivity : ComponentActivity() {
                 val player by shellVm.live.player.state.collectAsStateWithLifecycle()
                 val digits by shellVm.live.player.digits.collectAsStateWithLifecycle()
                 val editState by shellVm.live.editor.state.collectAsStateWithLifecycle()
+                val padState by shellVm.pad.state.collectAsStateWithLifecycle()
+                val hiddenShown by app.reveal.shown.collectAsStateWithLifecycle()
                 player?.let { p ->
                     FullPlayer(p, digits, nowNext = guideVersion.let { shellVm.nowNext(p.channel) }, video = { WindowVideo(vm.engine.player) })
                 } ?: FullShell(
@@ -128,6 +132,8 @@ class MainActivity : ComponentActivity() {
                     onTab = shellVm.shell::selectTab,
                     onSettingsItem = shellVm.shell::openSettingsItem,
                     onMode = { act(shellVm.shell.chooseMode(it).action) },
+                    settingsItems = shellVm.shell.settingsItems,
+                    hiddenShown = hiddenShown,
                     live = {
                         LiveTv(
                             liveState, playback,
@@ -137,7 +143,10 @@ class MainActivity : ComponentActivity() {
                             video = { WindowVideo(vm.engine.player) },
                         )
                     },
-                    overlay = { MineEditView(editState, choose = shellVm.live.editor::chooseAt) },
+                    overlay = {
+                        MineEditView(editState, choose = shellVm.live.editor::chooseAt)
+                        padState?.let { PinPadView(it, address = NetworkAddress.configUrl(app.page), press = shellVm.pad::press) }
+                    },
                 )
                 if (player == null && digits.isNotEmpty()) {
                     Box(Modifier.fillMaxSize()) { Digits(digits, Modifier.align(Alignment.TopEnd)) }
@@ -250,6 +259,8 @@ class MainActivity : ComponentActivity() {
         shellVm.live.player.cancelDigits()
         // Standby, or another app in front: a live channel gives up its stream until Telly is back.
         vm.engine.onScreenGone()
+        // Telly closed, or another app in front: hidden categories hide again (ADR-036), the pad goes.
+        if (!isChangingConfigurations) { app().reveal.hide(); shellVm.pad.close() }
         super.onStop()
     }
 

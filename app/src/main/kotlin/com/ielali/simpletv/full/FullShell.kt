@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
@@ -83,6 +84,9 @@ fun FullShell(
     onTab: (Tab) -> Unit = {},
     onSettingsItem: (SettingsItem) -> Unit = {},
     onMode: (TvMode) -> Unit = {},
+    /** Settings' rows (ShellController.settingsItems), and whether hidden categories are shown for now. */
+    settingsItems: List<SettingsItem> = listOf(SettingsItem.TV_MODE),
+    hiddenShown: Boolean = false,
     /** Live TV's content (slice 4); null shows the "later" message as the other tabs do. */
     live: (@Composable () -> Unit)? = null,
     /** Drawn over everything: My channels' options and reorder list (M4). */
@@ -95,7 +99,7 @@ fun FullShell(
                 Spacer(Modifier.height(14.dp))
                 Box(Modifier.weight(1f).fillMaxWidth().padding(end = TellyDimens.SafeSideH)) {
                     when (state.tab) {
-                        Tab.SETTINGS -> SettingsContent(state, onSettingsItem)
+                        Tab.SETTINGS -> SettingsContent(state, settingsItems, hiddenShown, onSettingsItem)
                         Tab.LIVE -> live?.invoke() ?: Soon()
                         else -> Soon()
                     }
@@ -203,34 +207,65 @@ private fun Soon() {
     }
 }
 
-/** Settings (board Settings): the list of sections and the chosen one. M3 has only the TV mode. */
+/** Settings (board Settings): the list of sections and the chosen one: the TV mode, and hidden categories (M4). */
 @Composable
-private fun SettingsContent(state: ShellState, onSettingsItem: (SettingsItem) -> Unit) {
+private fun SettingsContent(state: ShellState, items: List<SettingsItem>, hiddenShown: Boolean, onSettingsItem: (SettingsItem) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
         Column(Modifier.width(260.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            val focused = state.focus == ShellFocus.CONTENT && state.modeDialog == null
-            TellySurface(
-                focused = focused, selected = !focused, shape = RoundedCornerShape(TellyDimens.RadiusCard),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                    .semantics { role = Role.Button; onClick { onSettingsItem(SettingsItem.TV_MODE); true } },
-            ) { ink ->
-                Text(stringResource(R.string.settings_tv_mode), color = ink, fontSize = TellyType.Body, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp))
+            for (item in items) {
+                val chosen = state.settingsItem == item
+                val focused = chosen && state.focus == ShellFocus.CONTENT && state.modeDialog == null
+                TellySurface(
+                    focused = focused, selected = chosen && !focused, shape = RoundedCornerShape(TellyDimens.RadiusCard),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                        .semantics { role = Role.Button; onClick { onSettingsItem(item); true } },
+                ) { ink ->
+                    Text(settingsName(item), color = ink, fontSize = TellyType.Body, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp))
+                }
             }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(R.string.settings_tv_mode), color = TellyColors.Text, fontSize = TellyType.Section, fontWeight = FontWeight.SemiBold)
+            Text(settingsName(state.settingsItem), color = TellyColors.Text, fontSize = TellyType.Section, fontWeight = FontWeight.SemiBold)
             Row(
                 Modifier.fillMaxWidth().background(TellyColors.Card, RoundedCornerShape(TellyDimens.RadiusCard)).padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(stringResource(R.string.mode_full), color = TellyColors.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-                Pill(stringResource(R.string.mode_current))
+                when (state.settingsItem) {
+                    SettingsItem.TV_MODE -> {
+                        Text(stringResource(R.string.mode_full), color = TellyColors.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                        Pill(stringResource(R.string.mode_current))
+                    }
+                    SettingsItem.HIDDEN_CATEGORIES -> {
+                        Icon(Icons.Filled.Lock, contentDescription = null, tint = TellyColors.Muted, modifier = Modifier.size(24.dp))
+                        Text(
+                            stringResource(if (hiddenShown) R.string.hidden_state_shown else R.string.hidden_state_hidden),
+                            color = TellyColors.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
+                        )
+                        KeyHint(stringResource(R.string.hint_ok), stringResource(if (hiddenShown) R.string.hidden_hide else R.string.hidden_show))
+                    }
+                }
             }
-            Text(stringResource(R.string.mode_full_desc), color = TellyColors.Muted, fontSize = 18.sp)
+            Text(
+                stringResource(
+                    when (state.settingsItem) {
+                        SettingsItem.TV_MODE -> R.string.mode_full_desc
+                        SettingsItem.HIDDEN_CATEGORIES -> if (hiddenShown) R.string.hidden_desc_shown else R.string.hidden_desc
+                    },
+                ),
+                color = TellyColors.Muted, fontSize = 18.sp,
+            )
         }
     }
 }
+
+@Composable
+private fun settingsName(item: SettingsItem) = stringResource(
+    when (item) {
+        SettingsItem.TV_MODE -> R.string.settings_tv_mode
+        SettingsItem.HIDDEN_CATEGORIES -> R.string.settings_hidden
+    },
+)
 
 @Composable
 private fun Pill(text: String) {

@@ -42,6 +42,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
@@ -66,6 +67,19 @@ class SimpleTvApp : Application() {
 
     /** The PIN's rules and the one-time code, shared by the page and the TV (ADR-033). */
     val pinAuth = com.ielali.simpletv.config.PinAuth()
+
+    /** Hidden categories shown for the session by the PIN (F4, ADR-036). */
+    val reveal = com.ielali.simpletv.tv.HiddenReveal()
+
+    /** A PIN typed on the TV, checked as the page's sign-in is: one count of tries, one lock (A8). */
+    fun checkPin(entered: String): com.ielali.simpletv.tv.PinVerdict =
+        when (val r = pinAuth.check(entered, secrets.current().pin)) {
+            is com.ielali.simpletv.config.PinAuth.LoginResult.Ok -> com.ielali.simpletv.tv.PinVerdict.Ok
+            is com.ielali.simpletv.config.PinAuth.LoginResult.Wrong -> com.ielali.simpletv.tv.PinVerdict.Wrong(r.triesLeft)
+            is com.ielali.simpletv.config.PinAuth.LoginResult.Locked ->
+                com.ielali.simpletv.tv.PinVerdict.Locked(System.currentTimeMillis() + r.retryAfterSeconds * 1000)
+            com.ielali.simpletv.config.PinAuth.LoginResult.NoPin -> com.ielali.simpletv.tv.PinVerdict.NoPin
+        }
 
     /** Holding MENU and typing the PIN to leave Simple mode (S6); driven by the screen and the guard. */
     lateinit var leave: com.ielali.simpletv.tv.LeaveSimple
@@ -210,15 +224,7 @@ class SimpleTvApp : Application() {
             clock = System::currentTimeMillis,
             pinSet = { !secrets.current().pin.isNullOrEmpty() },
             lockedUntil = pinAuth::lockedUntil,
-            verify = { entered ->
-                when (val r = pinAuth.check(entered, secrets.current().pin)) {
-                    is com.ielali.simpletv.config.PinAuth.LoginResult.Ok -> com.ielali.simpletv.tv.PinVerdict.Ok
-                    is com.ielali.simpletv.config.PinAuth.LoginResult.Wrong -> com.ielali.simpletv.tv.PinVerdict.Wrong(r.triesLeft)
-                    is com.ielali.simpletv.config.PinAuth.LoginResult.Locked ->
-                        com.ielali.simpletv.tv.PinVerdict.Locked(System.currentTimeMillis() + r.retryAfterSeconds * 1000)
-                    com.ielali.simpletv.config.PinAuth.LoginResult.NoPin -> com.ielali.simpletv.tv.PinVerdict.NoPin
-                }
-            },
+            verify = ::checkPin,
             onUnlock = {
                 val r = modes.switchTo(com.ielali.simpletv.data.TvMode.FULL)
                 Log.i("TellyMode", "Left Simple mode from the remote: ${if (r.saved) "done" else "not saved"}")
@@ -240,6 +246,13 @@ class SimpleTvApp : Application() {
                     if (!held) tv.resumeExternal()
                     else if (settings.current().mode == com.ielali.simpletv.data.TvMode.SIMPLE && !tv.appVisible.value) external.bringAppToFront()
                 }
+        }
+        // Hidden categories hide again when the TV's screen turns off (ADR-036) and when Simple mode starts.
+        registerReceiver(object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) { reveal.hide() }
+        }, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF))
+        appScope.launch {
+            settings.settings.map { it.mode }.distinctUntilChanged().collect { if (it == com.ielali.simpletv.data.TvMode.SIMPLE) reveal.hide() }
         }
         loader = ProviderLoader(HttpFetcher())
         val db = openTellyDatabase(this)
