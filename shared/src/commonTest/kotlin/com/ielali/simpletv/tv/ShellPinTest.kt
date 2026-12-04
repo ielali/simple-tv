@@ -43,7 +43,7 @@ class ShellPinTest {
         assertEquals(SettingsItem.HIDDEN_CATEGORIES, shell.state.value.settingsItem)
     }
 
-    @Test fun `OK on Hidden categories opens the pad, and the right PIN shows them`() = runTest {
+    @Test fun `OK on Hidden categories opens the pad - and the right PIN shows them`() = runTest {
         val r = rig()
         r.toHiddenRow()
         r.shell.press(RemoteKey.OK)
@@ -80,7 +80,7 @@ class ShellPinTest {
         assertTrue(r.pad.isOpen)
     }
 
-    @Test fun `the right PIN shows the hidden category in Live TV, and hiding takes it away`() = runTest {
+    @Test fun `the right PIN shows the hidden category in Live TV - and hiding takes it away`() = runTest {
         val reveal = HiddenReveal()
         val data = object : LiveData {
             override suspend fun mine() = emptyList<LiveChannel>()
@@ -121,7 +121,7 @@ class ShellPinTest {
         assertFalse(r.reveal.shown.value)
     }
 
-    @Test fun `once shown, OK hides them again without the PIN`() = runTest {
+    @Test fun `once shown - OK hides them again without the PIN`() = runTest {
         val r = rig()
         r.reveal.show()
         r.toHiddenRow()

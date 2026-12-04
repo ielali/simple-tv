@@ -70,7 +70,7 @@ class PinPadTest {
         assertEquals(listOf("2468"), r.lock.tried)
     }
 
-    @Test fun `the pad's own keys type, delete and confirm`() = runTest {
+    @Test fun `the pad's own keys type - delete and confirm`() = runTest {
         val r = rig()
         r.pad.open()
         // From 5: up to 2, OK types it; then 4 (left, down), 6 (right twice), 8 (down, left).
@@ -101,7 +101,7 @@ class PinPadTest {
         assertEquals(PinPad.ZERO, r.pad.state.value!!.focus)
     }
 
-    @Test fun `six digits at most, and the slots never tell the length`() = runTest {
+    @Test fun `six digits at most - and the slots never tell the length`() = runTest {
         val r = rig()
         r.pad.open()
         r.pad.type("123456789")
@@ -110,7 +110,7 @@ class PinPadTest {
         assertEquals(listOf("123456"), r.lock.tried)
     }
 
-    @Test fun `a wrong PIN says the tries left, empties the slots and lands on 5`() = runTest {
+    @Test fun `a wrong PIN says the tries left - empties the slots and lands on 5`() = runTest {
         val r = rig()
         r.pad.open()
         r.pad.type("1111"); r.pad.press(PinPad.OK); runCurrent()
@@ -145,7 +145,7 @@ class PinPadTest {
         assertTrue(r.lock.tried.isEmpty())
     }
 
-    @Test fun `a lock the page clears (a new PIN) lets the pad type at once`() = runTest {
+    @Test fun `a lock the page clears with a new PIN lets the pad type at once`() = runTest {
         val r = rig()
         r.lock.until = testScheduler.currentTime + 300_000
         r.pad.open()
@@ -169,7 +169,7 @@ class PinPadTest {
         assertNull(pad.state.value)
     }
 
-    @Test fun `typing waits while a try is checked, so the slots always match what is sent`() = runTest {
+    @Test fun `typing waits while a try is checked - so the slots always match what is sent`() = runTest {
         val lock = Lock { testScheduler.currentTime }
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
         val pad = PinPad(backgroundScope, { testScheduler.currentTime }, { true }, { 0L }, verify = { gate.await(); lock.check(it) }, onUnlock = {})
@@ -259,7 +259,7 @@ class PinPadTest {
         assertEquals(0, r.unlocked)
     }
 
-    @Test fun `every key is the pad's while it is open, BACK closes it`() = runTest {
+    @Test fun `every key is the pad's while it is open - BACK closes it`() = runTest {
         val r = rig()
         assertFalse(r.pad.onKey(RemoteKey.DIGIT_1))
         r.pad.open()
