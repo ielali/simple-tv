@@ -8,6 +8,7 @@ import com.ielali.simpletv.data.CatalogType
 import com.ielali.simpletv.data.Channel
 import com.ielali.simpletv.data.FilmMeta
 import com.ielali.simpletv.data.PlaylistSpec
+import com.ielali.simpletv.data.SearchText
 
 /**
  * The page's and the film channels' catalog questions, answered from the database (ADR-038) with the
@@ -93,6 +94,34 @@ class CatalogStore(private val dao: CatalogDao) {
         val (total, page) = dao.page(provider, CatalogFilter(CatalogType.LIVE, group = group, words = CatalogQuery.words(q)), offset, limit, CatalogOrder.PROVIDER)
         return total to page.second
     }
+
+    /**
+     * Full mode's Search: one page of items whose names hold every word of [q], across [providers]
+     * and [types], leaving out [hidden] categories; the total and the page, without addresses.
+     */
+    suspend fun search(
+        q: String,
+        providers: Collection<String>,
+        types: Collection<CatalogType>,
+        hidden: List<HiddenGroups>,
+        offset: Int,
+        limit: Int,
+    ): Pair<Int, List<Found>> {
+        val words = CatalogQuery.words(q).map(SearchText::fold).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return 0 to emptyList()
+        val (total, rows) = dao.search(SearchFilter(words, providers, types, hidden), offset, limit.coerceIn(1, CatalogQuery.MAX_LIMIT))
+        return total to rows.map { Found(it.provider, it.toItem(null)) }
+    }
+
+    /** How many items of each type [search] finds over every type. */
+    suspend fun searchCounts(q: String, providers: Collection<String>, hidden: List<HiddenGroups>): Map<CatalogType, Int> {
+        val words = CatalogQuery.words(q).map(SearchText::fold).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return emptyMap()
+        return dao.searchCounts(SearchFilter(words, providers, CatalogType.entries, hidden)).associate { it.type to it.count }
+    }
+
+    /** Every category of [provider]'s catalog of [type], with its count; "" is "No category". */
+    suspend fun categoryCounts(provider: String, type: CatalogType): List<CategoryCount> = dao.categories(provider, type)
 
     suspend fun liveIds(provider: String): Set<String>? = if (isLoaded(provider)) dao.liveIds(provider).toHashSet() else null
 }

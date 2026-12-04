@@ -10,6 +10,7 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
@@ -23,6 +24,9 @@ import com.ielali.simpletv.guard.KeyLogEntry
 import com.ielali.simpletv.data.TvMode
 import com.ielali.simpletv.tv.ForgotPinDialog
 import com.ielali.simpletv.full.PinPadView
+import com.ielali.simpletv.full.SearchTaps
+import com.ielali.simpletv.full.SearchView
+import com.ielali.simpletv.tv.ShellFocus
 import com.ielali.simpletv.config.NetworkAddress
 import com.ielali.simpletv.data.SourceType
 import com.ielali.simpletv.full.Digits
@@ -124,6 +128,8 @@ class MainActivity : ComponentActivity() {
                 val digits by shellVm.live.player.digits.collectAsStateWithLifecycle()
                 val editState by shellVm.live.editor.state.collectAsStateWithLifecycle()
                 val padState by shellVm.pad.state.collectAsStateWithLifecycle()
+                val searchState by shellVm.search.state.collectAsStateWithLifecycle()
+                val searchTaps = remember(shellVm) { SearchTaps(shellVm.search::tapKey, shellVm.search::tapFilter, shellVm.shell::tapSearchResult) }
                 val hiddenShown by app.reveal.shown.collectAsStateWithLifecycle()
                 player?.let { p ->
                     FullPlayer(p, digits, nowNext = guideVersion.let { shellVm.nowNext(p.channel) }, video = { WindowVideo(vm.engine.player) })
@@ -143,6 +149,7 @@ class MainActivity : ComponentActivity() {
                             video = { WindowVideo(vm.engine.player) },
                         )
                     },
+                    search = { SearchView(searchState, active = shellState.focus == ShellFocus.CONTENT, taps = searchTaps) },
                     overlay = {
                         MineEditView(editState, choose = shellVm.live.editor::chooseAt)
                         padState?.let { PinPadView(it, address = { NetworkAddress.configUrl(app.page) }, press = shellVm.pad::press, back = shellVm.pad::back) }

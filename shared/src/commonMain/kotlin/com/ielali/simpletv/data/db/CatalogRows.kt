@@ -1,5 +1,7 @@
 package com.ielali.simpletv.data.db
 
+import com.ielali.simpletv.data.SearchText
+
 import com.ielali.simpletv.data.CatalogItem
 import com.ielali.simpletv.data.CatalogType
 import com.ielali.simpletv.data.Episode
@@ -27,7 +29,7 @@ object CatalogRows {
 
     fun row(provider: String, position: Int, item: CatalogItem) = CatalogItemRow(
         provider = provider, type = item.type, position = position, id = item.id, name = item.name,
-        search = searchKey(item.name, item.group), sortName = item.name.lowercase(), grp = item.group, logo = item.logo, year = item.year,
+        search = searchKey(item.name, item.group), sortName = item.name.lowercase(), matchName = SearchText.fold(item.name), grp = item.group, logo = item.logo, year = item.year,
         minutes = item.minutes, ext = item.ext, epgId = item.epgId, score = item.score, added = item.added,
     )
 

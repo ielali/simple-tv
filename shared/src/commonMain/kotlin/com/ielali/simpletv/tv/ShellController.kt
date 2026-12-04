@@ -44,6 +44,8 @@ class ShellController(
     /** The PIN pad that shows hidden categories (M4); without it Settings has only the TV mode. */
     private val pad: PinPad? = null,
     private val reveal: HiddenReveal? = null,
+    /** Search (M4); without it the tab says "later". */
+    private val search: SearchController? = null,
 ) {
     /** Settings' rows, top to bottom. */
     val settingsItems: List<SettingsItem> =
@@ -51,6 +53,9 @@ class ShellController(
 
     private val _state = MutableStateFlow(ShellState())
     val state: StateFlow<ShellState> = _state.asStateFlow()
+
+    /** Full screen was opened from Search: its BACK returns to Search, not to Live TV. */
+    private var fromSearch = false
 
     /**
      * [rtl]: the TV reads right to left, so the arrows mirror. [repeat]: the key is held and this is
@@ -61,6 +66,16 @@ class ShellController(
         var s = _state.value
         // The PIN pad has every key while it is open: number keys type, and tune nothing (ADR-036).
         if (pad != null && pad.isOpen) return ShellResult(pad.onKey(key, repeat))
+        if (live?.player?.state?.value == null) fromSearch = false
+        // Full screen from Search: up and down move through the live results; BACK returns to Search.
+        if (live != null && fromSearch) {
+            if (s.tab != Tab.SEARCH || s.focus != ShellFocus.CONTENT || s.modeDialog != null) {
+                _state.value = s.copy(tab = Tab.SEARCH, focus = ShellFocus.CONTENT, modeDialog = null)
+            }
+            val r = live.player.onKey(key, repeat)
+            r.closed?.let { fromSearch = false; search?.returnTo(it.channel.key) }
+            return ShellResult(r.handled)
+        }
         // Full screen has every key, wherever focus was when it opened (a number typed just before UP
         // took focus to the tab row tunes a moment later): BACK must close it, never leave Telly.
         if (live != null && live.player.state.value != null) {
@@ -75,6 +90,20 @@ class ShellController(
             val r = live.onKey(key, rtl, repeat)
             if (r.toTabs) _state.value = s.copy(focus = ShellFocus.TABS)
             return ShellResult(r.handled)
+        }
+        // Search's content takes every key: number keys type there and tune nothing.
+        if (search != null && s.modeDialog == null && s.focus == ShellFocus.CONTENT && s.tab == Tab.SEARCH) {
+            val r = search.onKey(key, rtl, repeat)
+            if (r.toTabs) _state.value = s.copy(focus = ShellFocus.TABS)
+            playFromSearch(r)
+            return ShellResult(r.handled)
+        }
+        // A number on the Search tab's own tab types there too: Search shows its grid, and tunes nothing.
+        if (search != null && s.modeDialog == null && s.tab == Tab.SEARCH && key?.digit != null) {
+            if (repeat) return HANDLED
+            search.enter(rtl)
+            _state.value = s.copy(focus = ShellFocus.CONTENT)
+            return ShellResult(search.onKey(key, rtl).handled)
         }
         // A number from anywhere else in Full mode (the tab row, another tab) tunes My channels too
         // (F3, Q2): Live TV takes focus and the number, and plays the channel full screen. The TV mode
@@ -103,6 +132,7 @@ class ShellController(
             RemoteKey.DOWN, RemoteKey.OK -> {
                 if (hasContent(s.tab)) {
                     if (s.tab == Tab.LIVE) live?.enter()
+                    if (s.tab == Tab.SEARCH) search?.enter(rtl)
                     _state.value = s.copy(focus = ShellFocus.CONTENT)
                 }
                 HANDLED
@@ -173,7 +203,7 @@ class ShellController(
         s.modeDialog != null || key in setOf(RemoteKey.OK, RemoteKey.BACK, RemoteKey.ESCAPE)
 
     /** Full mode opens again (after Simple mode): on Live TV, the tab row focused, no dialog. */
-    fun reset() { _state.value = ShellState(); pad?.close(); live?.reset() }
+    fun reset() { _state.value = ShellState(); fromSearch = false; pad?.close(); live?.reset(); search?.reset() }
 
     /** The switch to Simple did not save: the dialog comes back on Simple, saying so. */
     fun switchFailed() {
@@ -183,6 +213,19 @@ class ShellController(
     // Touch and accessibility actions (ADR-035): what a tap, or TalkBack's activate, does.
 
     /** Opens [tab]; focus stays on the tab row, as after moving to it with the arrows. */
+    /** A touch on Search's [i]-th result: a live one plays full screen, and BACK returns to Search. */
+    fun tapSearchResult(i: Int) {
+        val s = _state.value
+        if (search == null || s.tab != Tab.SEARCH || s.modeDialog != null || pad?.isOpen == true) return
+        _state.value = s.copy(focus = ShellFocus.CONTENT)
+        playFromSearch(search.tapResult(i))
+    }
+
+    private fun playFromSearch(r: SearchResult) {
+        val (ch, place) = r.play ?: return
+        if (live != null) { fromSearch = true; live.play(ch, place) }
+    }
+
     fun selectTab(tab: Tab) { if (_state.value.modeDialog == null && pad?.isOpen != true) move(tab) }
 
     /** A tap or TalkBack's activate in Live TV's content puts focus there. */
@@ -212,8 +255,8 @@ class ShellController(
         _state.value = _state.value.copy(tab = tab, focus = ShellFocus.TABS)
     }
 
-    /** Tabs with something to focus in M3: Settings, and Live TV (slice 4); the rest in their milestones. */
-    private fun hasContent(tab: Tab) = tab == Tab.SETTINGS || (tab == Tab.LIVE && live != null)
+    /** Tabs with something to focus: Settings, Live TV and Search; the rest in their milestones. */
+    private fun hasContent(tab: Tab) = tab == Tab.SETTINGS || (tab == Tab.LIVE && live != null) || (tab == Tab.SEARCH && search != null)
 
     private companion object {
         val ARROWS = setOf(RemoteKey.UP, RemoteKey.DOWN, RemoteKey.LEFT, RemoteKey.RIGHT)

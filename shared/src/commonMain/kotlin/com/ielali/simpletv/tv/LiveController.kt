@@ -25,8 +25,11 @@ data class LiveSource(
     val hidden: Boolean = false,
 )
 
-/** What a category lists: My channels, the YouTube channels, or one of the provider's groups ([id] "" is "No category"). */
-enum class CategoryKind { MINE, YOUTUBE, GROUP }
+/**
+ * What a category lists: My channels, the YouTube channels, one of the provider's groups ([id] "" is
+ * "No category"), or Search's live results across subscriptions (a full-screen place only, M4).
+ */
+enum class CategoryKind { MINE, YOUTUBE, GROUP, SEARCH }
 
 data class LiveCategory(val id: String, val name: String, val count: Int, val kind: CategoryKind = CategoryKind.GROUP)
 
@@ -450,6 +453,16 @@ class LiveController(
     }
 
     /** Plays [ch] full screen; up and down then move through the list it was chosen from. */
+    /**
+     * Plays [ch] full screen from another tab (Search): [place] is the list up and down move through.
+     * Live TV's screens stay as they were; BACK there is the other tab's to handle.
+     */
+    fun play(ch: LiveChannel, place: Place) {
+        previewJob?.cancel()
+        _state.update { it.copy(playing = ch) }
+        player.open(ch, place)
+    }
+
     private fun watch(ch: LiveChannel) {
         previewJob?.cancel()
         val s = _state.value
