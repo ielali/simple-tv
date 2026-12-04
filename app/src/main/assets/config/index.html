@@ -3463,7 +3463,7 @@ screens.settings = (() => {
     };
     const pr = $('#pkRemember', el); if (pr) pr.onclick = async () => { try { state.guard = await saving(() => POST('/api/guard/youtube-picker/remember'), 'Remembered. Telly now chooses the first account on that screen.'); paint(); } catch (e) { /* toast */ } };
     const pf = $('#pkForget', el); if (pf) pf.onclick = async () => { if (!(await dialog({ title: 'Forget the account screen?', text: 'Telly will stop answering YouTube’s account screen.', ok: 'Forget it', danger: true }))) return; try { state.guard = await saving(() => DEL('/api/guard/youtube-picker'), 'Forgotten.'); paint(); } catch (e) { /* toast */ } };
-    $('#kRefresh', el).onclick = async () => { try { state.keys = await GET('/api/keys'); paint(); } catch (e) { /* offline */ } };
+    $('#kRefresh', el).onclick = async () => { try { state.keys = await GET('/api/keys'); state.settings = await GET('/api/settings'); paint(); } catch (e) { /* offline */ } };
     const kc = $('#kClear', el); if (kc) kc.onclick = async () => { try { state.keys = await POST('/api/keys/clear'); paint(); } catch (e) { /* offline */ } };
     const setBlocked = async (code, block) => {
       const keys = new Set(state.settings.guardBlockedKeys || []); if (block) keys.add(code); else keys.delete(code);

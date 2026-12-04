@@ -209,6 +209,8 @@ class MainActivity : ComponentActivity() {
             // mode's screen stays.
             val code = app().pinAuth.code.value
             if (code != null && code.expiresAt > System.currentTimeMillis() && key != null) {
+                // An OK pressed before the code appeared must not act once it is gone.
+                shellVm.shell.onOkCancel()
                 if (event.action == KeyEvent.ACTION_UP && (key == RemoteKey.OK || key == RemoteKey.BACK)) app().pinAuth.dismissCode()
                 return true
             }
@@ -231,11 +233,12 @@ class MainActivity : ComponentActivity() {
                 )
             )
         }
+        // Every release ends the hold its button started, even if its job changed mid-press and the
+        // screen no longer keeps it.
+        if (event.action == KeyEvent.ACTION_UP) vm.onKeyUp(event.keyCode, if (event.isCanceled) 0L else event.eventTime - event.downTime)
         if (!vm.handles(key, event.keyCode)) return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN) {
             if (event.repeatCount == 0) vm.onKeyDown(key, event.keyCode) else vm.onKeyRepeat(key)
-        } else if (event.action == KeyEvent.ACTION_UP) {
-            vm.onKeyUp(event.keyCode, if (event.isCanceled) 0L else event.eventTime - event.downTime)
         }
         return true
     }
@@ -264,7 +267,8 @@ class MainActivity : ComponentActivity() {
         val r = when {
             // Not while the filter's field has the keys: OK is the system keyboard's and the field's.
             event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 -> return if (shell.onOkDown()) true else null
-            event.action == KeyEvent.ACTION_UP && event.isCanceled -> { shell.onOkCancel(); return true }
+            // A cancelled release: dropped if the shell had the press, else the field's (the filter).
+            event.action == KeyEvent.ACTION_UP && event.isCanceled -> return if (shell.onOkCancel()) true else null
             // Android's first repeat comes at its long-press time (and carries FLAG_LONG_PRESS).
             event.action == KeyEvent.ACTION_DOWN -> shell.onOkHeld(rightToLeft())
             event.action == KeyEvent.ACTION_UP -> shell.onOkUp(rightToLeft())

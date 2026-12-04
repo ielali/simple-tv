@@ -221,7 +221,7 @@ class ShellController(
     }
 
     /** The platform cancelled the press (focus left the window mid-press): its release does nothing. */
-    fun onOkCancel() { okDown = false }
+    fun onOkCancel(): Boolean { val had = okDown; okDown = false; return had }
 
     /**
      * OK held past the long-press time: a channel's options where MENU opens them, else plain OK, once.

@@ -183,6 +183,9 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Later
 
+- Play build: switching to Full from the page while a channel plays in the YouTube app may leave
+  YouTube in front, since without the guard Android can refuse to bring a background app forward
+  (found in ADR-039's review). The sideload build's guard asks first, before it goes off.
 - MENU (or a Menu button) with the channel list open on a channel that lives in the YouTube app:
   closing the list sends that channel back to YouTube while the settings card opens behind it, so
   the card is not seen. Older than ADR-039 for MENU itself (found in its review).
