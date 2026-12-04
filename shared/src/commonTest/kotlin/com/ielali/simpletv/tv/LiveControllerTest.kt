@@ -20,6 +20,8 @@ class LiveControllerTest {
         val subs: List<String> = listOf("harbour"),
         val youtube: Int = 0,
         var mineCount: Int = 5,
+        /** Categories whose channels the TV no longer shows (F4). */
+        var hiddenGroups: Set<String> = emptySet(),
         /** Every subscription says some of its categories are hidden (F4). */
         var hiding: Boolean = false,
         var sizes: Map<String, Int> = mapOf("News" to 214, "Sport" to 482, "Kids" to 9),
@@ -55,6 +57,8 @@ class LiveControllerTest {
             SourceKind.SUBSCRIPTION -> listOf(LiveCategory("mine", "My channels", mineCount, CategoryKind.MINE)) +
                 sizes.map { (k, v) -> LiveCategory(k, k, v) }
         } }
+
+        override suspend fun shown(channel: LiveChannel) = channel.lineupId != null || hiddenGroups.none { channel.key.contains(":$it:") }
 
         override suspend fun channels(source: LiveSource, category: LiveCategory, filter: String, offset: Int, limit: Int): LivePage {
             requests += Triple(category.id, filter, offset)
@@ -268,6 +272,41 @@ class LiveControllerTest {
         assertEquals("News", b.open?.id)
         assertEquals(LiveColumn.CHANNELS, b.column)
         assertEquals(2, b.channel)
+    }
+
+    @Test fun `a channel playing full screen from a category just hidden stops`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        assertEquals("harbour:Sport:0", c.player.state.value?.channel?.key)
+        data.sizes = mapOf("News" to 214, "Kids" to 9); data.hiddenGroups = setOf("Sport")
+        c.refreshCategories(); runCurrent()
+        assertNull(c.player.state.value)
+        assertNull(c.state.value.playing)
+        assertEquals(listOf("mine", "News", "Kids"), c.state.value.browse!!.categories.map { it.id })
+    }
+
+    @Test fun `options on a channel from a category just hidden close`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.MENU)
+        assertEquals("harbour:Sport:0", c.editor.state.value.options?.channel?.key)
+        data.hiddenGroups = setOf("Sport")
+        c.refreshCategories(); runCurrent()
+        assertNull(c.editor.state.value.options)
+    }
+
+    @Test fun `My channels keep playing when their category is hidden`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        c.startOn("l2")
+        data.hiddenGroups = setOf("Sport", "News", "Kids")
+        c.refreshCategories(); runCurrent()
+        assertEquals("mine:2", c.state.value.playing?.key)
     }
 
     @Test fun `keys pressed while the categories are read again are kept`() = runTest {

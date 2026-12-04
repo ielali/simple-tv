@@ -1776,7 +1776,7 @@ const nextNumber = () => (state.lineup && state.lineup.nextNumber) || 1;
 const numbersWords = (start, n) => n <= 0 ? '' : n === 1 ? `It'll get number ${start}.` : n <= 3
   ? `They'll get numbers ${listWords(Array.from({ length: n }, (_, i) => String(start + i)))}.` : `They'll get numbers ${start} to ${start + n - 1}.`;
 /** Channel names that suggest adult content: the TV's rule for categories (AdultNames), spelled the same. Categories carry the TV's own answer. */
-const ADULT_RX = /(^|[^a-z0-9\u0660-\u0669\u06F0-\u06F9])(adults?|xxx|porn|erotic|18\s*\+|\+\s*18|for adults|\u0661\u0668\s*\+|\+\s*\u0661\u0668)([^a-z0-9\u0660-\u0669\u06F0-\u06F9]|$)|\u0644\u0644\u0643\u0628\u0627\u0631|\u0643\u0628\u0627\u0631 \u0641\u0642\u0637/i;
+const ADULT_RX = /(^|[^a-z0-9٠-٩۰-۹])(adults?|xxx|porn|erotic|for adults)([^a-z0-9٠-٩۰-۹]|$)|(^|[^0-9٠-٩۰-۹])(18|١٨)\s*\+|\+\s*(18|١٨)([^0-9٠-٩۰-۹]|$)|للكبار|كبار فقط/i;
 async function confirmMany(n, start, names = [], adult = false) {
   if (adult || names.some((x) => ADULT_RX.test(x || ''))) {
     if (!(await dialog({ title: 'This looks like adult content', text: 'The name suggests these channels are for adults. Hidden categories stay hidden on the TV, but channels in My channels play for anyone pressing channel up or a number.', ok: 'Add them anyway', danger: true }))) return false;
@@ -1975,7 +1975,7 @@ screens.add = (() => {
     infinite('catalog', 'moreItems', () => loadItems(true));
     const so = $('#itemSort', el); if (so) so.onchange = () => { store.set('stv.sort.' + cat.type, so.value); loadItems(false); };
     const cs = $('#clearSel', el); if (cs) cs.onclick = () => { cat.selected.clear(); paintItems(); };
-    const as = $('#addSel', el); if (as) as.onclick = () => addItems({ itemIds: [...cat.selected.keys()] }, n, [c && c.name].concat([...cat.selected.values()].map((x) => (x && x.name) || '')), !!(c && c.adult));
+    const as = $('#addSel', el); if (as) as.onclick = () => addItems({ itemIds: [...cat.selected.keys()] }, n, [...cat.selected.values()].map((x) => (x && x.name) || ''), [...cat.selected.values()].some((x) => x && (cat.cats || []).some((k) => k.id === (x.group || '') && k.adult)));
     const aa = $('#addAll', el); if (aa) aa.onclick = () => addItems({ categories: [c.id] }, c.count, [c.name], !!c.adult);
   }
   async function addItems(sel, n, names, adult = false) {
@@ -3520,7 +3520,8 @@ screens.cats = (() => {
     if ((seq != null && stale(seq)) || pid !== v.pid || type !== v.type) return;
     v.view = r; paint();
   }
-  const row = (c) => `<div class="li"><div class="grow"><div style="font-weight:600" dir="auto">${esc(c.name)}</div><div class="cap">${plural(c.count, 'channel')}</div></div><button class="sw ${c.shown ? 'on' : ''}" data-cat="${esc(c.id)}" role="switch" aria-checked="${c.shown}" aria-label="Show ${esc(c.name)} on the TV" ${v.busy ? 'disabled' : ''}></button></div>`;
+  const UNIT = { live: ['channel'], film: ['film'], series: ['series', 'series'] };
+  const row = (c) => `<div class="li"><div class="grow"><div style="font-weight:600" dir="auto">${esc(c.name)}</div><div class="cap">${plural(c.count, ...UNIT[v.type])}</div></div><button class="sw ${c.shown ? 'on' : ''}" data-cat="${esc(c.id)}" role="switch" aria-checked="${c.shown}" aria-label="Show ${esc(c.name)} on the TV" ${v.busy ? 'disabled' : ''}></button></div>`;
   function paint() {
     const el = $('#content'); if (!el || route.name !== 'cats') return;
     const ps = state.providers ? state.providers.providers : [];
@@ -3532,6 +3533,8 @@ screens.cats = (() => {
     const all = r ? r.categories : [];
     const shownList = v.q ? all.filter((c) => matchesAll(c.name, v.q)) : all;
     const adult = shownList.filter((c) => c.adult);
+    // As the board: adult categories in their own card, the rest under All categories.
+    const others = shownList.filter((c) => !c.adult);
     const hiddenAdult = all.filter((c) => c.adult && !c.shown).length;
     el.innerHTML = `<div class="center col g16">
       <div class="f fw g12">${ps.length > 1 ? `<div class="seg" role="radiogroup" aria-label="Subscription">${ps.map((p) => `<button data-pid="${esc(p.id)}" class="${p.id === v.pid ? 'on' : ''}" role="radio" aria-checked="${p.id === v.pid}" dir="auto">${esc(p.name)}</button>`).join('')}</div>` : `<div style="font-weight:600" dir="auto">${esc(ps[0].name)}</div>`}
@@ -3544,7 +3547,7 @@ screens.cats = (() => {
         <div class="list">${adult.map(row).join('')}</div></section>` : ''}
       <section class="card col g8">
         <div class="f fw g8"><h2 class="sec grow">All categories</h2><button class="btn ghost" id="catsAll" ${v.busy ? 'disabled' : ''}>Show all</button><button class="btn ghost" id="catsNone" ${v.busy ? 'disabled' : ''}>Hide all</button></div>
-        ${shownList.length ? `<div class="list">${shownList.map(row).join('')}</div>` : '<p class="muted">No category matches.</p>'}
+        ${others.length ? `<div class="list">${others.map(row).join('')}</div>` : `<p class="muted">${v.q ? 'No category matches.' : 'Every category here is in Hidden for adults.'}</p>`}
         <p class="hint">Applies to Full mode on the TV. Simple mode only plays My channels. A hidden category’s channels can still be in My channels.</p>
       </section>`}
     </div>`;
@@ -3553,14 +3556,15 @@ screens.cats = (() => {
     const q = $('#catsQ', el); if (q) q.oninput = () => { v.q = q.value; const at = q.selectionStart; paint(); const n = $('#catsQ'); if (n) { n.focus(); n.setSelectionRange(at, at); } };
     $$('[data-cat]', el).forEach((b) => b.onclick = () => { const c = all.find((x) => x.id === b.dataset.cat); if (c) change([c.id], !c.shown, c.shown ? `${c.name} is hidden on the TV.` : `${c.name} shows on the TV.`); });
     const rt = $('#catsRetry', el); if (rt) rt.onclick = () => { v.err = false; paint(); load(); };
-    const sa = $('#catsAll', el); if (sa) sa.onclick = () => bulk(shownList, true);
-    const sn = $('#catsNone', el); if (sn) sn.onclick = () => bulk(shownList, false);
+    // Show all and Hide all are the All categories card's: adult categories are switched one by one.
+    const sa = $('#catsAll', el); if (sa) sa.onclick = () => bulk(others, true);
+    const sn = $('#catsNone', el); if (sn) sn.onclick = () => bulk(others, false);
   }
   async function bulk(list, shown) {
     const ids = list.filter((c) => c.shown !== shown).map((c) => c.id);
     if (!ids.length) return;
     if (shown && list.some((c) => c.adult && !c.shown)) {
-      if (!(await dialog({ title: 'Show adult categories too?', text: 'Some of these look like adult categories. Shown, anyone browsing Live TV on the TV can open them, without the PIN.', ok: 'Show them all', danger: true }))) return;
+      if (!(await dialog({ title: 'Show adult categories too?', text: `Some of these look like adult categories. Shown, anyone browsing ${({ live: 'Live TV', film: 'Films', series: 'Series' })[v.type]} on the TV can open them, without the PIN.`, ok: 'Show them all', danger: true }))) return;
     }
     change(ids, shown, shown ? `${plural(ids.length, 'category', 'categories')} show on the TV.` : `${plural(ids.length, 'category', 'categories')} hidden on the TV.`);
   }

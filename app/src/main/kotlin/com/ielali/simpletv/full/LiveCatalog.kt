@@ -120,6 +120,14 @@ class LiveCatalog(
      * Adds a subscription's channel as the page's "add to lineup" does (ProviderImport): the next free
      * number, the subscription's sign-in with every request. A channel already in My channels keeps its number.
      */
+    override suspend fun shown(channel: LiveChannel): Boolean = withContext(Dispatchers.IO) {
+        if (channel.lineupId != null || revealed()) return@withContext true
+        val provider = channel.providerId ?: return@withContext true
+        val id = channel.itemId ?: return@withContext true
+        val item = catalogs.item(provider, CatalogType.LIVE, id) ?: return@withContext true
+        !CategoryVisibility.hidden(choices(), provider, CatalogType.LIVE, item.group.orEmpty())
+    }
+
     override suspend fun add(channel: LiveChannel): Int? = withContext(Dispatchers.IO) {
         channel.lineupId?.let { id -> return@withContext lineup().firstOrNull { it.id == id }?.number }
         val provider = channel.providerId?.let(providers::find) ?: return@withContext null
@@ -127,6 +135,8 @@ class LiveCatalog(
         if (!catalogs.isLoaded(provider.id)) return@withContext null
         val items = catalogs.store().live(provider.id, setOf(id), emptySet())
         if (items.isEmpty()) return@withContext null
+        // Nothing from a hidden category joins My channels from the TV (F4); the page can still add it.
+        if (!revealed() && items.any { CategoryVisibility.hidden(choices(), provider.id, CatalogType.LIVE, it.group.orEmpty()) }) return@withContext null
         var number: Int? = null
         save { list ->
             // No number past 9999: the page would refuse the list (ContentRoutes).
@@ -159,6 +169,8 @@ class LiveCatalog(
                 val provider = live.providerId?.let(providers::find) ?: return@run null
                 val id = live.itemId ?: return@run null
                 val item = catalogs.item(provider.id, CatalogType.LIVE, id) ?: return@run null
+                // A hidden category's channel never plays from the TV's lists (F4).
+                if (!revealed() && CategoryVisibility.hidden(choices(), provider.id, CatalogType.LIVE, item.group.orEmpty())) return@run null
                 val url = item.url ?: return@run null
                 // As the lineup and the page's Play on TV do: the subscription's sign-in goes with every
                 // request, and a YouTube entry in a playlist is never played as a stream (A4).

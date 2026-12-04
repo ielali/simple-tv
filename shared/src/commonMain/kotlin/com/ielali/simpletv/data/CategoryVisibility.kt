@@ -10,15 +10,17 @@ import kotlinx.serialization.Serializable
 object AdultNames {
     /** Spaces as the page's `\s` sees them, so both sides agree on "18 +" with any space between. */
     private const val SP = "[ \\t\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]*"
-    /** Neither a letter nor a digit next to the words or ages, so "News 118+" and "+180" are not adult. */
+    /** Neither a letter nor a digit next to the words, so "Sussex" and "XXXL" are not adult. */
     private const val EDGE = "a-z0-9\\u0660-\\u0669\\u06F0-\\u06F9"
-    private val LATIN = Regex("(^|[^$EDGE])(adults?|xxx|porn|erotic|18$SP\\+|\\+${SP}18|for adults)([^$EDGE]|$)")
-    private val ARABIC_AGE = Regex("(^|[^$EDGE])(١٨$SP\\+|\\+${SP}١٨)([^$EDGE]|$)")
+    /** No digit on the number's open side of an age, so "2018+" and "+180" are not ages; "18+HD" is. */
+    private const val DIGITS = "0-9\\u0660-\\u0669\\u06F0-\\u06F9"
+    private val WORDS = Regex("(^|[^$EDGE])(adults?|xxx|porn|erotic|for adults)([^$EDGE]|$)")
+    private val AGE = Regex("(^|[^$DIGITS])(18|١٨)$SP\\+|\\+$SP(18|١٨)([^$DIGITS]|$)")
     private val ARABIC_WORDS = listOf("للكبار", "كبار فقط") // للكبار, كبار فقط
 
     fun isAdult(name: String): Boolean {
         val n = name.lowercase()
-        return LATIN.containsMatchIn(n) || ARABIC_AGE.containsMatchIn(n) || ARABIC_WORDS.any { it in n }
+        return WORDS.containsMatchIn(n) || AGE.containsMatchIn(n) || ARABIC_WORDS.any { it in n }
     }
 }
 

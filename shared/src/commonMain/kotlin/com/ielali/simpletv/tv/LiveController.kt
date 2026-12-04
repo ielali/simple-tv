@@ -60,6 +60,12 @@ interface LiveData {
 
     suspend fun categories(source: LiveSource): List<LiveCategory>
 
+    /**
+     * Whether [channel] is in a category the TV shows (F4). My channels' entries always are (plan Q6);
+     * a subscription's channel is not once its category is hidden.
+     */
+    suspend fun shown(channel: LiveChannel): Boolean = true
+
     /** Channels of [category] whose names hold every word of [filter], from [offset], at most [limit]. */
     suspend fun channels(source: LiveSource, category: LiveCategory, filter: String, offset: Int, limit: Int): LivePage
 
@@ -220,6 +226,14 @@ class LiveController(
      * (F4), or the PIN has shown hidden ones for the session.
      */
     fun refreshCategories(): Job = scope.launch {
+        // A subscription's channel from a category just hidden stops: full screen, the window, its options.
+        val p = player.state.value?.channel ?: _state.value.playing
+        if (p != null && p.lineupId == null && !shown(p)) {
+            player.close()
+            editor.close()
+            _state.update { if (it.playing?.key == p.key) it.copy(playing = null, heroFocus = null) else it }
+        }
+        editor.state.value.options?.channel?.let { ch -> if (ch.lineupId == null && !shown(ch)) editor.close() }
         when (_state.value.screen) {
             LiveScreen.SOURCES -> {
                 val all = runCatching { data.sources() }.getOrNull() ?: return@launch
@@ -236,6 +250,8 @@ class LiveController(
             LiveScreen.HOME -> Unit
         }
     }
+
+    private suspend fun shown(ch: LiveChannel) = runCatching { data.shown(ch) }.getOrDefault(true)
 
     /** The channel for the window as Full mode opens (Simple mode's last channel), by lineup id. */
     fun startOn(lineupId: String?) {

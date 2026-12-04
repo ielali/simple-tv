@@ -12,7 +12,7 @@ class CategoryVisibilityTest {
         listOf(
             "Adults only", "18+ Late night", "After dark 18+", "XXX", "UK | ADULT", "For adults", "+18 Movies", "18 + Club",
             "Erotic", "porn", "AR | للكبار فقط", "قنوات للكبار", "كبار فقط", "١٨+ ليلي", "Late +١٨",
-            "Late Night 18\u2003+", "18\u202F+ Club", "(18+)",
+            "Late Night 18\u2003+", "18\u202F+ Club", "(18+)", "18+HD", "VIP+18", "XXX 2",
         ).forEach { assertTrue(AdultNames.isAdult(it), it) }
     }
 
@@ -21,7 +21,7 @@ class CategoryVisibilityTest {
         listOf(
             "Kids", "Adultes", "Sussex News", "Essex", "News 18", "Top 180", "Pornographic history", "XXXL Sport", "", "Comedy",
             "الأطفال", "كبار الشخصيات",
-            "News 118+", "Archive +180", "رياضة ١١٨+", "+١٨٠ قناة", "Channel 218 +", "XXX2",
+            "News 118+", "Archive +180", "رياضة ١١٨+", "+١٨٠ قناة", "Channel 218 +", "XXX2", "Movies 2018+", "أفلام ٢٠١٨+",
         ).forEach { assertFalse(AdultNames.isAdult(it), it) }
     }
 
