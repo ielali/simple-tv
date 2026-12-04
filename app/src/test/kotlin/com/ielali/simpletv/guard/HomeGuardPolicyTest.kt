@@ -109,17 +109,37 @@ class HomeGuardPolicyTest {
     @Test
     fun `after a Settings hold the panel stays up for a while - the home never`() {
         val panel = "com.google.android.apps.tv.launcherx.dashboard.DashboardHandler"
-        val open = on.copy(panelUntil = now + 1)
-        assertEquals(WindowAction.NONE, HomeGuardPolicy.onWindow(HomeGuardPolicy.STOCK_LAUNCHER, open, now, panel))
-        assertEquals(WindowAction.GO_HOME, HomeGuardPolicy.onWindow(HomeGuardPolicy.STOCK_LAUNCHER, open, now,
+        val open = on.copy(panelOpen = true)
+        val launcher = HomeGuardPolicy.STOCK_LAUNCHER
+        assertEquals(WindowAction.NONE, HomeGuardPolicy.onWindow(launcher, open, now, panel))
+        assertEquals(WindowAction.GO_HOME, HomeGuardPolicy.onWindow(launcher, open, now,
             "com.google.android.apps.tv.launcherx.home.HomeActivity"))
-        assertEquals(WindowAction.GO_HOME, HomeGuardPolicy.onWindow(HomeGuardPolicy.STOCK_LAUNCHER, open, now, null))
-        assertEquals(WindowAction.GO_HOME, HomeGuardPolicy.onWindow(HomeGuardPolicy.STOCK_LAUNCHER, on, now, panel))
-        assertEquals(WindowAction.GO_HOME, HomeGuardPolicy.onWindow(HomeGuardPolicy.STOCK_LAUNCHER, open, now + 1, panel))
+        // A check with no class (the screen-on check) can't tell the panel from the home: it leaves it.
+        assertEquals(WindowAction.NONE, HomeGuardPolicy.onWindow(launcher, open, now, null))
+        // Once the time is up, the panel is covered like the rest of the stock home.
+        assertEquals(WindowAction.GO_HOME, HomeGuardPolicy.onWindow(launcher, on, now, panel))
+        assertEquals(WindowAction.GO_HOME, HomeGuardPolicy.onWindow(launcher, on, now, null))
         // Meanwhile Settings is Google TV's: it closes the panel, or opens it if the release did not.
         assertEquals(KeyAction.PASS, HomeGuardPolicy.onKey(GuardKeys.SETTINGS, open, now))
         assertEquals(KeyAction.PASS, HomeGuardPolicy.onKeyDuringExternal(GuardKeys.SETTINGS, open, now, digitsPending = false))
-        assertEquals(KeyAction.SETTINGS_HOLD, HomeGuardPolicy.onKey(GuardKeys.SETTINGS, open, now + 1))
+        assertEquals(KeyAction.SETTINGS_HOLD, HomeGuardPolicy.onKey(GuardKeys.SETTINGS, on, now))
+    }
+
+    @Test
+    fun `over the panel its keys are its own - HOME still brings Telly back`() {
+        val open = on.copy(panelOpen = true)
+        for (code in listOf(GuardKeys.DPAD_UP, GuardKeys.DPAD_DOWN, GuardKeys.DPAD_CENTER, GuardKeys.BACK, GuardKeys.CHANNEL_UP)) {
+            assertEquals("key $code", KeyAction.PASS, HomeGuardPolicy.onKeyOverPanel(code, open, now))
+        }
+        assertEquals(KeyAction.GO_HOME, HomeGuardPolicy.onKeyOverPanel(GuardKeys.HOME, open, now))
+        assertEquals(KeyAction.PASS, HomeGuardPolicy.onKeyOverPanel(GuardKeys.HOME, open.copy(enabled = false), now))
+    }
+
+    @Test
+    fun `a gear button the caregiver blocked stays blocked`() {
+        val blocked = on.copy(extraBlockedKeys = setOf(GuardKeys.NOTIFICATION))
+        assertEquals(KeyAction.SWALLOW, HomeGuardPolicy.onKey(GuardKeys.NOTIFICATION, blocked, now))
+        assertEquals(KeyAction.SWALLOW, HomeGuardPolicy.onKeyDuringExternal(GuardKeys.NOTIFICATION, blocked, now, digitsPending = false))
     }
 
     @Test

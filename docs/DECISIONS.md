@@ -1669,6 +1669,16 @@ Google TV's (a second press opens the panel if the release did not, or closes it
 does nothing, on Telly's screen and over YouTube. The play build has no guard, so the panel opens as
 on any Google TV.
 
+While the panel is in front its keys are its own, over YouTube too (arrows, OK and BACK move
+through and close it; channel keys don't change channel), except HOME and TV, which bring Telly back.
+The 2 minutes run on the elapsed-time clock, and when they end a panel still on screen is covered.
+A press keeps what its down got, so a hold that spans the end still agrees with its release. A gear
+button the caregiver blocked stays blocked (S8).
+
+Android 14 (the Kogan) acts on the release of both keys, and accepts a release whose press the guard
+swallowed. Later Android versions may act on Settings' press: then the hold opens nothing, and a
+second press within the 2 minutes opens the panel.
+
 **Consequences.** A viewer won't open the panel by accident, and the household can switch inputs
 without the web page. From the panel the household can also reach Google TV's settings, as with the
 5 s BACK hold (ADR-024). Settings no longer shows Telly's settings card in the sideload build; MENU,
