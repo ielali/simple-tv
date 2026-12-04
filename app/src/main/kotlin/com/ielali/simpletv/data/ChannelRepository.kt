@@ -40,6 +40,9 @@ class ChannelRepository(context: Context) {
         existing.copy(channels = existing.channels + numbered)
     }
 
+    /** Reads, changes and saves the list in one step (the TV's own edits, M4); [edit] sees the list as stored. */
+    suspend fun update(edit: (ChannelList) -> ChannelList): ChannelList = change(edit)
+
     /** Drop every channel imported from [providerId]. */
     suspend fun removeProvider(providerId: String): ChannelList =
         change { l -> l.copy(channels = l.channels.filterNot { it.providerId == providerId }) }

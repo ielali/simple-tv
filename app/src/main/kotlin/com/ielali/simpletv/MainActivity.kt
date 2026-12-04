@@ -27,6 +27,7 @@ import com.ielali.simpletv.full.Digits
 import com.ielali.simpletv.full.FullPlayer
 import com.ielali.simpletv.full.FullShell
 import com.ielali.simpletv.full.LiveTv
+import com.ielali.simpletv.full.MineEditView
 import com.ielali.simpletv.full.WindowVideo
 import com.ielali.simpletv.tv.LiveScreen
 import com.ielali.simpletv.tv.Tab
@@ -67,6 +68,7 @@ class MainActivity : ComponentActivity() {
             editFilter = { shellVm.shell.focusLive(); live.editFilter() },
             filter = live::setFilter,
             typing = live::typeFilter,
+            hero = { shellVm.shell.focusLive(); live.chooseHero(it) },
         )
     }
 
@@ -118,6 +120,7 @@ class MainActivity : ComponentActivity() {
                 val guideVersion by shellVm.guideVersion.collectAsStateWithLifecycle()
                 val player by shellVm.live.player.state.collectAsStateWithLifecycle()
                 val digits by shellVm.live.player.digits.collectAsStateWithLifecycle()
+                val editState by shellVm.live.editor.state.collectAsStateWithLifecycle()
                 player?.let { p ->
                     FullPlayer(p, digits, nowNext = guideVersion.let { shellVm.nowNext(p.channel) }, video = { WindowVideo(vm.engine.player) })
                 } ?: FullShell(
@@ -134,6 +137,7 @@ class MainActivity : ComponentActivity() {
                             video = { WindowVideo(vm.engine.player) },
                         )
                     },
+                    overlay = { MineEditView(editState, choose = shellVm.live.editor::chooseAt) },
                 )
                 if (player == null && digits.isNotEmpty()) {
                     Box(Modifier.fillMaxSize()) { Digits(digits, Modifier.align(Alignment.TopEnd)) }

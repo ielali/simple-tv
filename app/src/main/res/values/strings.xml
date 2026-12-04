@@ -75,7 +75,20 @@
     <string name="live_badge">LIVE</string>
     <string name="browse_categories">Browse categories</string>
     <string name="my_channels_empty">My channels is empty</string>
-    <string name="my_channels_empty_hint">Browse the categories to watch any channel. Add channels to My channels from the setup page.</string>
+    <string name="my_channels_empty_hint">Browse a category, then press MENU on a channel to add it. Each channel you add gets the next free number.</string>
+    <string name="my_channels_add_slot">Add a channel</string>
+    <!-- M4: Options, Mine-options, Mine-reorder and the hero's buttons -->
+    <string name="options_title">Channel options</string>
+    <string name="option_watch">Watch</string>
+    <string name="option_add">Add to My channels</string>
+    <string name="option_becomes">Becomes channel %1$d</string>
+    <string name="option_move">Move</string>
+    <string name="option_now">Now channel %1$d</string>
+    <string name="option_remove">Remove from My channels</string>
+    <string name="reorder_moving">Moving %1$s. Numbers follow the order.</string>
+    <string name="hint_move">Move</string>
+    <string name="hint_menu">MENU</string>
+    <string name="hint_done">Done</string>
     <string name="choose_a_source">Choose a source</string>
     <string name="source_offline">Cannot reach server</string>
     <string name="source_numbered">Numbered %1$d to %2$d</string>
