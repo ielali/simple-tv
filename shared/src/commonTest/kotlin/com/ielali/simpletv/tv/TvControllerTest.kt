@@ -146,6 +146,56 @@ class TvControllerTest {
     }
 
     @Test
+    fun `waking with the YouTube app in front reopens its channel when nothing else did`() = runTest {
+        val r = rig(last = 2)
+        r.controller.onAppVisible(true); r.controller.onAppVisible(false) // YouTube in front, then the TV sleeps
+        advanceTimeBy(60_000)
+        r.controller.onWake()
+        advanceTimeBy(2999)
+        assertEquals(listOf(2), r.launcher.opened, "waits for the guard to bring Telly forward first")
+        advanceTimeBy(2)
+        assertEquals(listOf(2, 2), r.launcher.opened)
+    }
+
+    @Test
+    fun `waking does not reopen a channel Telly already reopened`() = runTest {
+        val r = rig(last = 2)
+        r.controller.onAppVisible(true); r.controller.onAppVisible(false)
+        advanceTimeBy(60_000)
+        r.controller.onWake()
+        advanceTimeBy(500)
+        r.controller.onAppVisible(true) // the guard brought Telly forward; it opens YouTube
+        r.controller.onAppVisible(false)
+        advanceTimeBy(5000)
+        assertEquals(listOf(2, 2), r.launcher.opened)
+    }
+
+    @Test
+    fun `waking leaves Telly's own screen and other channels alone`() = runTest {
+        val r = rig(last = 1)
+        r.controller.onAppVisible(true); r.controller.onAppVisible(false)
+        r.controller.onWake()
+        advanceTimeBy(5000)
+        assertTrue(r.launcher.opened.isEmpty(), "a stream channel never opens YouTube")
+        r.controller.onRemoteKey(RemoteKey.digit(2))
+        advanceTimeBy(1501)
+        r.controller.onAppVisible(true) // Telly in front over a YouTube channel
+        r.launcher.opened.clear()
+        advanceTimeBy(60_000)
+        r.controller.onWake()
+        advanceTimeBy(5000)
+        assertTrue(r.launcher.opened.isEmpty(), "Telly's screen reopens YouTube itself when it shows")
+    }
+
+    @Test
+    fun `waking in Full mode never opens the YouTube app`() = runTest {
+        val r = rig(settings = appMode.copy(mode = com.ielali.simpletv.data.TvMode.FULL), last = 2)
+        r.controller.onWake()
+        advanceTimeBy(5000)
+        assertTrue(r.launcher.opened.isEmpty())
+    }
+
+    @Test
     fun `digits over youtube switch straight to the next youtube channel`() = runTest {
         val r = rig(last = 2)
         r.controller.onAppVisible(true); r.controller.onAppVisible(false) // YouTube now in front

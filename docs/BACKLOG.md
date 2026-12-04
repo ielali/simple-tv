@@ -291,6 +291,10 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Done
 
+- A TV woken over HDMI straight back into the YouTube app (Kogan): its live video stalled where it
+  was paused, and the guard never stepped in because the stock home never showed. Three seconds
+  after the screen turns on, if YouTube is still in front and nothing has reopened the channel,
+  Telly tunes it again (Simple mode, both builds).
 - Remotes without MENU, found on the Kogan (ADR-039): holding OK for 4 s opens the leave-PIN band
   (MENU too, now 4 s); in Full mode a long OK press opens a channel's options; the page's Remote
   buttons card can make a spare button Menu, in both modes.

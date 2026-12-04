@@ -68,6 +68,7 @@ class TvController(
     entryTimeoutMs: Long = 1500L,
     private val bannerMs: Long = 6000L,
     private val reopenGraceMs: Long = 5000L,
+    private val wakeSettleMs: Long = 3000L,
     private val listIdleMs: Long = 60_000L,
 ) {
     val tuner = ChannelTuner(scope, entryTimeoutMs)
@@ -266,6 +267,26 @@ class TvController(
         if (usesExternalPlayer(ch) && ch != null) {
             val last = lastExternalOpen
             if (last == null || clock() - last >= reopenGraceMs) openExternal(ch)
+        }
+    }
+
+    private var wakeJob: Job? = null
+
+    /**
+     * The TV woke up (screen on). Usually the stock home flashes and the guard brings Telly forward,
+     * which reopens a YouTube channel ([onAppVisible]). But a TV woken over HDMI can go straight back
+     * to the YouTube app, whose live video stalls where it was paused: if nothing has reopened the
+     * channel once the wake settles and YouTube is still in front, tune it again.
+     */
+    fun onWake() {
+        wakeJob?.cancel()
+        val wokeAt = clock()
+        wakeJob = scope.launch {
+            delay(wakeSettleMs)
+            val ch = _current.value ?: return@launch
+            val last = lastExternalOpen
+            if (last != null && last >= wokeAt) return@launch // Telly already reopened it
+            if (isExternalFront() && _listIndex.value == null && !holdsScreen()) openExternal(ch)
         }
     }
 

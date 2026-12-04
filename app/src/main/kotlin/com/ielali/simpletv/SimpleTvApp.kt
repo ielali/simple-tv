@@ -247,6 +247,15 @@ class SimpleTvApp : Application() {
                     else if (settings.current().mode == com.ielali.simpletv.data.TvMode.SIMPLE && !tv.appVisible.value) external.bringAppToFront()
                 }
         }
+        // A TV woken straight back into the YouTube app leaves its live video stalled: retune it.
+        androidx.core.content.ContextCompat.registerReceiver(
+            this,
+            object : android.content.BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) { tv.onWake() }
+            },
+            android.content.IntentFilter(Intent.ACTION_SCREEN_ON),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         // Hidden categories hide again when the TV's screen turns off (ADR-036) and when Simple mode starts.
         androidx.core.content.ContextCompat.registerReceiver(
             this,
