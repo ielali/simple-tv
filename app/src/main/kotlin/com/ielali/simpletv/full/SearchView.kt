@@ -19,13 +19,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -34,6 +37,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -60,16 +64,23 @@ import com.ielali.simpletv.tv.SearchState
  * filters and results on the end side. It only draws [SearchState]; keys go to SearchController.
  * [active]: focus is in Search, not on the tab row.
  */
+/** What a touch (or TalkBack's activate) on Search does: a grid key by row and index, a filter, a result. */
+class SearchTaps(
+    val key: (Int, Int) -> Unit = { _, _ -> },
+    val filter: (Int) -> Unit = {},
+    val result: (Int) -> Unit = {},
+)
+
 @Composable
-fun SearchView(state: SearchState, active: Boolean) {
+fun SearchView(state: SearchState, active: Boolean, taps: SearchTaps = SearchTaps()) {
     Column(Modifier.fillMaxSize()) {
         Field(state.query)
         Spacer(Modifier.height(14.dp))
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            KeyGrid(state, active && state.area == SearchArea.KEYS)
+            KeyGrid(state, active && state.area == SearchArea.KEYS, taps.key)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Filters(state, active && state.area == SearchArea.FILTERS)
-                Results(state, active && state.area == SearchArea.RESULTS)
+                Filters(state, active && state.area == SearchArea.FILTERS, taps.filter)
+                Results(state, active && state.area == SearchArea.RESULTS, taps.result)
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -108,14 +119,21 @@ private fun Field(query: String) {
 }
 
 @Composable
-private fun KeyGrid(state: SearchState, active: Boolean) {
+private fun KeyGrid(state: SearchState, active: Boolean, tap: (Int, Int) -> Unit) {
+    // Digits keep their order in Arabic (HANDOVER: number pads do not mirror); letters follow the screen.
+    val direction = if (state.layout == KeyLayout.DIGITS) LayoutDirection.Ltr else LocalLayoutDirection.current
+    CompositionLocalProvider(LocalLayoutDirection provides direction) { KeyRows(state, active, tap) }
+}
+
+@Composable
+private fun KeyRows(state: SearchState, active: Boolean, tap: (Int, Int) -> Unit) {
     Column(Modifier.width(372.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         state.rows.forEachIndexed { r, row ->
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 row.forEachIndexed { k, key ->
                     // Each key takes its span of the seven columns, gaps included.
                     val width = (372f - 6f * (SearchKeys.COLUMNS - 1)) / SearchKeys.COLUMNS * key.span + 6f * (key.span - 1)
-                    GridKey(key, state.letters, focused = active && state.row == r && state.key == k, Modifier.width(width.dp))
+                    GridKey(key, state.letters, focused = active && state.row == r && state.key == k, Modifier.width(width.dp)) { tap(r, k) }
                 }
             }
         }
@@ -123,7 +141,7 @@ private fun KeyGrid(state: SearchState, active: Boolean) {
 }
 
 @Composable
-private fun GridKey(key: SearchKey, letters: KeyLayout, focused: Boolean, modifier: Modifier) {
+private fun GridKey(key: SearchKey, letters: KeyLayout, focused: Boolean, modifier: Modifier, onTap: () -> Unit) {
     val ink = if (focused) TellyColors.TextOnFocus else TellyColors.Text
     val desc = when (key.kind) {
         KeyKind.DELETE -> stringResource(R.string.pin_delete)
@@ -136,7 +154,7 @@ private fun GridKey(key: SearchKey, letters: KeyLayout, focused: Boolean, modifi
     Box(
         modifier.heightIn(min = 44.dp).scale(if (focused) TellyDimens.FocusScale else 1f)
             .background(if (focused) TellyColors.Text else TellyColors.Card, RoundedCornerShape(12.dp))
-            .semantics { role = Role.Button; if (desc != null) contentDescription = desc },
+            .semantics { role = Role.Button; onClick { onTap(); true }; if (desc != null) contentDescription = desc },
         contentAlignment = Alignment.Center,
     ) {
         when (key.kind) {
@@ -158,7 +176,7 @@ private fun GridKey(key: SearchKey, letters: KeyLayout, focused: Boolean, modifi
 }
 
 @Composable
-private fun Filters(state: SearchState, active: Boolean) {
+private fun Filters(state: SearchState, active: Boolean, tap: (Int) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         SearchController.FILTERS.forEachIndexed { i, type ->
             val focused = active && state.filterFocus == i
@@ -169,13 +187,14 @@ private fun Filters(state: SearchState, active: Boolean) {
                 CatalogType.FILM -> stringResource(R.string.search_films)
                 CatalogType.SERIES -> stringResource(R.string.search_series)
             }
-            val count = type?.let { state.counts[it] }?.takeIf { state.phase == SearchPhase.DONE }
+            // Once a search is done every filter says how many it holds, All the total and none 0.
+            val count = if (state.phase != SearchPhase.DONE) null else if (type == null) state.counts.values.sum() else state.counts[type] ?: 0
             Text(
                 if (count != null) "$label $count" else label,
                 color = if (focused) TellyColors.TextOnFocus else TellyColors.Text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                 modifier = Modifier.scale(if (focused) TellyDimens.FocusScale else 1f)
                     .background(if (focused) TellyColors.Text else if (selected) TellyColors.Selected else TellyColors.Card, RoundedCornerShape(999.dp))
-                    .semantics { role = Role.Tab; this.selected = selected }
+                    .semantics { role = Role.Tab; this.selected = selected; onClick { tap(i); true } }
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             )
         }
@@ -183,7 +202,7 @@ private fun Filters(state: SearchState, active: Boolean) {
 }
 
 @Composable
-private fun Results(state: SearchState, active: Boolean) {
+private fun Results(state: SearchState, active: Boolean, tap: (Int) -> Unit) {
     val message = when {
         state.phase == SearchPhase.SHORT -> R.string.search_short
         state.phase == SearchPhase.FAILED -> R.string.search_failed
@@ -201,7 +220,7 @@ private fun Results(state: SearchState, active: Boolean) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         repeat(SearchController.VISIBLE) { i ->
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                shown.getOrNull(i)?.let { ResultRow(it, focused = active && state.firstResult + i == state.result) }
+                shown.getOrNull(i)?.let { ResultRow(it, focused = active && state.firstResult + i == state.result) { tap(state.firstResult + i) } }
             }
         }
     }
@@ -215,14 +234,14 @@ private val Tight = TextStyle(
 )
 
 @Composable
-private fun ResultRow(hit: SearchHit, focused: Boolean) {
+private fun ResultRow(hit: SearchHit, focused: Boolean, onTap: () -> Unit) {
     val shape = RoundedCornerShape(TellyDimens.RadiusCard)
     val ink = if (focused) TellyColors.TextOnFocus else TellyColors.Text
     val muted = if (focused) TellyColors.TextOnFocusMuted else TellyColors.Muted
     Row(
         Modifier.fillMaxSize().scale(if (focused) TellyDimens.FocusScale else 1f)
             .background(if (focused) TellyColors.Text else TellyColors.Card, shape)
-            .semantics(mergeDescendants = true) { role = Role.Button }
+            .semantics(mergeDescendants = true) { role = Role.Button; onClick { onTap(); true } }
             .padding(horizontal = 12.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

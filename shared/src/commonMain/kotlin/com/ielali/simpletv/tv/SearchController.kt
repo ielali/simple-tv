@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 
 /** A search result: a live channel, film or series of one subscription, without its address. */
@@ -118,29 +119,41 @@ class SearchController(
         column = 0
     }
 
-    /** Reads the results again (a category was shown or hidden, or the PIN showed hidden ones). */
+    /**
+     * Reads the results again (a category was shown or hidden, or the PIN showed or hid them). The rows
+     * shown go at once: one of them may be in a category just hidden (F4).
+     */
     fun refresh() {
-        if (_state.value.phase != SearchPhase.SHORT) search(immediately = true)
+        if (_state.value.phase == SearchPhase.SHORT) return
+        _state.update {
+            it.copy(results = emptyList(), counts = emptyMap(), total = 0, result = 0, firstResult = 0, area = if (it.area == SearchArea.RESULTS) SearchArea.FILTERS else it.area)
+        }
+        search(immediately = true)
     }
 
     /** [rtl]: the screen reads right to left, so the arrows mirror. [repeat]: a held key's repeat. */
     fun onKey(key: RemoteKey?, rtl: Boolean, repeat: Boolean = false): SearchResult {
         if (key == null) return NOT_HANDLED
-        val forward = if (rtl) RemoteKey.LEFT else RemoteKey.RIGHT
-        val backward = if (rtl) RemoteKey.RIGHT else RemoteKey.LEFT
+        val s0 = _state.value
+        // The digits grid never mirrors (number pads read left to right in Arabic too, HANDOVER), so
+        // on a right-to-left screen its arrows are as drawn and the results lie past its start.
+        val digitsAsDrawn = rtl && s0.area == SearchArea.KEYS && s0.layout == KeyLayout.DIGITS
+        val mirror = rtl && !digitsAsDrawn
+        val forward = if (mirror) RemoteKey.LEFT else RemoteKey.RIGHT
+        val backward = if (mirror) RemoteKey.RIGHT else RemoteKey.LEFT
         val dir = when (key) { forward -> 1; backward -> -1; else -> 0 }
         // Number keys type here, never tune (plan: Search).
         key.digit?.let { if (!repeat) type(it.toString()); return HANDLED }
         if (repeat && key !in MOVES) return SearchResult(key in KEPT)
         val s = _state.value
         return when (s.area) {
-            SearchArea.KEYS -> keysKey(key, dir, s)
+            SearchArea.KEYS -> keysKey(key, dir, s, towardResults = if (digitsAsDrawn) -1 else 1)
             SearchArea.FILTERS -> filtersKey(key, dir, s)
             SearchArea.RESULTS -> resultsKey(key, dir, s)
         }
     }
 
-    private fun keysKey(key: RemoteKey, dir: Int, s: SearchState): SearchResult {
+    private fun keysKey(key: RemoteKey, dir: Int, s: SearchState, towardResults: Int): SearchResult {
         val rows = s.rows
         val row = rows[s.row]
         return when {
@@ -148,8 +161,8 @@ class SearchController(
                 val next = s.key + dir
                 when {
                     next in row.indices -> moveKey(s.row, next, row)
-                    // Past the row's end: the results side, when there is something there.
-                    dir > 0 && s.phase != SearchPhase.SHORT -> toResultsSide(s)
+                    // Past the row's edge nearer the results: the results side, when there is something there.
+                    dir == towardResults && s.phase != SearchPhase.SHORT -> toResultsSide(s)
                     else -> Unit
                 }
                 HANDLED
@@ -180,6 +193,30 @@ class SearchController(
             if (s.results.isNotEmpty()) it.copy(area = SearchArea.RESULTS, result = it.result.coerceIn(0, s.results.lastIndex))
             else it.copy(area = SearchArea.FILTERS, filterFocus = s.filter)
         }
+    }
+
+    /** A touch (or TalkBack's activate) on the grid's key [key] of row [row]: focus it and press it. */
+    fun tapKey(row: Int, key: Int) {
+        val k = _state.value.rows.getOrNull(row)?.getOrNull(key) ?: return
+        _state.update { it.copy(area = SearchArea.KEYS, row = row, key = key) }
+        column = SearchKeys.startColumn(_state.value.rows[row], key)
+        press(k)
+    }
+
+    /** A touch on filter [i]: it shows that type, as OK on it does. */
+    fun tapFilter(i: Int) {
+        if (i !in FILTERS.indices) return
+        _state.update { it.copy(area = SearchArea.FILTERS, filterFocus = i) }
+        filtersKey(RemoteKey.OK, 0, _state.value)
+    }
+
+    /** A touch on the [i]-th result read: as OK on it (a live one plays, a film or series says later). */
+    fun tapResult(i: Int): SearchResult {
+        val s = _state.value
+        if (i !in s.results.indices) return HANDLED
+        moveResult(i - s.result)
+        _state.update { it.copy(area = SearchArea.RESULTS) }
+        return resultsKey(RemoteKey.OK, 0, _state.value)
     }
 
     private fun filtersKey(key: RemoteKey, dir: Int, s: SearchState): SearchResult = when {
@@ -219,13 +256,30 @@ class SearchController(
 
     /**
      * Full screen closed on [key] after up and down moved through the results: focus that row, as Live
-     * TV returns to the channel's row. A channel past the loaded pages leaves focus where it was.
+     * TV returns to the channel's row. A channel past the pages read is read on to (up to [RETURN_LIMIT] rows).
      */
     fun returnTo(key: String) {
+        if (focusKey(key)) return
+        pageJob?.cancel()
+        val gen = generation
+        pageJob = scope.launch {
+            // Up and down full screen wrap, so the channel may be past the pages read: read on until it shows.
+            var s = _state.value
+            while (s.results.none { it.key == key } && s.phase == SearchPhase.DONE && s.results.size < s.total && s.results.size < RETURN_LIMIT) {
+                val page = runCatching { data.find(s.query.trim(), FILTERS[s.filter], s.results.size, PAGE) }.getOrNull() ?: return@launch
+                if (gen != generation || page.items.isEmpty()) return@launch
+                s = _state.updateAndGet { it.copy(results = it.results + page.items, total = page.total) }
+            }
+            if (gen == generation) focusKey(key)
+        }
+    }
+
+    private fun focusKey(key: String): Boolean {
         val i = _state.value.results.indexOfFirst { it.key == key }
-        if (i < 0) return
+        if (i < 0) return false
         _state.update { it.copy(area = SearchArea.RESULTS) }
         moveResult(i - _state.value.result)
+        return true
     }
 
     private fun backToKeys() = _state.update { it.copy(area = SearchArea.KEYS) }
@@ -332,7 +386,8 @@ class SearchController(
     /** The next page, once focus is within [VISIBLE] rows of the end of what is read. */
     private fun loadMoreIfNear() {
         val s = _state.value
-        if (pageJob?.isActive == true || s.results.size >= s.total || s.result < s.results.size - VISIBLE) return
+        // Not while a newer search waits: the page would be the new words' and land under the old rows.
+        if (s.phase != SearchPhase.DONE || pageJob?.isActive == true || s.results.size >= s.total || s.result < s.results.size - VISIBLE) return
         val gen = generation
         val q = s.query.trim()
         val type = FILTERS[s.filter]
@@ -356,6 +411,8 @@ class SearchController(
         const val PAGE = 50
         /** Result rows on screen at once. */
         const val VISIBLE = 5
+        /** How far BACK from full screen reads on to find the channel watched. */
+        const val RETURN_LIMIT = 1_000
         const val SEARCH_ID = "search"
         private val MOVES = setOf(
             RemoteKey.UP, RemoteKey.DOWN, RemoteKey.LEFT, RemoteKey.RIGHT,

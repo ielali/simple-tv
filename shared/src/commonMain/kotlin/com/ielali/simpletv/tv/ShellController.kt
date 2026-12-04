@@ -95,10 +95,15 @@ class ShellController(
         if (search != null && s.modeDialog == null && s.focus == ShellFocus.CONTENT && s.tab == Tab.SEARCH) {
             val r = search.onKey(key, rtl, repeat)
             if (r.toTabs) _state.value = s.copy(focus = ShellFocus.TABS)
-            r.play?.let { (ch, place) ->
-                if (live != null) { fromSearch = true; live.play(ch, place) }
-            }
+            playFromSearch(r)
             return ShellResult(r.handled)
+        }
+        // A number on the Search tab's own tab types there too: Search shows its grid, and tunes nothing.
+        if (search != null && s.modeDialog == null && s.tab == Tab.SEARCH && key?.digit != null) {
+            if (repeat) return HANDLED
+            search.enter(rtl)
+            _state.value = s.copy(focus = ShellFocus.CONTENT)
+            return ShellResult(search.onKey(key, rtl).handled)
         }
         // A number from anywhere else in Full mode (the tab row, another tab) tunes My channels too
         // (F3, Q2): Live TV takes focus and the number, and plays the channel full screen. The TV mode
@@ -208,6 +213,19 @@ class ShellController(
     // Touch and accessibility actions (ADR-035): what a tap, or TalkBack's activate, does.
 
     /** Opens [tab]; focus stays on the tab row, as after moving to it with the arrows. */
+    /** A touch on Search's [i]-th result: a live one plays full screen, and BACK returns to Search. */
+    fun tapSearchResult(i: Int) {
+        val s = _state.value
+        if (search == null || s.tab != Tab.SEARCH || s.modeDialog != null || pad?.isOpen == true) return
+        _state.value = s.copy(focus = ShellFocus.CONTENT)
+        playFromSearch(search.tapResult(i))
+    }
+
+    private fun playFromSearch(r: SearchResult) {
+        val (ch, place) = r.play ?: return
+        if (live != null) { fromSearch = true; live.play(ch, place) }
+    }
+
     fun selectTab(tab: Tab) { if (_state.value.modeDialog == null && pad?.isOpen != true) move(tab) }
 
     /** A tap or TalkBack's activate in Live TV's content puts focus there. */

@@ -117,6 +117,9 @@ class CatalogService(
     /** Checks every minute whether the daily refresh is due; the first check waits for the TV to settle. */
     fun startScheduler() = scope.launch {
         delay(90_000)
+        // A new database version starts empty (ADR-038): catalogs it dropped come back now, not at the
+        // next daily refresh, so Live TV and Search are not empty for a day.
+        for (p in providers.current().providers) runCatching { ensureCatalog(p.id) }
         while (true) {
             val now = clock()
             if (providers.current().providers.isNotEmpty() &&

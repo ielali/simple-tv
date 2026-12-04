@@ -207,14 +207,28 @@ class LiveCatalog(
         }
     }
 
+    /**
+     * Runs [block] with the hidden categories and checks they are the same afterwards: a refresh that
+     * brings a new hidden category between the two reads would otherwise let its items through (F4).
+     * A catalog lands in one transaction, so a query that saw it is followed by a read that sees it too.
+     */
+    private suspend fun <T> withHidden(ids: List<String>, block: suspend (List<HiddenGroups>) -> T): T {
+        repeat(3) {
+            val before = hiddenGroups(ids)
+            val result = block(before)
+            if (hiddenGroups(ids) == before) return result
+        }
+        error("the catalogs kept changing")
+    }
+
     override suspend fun counts(query: String): Map<CatalogType, Int> = withContext(Dispatchers.IO) {
         val ids = providers.current().providers.map { it.id }
-        catalogs.store().searchCounts(query, ids, hiddenGroups(ids))
+        withHidden(ids) { catalogs.store().searchCounts(query, ids, it) }
     }
 
     override suspend fun find(query: String, type: CatalogType?, offset: Int, limit: Int): SearchPage = withContext(Dispatchers.IO) {
         val ids = providers.current().providers.map { it.id }
-        val (total, found) = catalogs.store().search(query, ids, type?.let(::listOf) ?: CatalogType.entries, hiddenGroups(ids), offset, limit)
+        val (total, found) = withHidden(ids) { catalogs.store().search(query, ids, type?.let(::listOf) ?: CatalogType.entries, it, offset, limit) }
         SearchPage(
             total,
             found.map { (provider, item) ->

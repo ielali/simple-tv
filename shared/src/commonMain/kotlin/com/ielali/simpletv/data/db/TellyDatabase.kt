@@ -14,7 +14,7 @@ import kotlinx.coroutines.IO
  */
 @Database(
     entities = [CatalogInfoRow::class, CatalogItemRow::class, ItemSourceRow::class, EpisodeRow::class, GuideChannelRow::class, ProgrammeRow::class],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 @ConstructedBy(TellyDatabaseConstructor::class)

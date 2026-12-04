@@ -4,6 +4,7 @@ import com.ielali.simpletv.data.Catalog
 import com.ielali.simpletv.data.CatalogItem
 import com.ielali.simpletv.data.CatalogQuery
 import com.ielali.simpletv.data.CatalogType
+import com.ielali.simpletv.data.SearchText
 import kotlinx.coroutines.test.runTest
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -21,7 +22,7 @@ class CatalogSearchTest {
 
     private val names = listOf(
         "Lantern Hill", "The Lantern Road", "Lane Seven", "Lanka Travel", "Landmark Docs", "PLANET Earth", "Atlantic",
-        "AR | Lana TV", "lan", "Moonlight", "طريق الفانوس", "طرق الصحراء", "طيور البحر", "Élan Vital", "ÉLAN", "Sport 1", "Sport 2 HD",
+        "AR | Lana TV", "lan", "Moonlight", "طريق الفانوس", "طرق الصحراء", "طيور البحر", "Élan Vital", "ÉLAN", "Sport 1", "Sport 2 HD", "آية", "قناة الأطفال", "مُحَمَّد",
     )
     private val groups = listOf("News", "Adults only", null, "", "Docs", "Sport")
 
@@ -38,15 +39,15 @@ class CatalogSearchTest {
 
     /** The rule: names (not categories) holding every word, hidden categories left out, by name with prefixes first. */
     private fun expected(q: String, providers: List<String>, types: Collection<CatalogType>, hidden: List<HiddenGroups>): List<Found> {
-        val words = CatalogQuery.words(q)
+        val words = CatalogQuery.words(q).map(SearchText::fold)
         val first = words.first()
         return catalogs.filter { it.providerId in providers }.flatMap { c ->
             c.items.mapIndexed { pos, item -> Triple(c.providerId, pos, item) }
         }.filter { (p, _, item) ->
-            item.type in types && words.all { it in item.name.lowercase() } &&
+            item.type in types && words.all { it in SearchText.fold(item.name) } &&
                 hidden.none { it.provider == p && it.type == item.type && item.group.orEmpty() in it.groups }
         }.sortedWith(
-            compareBy<Triple<String, Int, CatalogItem>> { !it.third.name.lowercase().startsWith(first) }
+            compareBy<Triple<String, Int, CatalogItem>> { !SearchText.fold(it.third.name).startsWith(first) }
                 .thenBy { it.third.name.lowercase() }.thenBy { it.first }.thenBy { it.third.type.name }.thenBy { it.second },
         ).map { Found(it.first, it.third.copy(url = null)) }
     }
@@ -58,7 +59,7 @@ class CatalogSearchTest {
         load()
         val providers = listOf("p1", "p2")
         val hidden = listOf(HiddenGroups("p1", CatalogType.LIVE, setOf("Adults only")), HiddenGroups("p2", CatalogType.FILM, setOf("", "Adults only")))
-        for (q in listOf("lan", "LAN", "la", "lantern road", "road lantern", "طر", "élan", "sport 2", "news", "zz", "an ")) {
+        for (q in listOf("lan", "LAN", "la", "lantern road", "road lantern", "طر", "élan", "elan", "ايه", "اطفال", "قناه", "محمد", "sport 2", "news", "zz", "an ")) {
             for (types in listOf(CatalogType.entries, listOf(CatalogType.LIVE), listOf(CatalogType.FILM, CatalogType.SERIES))) {
                 for (h in listOf(emptyList(), hidden)) {
                     val all = expected(q, providers, types, h)

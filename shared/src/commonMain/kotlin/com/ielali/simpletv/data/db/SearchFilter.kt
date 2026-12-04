@@ -9,7 +9,7 @@ data class HiddenGroups(val provider: String, val type: CatalogType, val groups:
 
 /**
  * Full mode's Search (M4, plan Q8): items of every subscription in [providers] and of [types] whose
- * names hold every one of [words] (CatalogQuery.words, lower-cased). Names only, never category
+ * names hold every one of [words] (CatalogQuery.words, each SearchText.fold-ed). Names only, never category
  * names, which would flood the results. Items of [hidden] categories are left out.
  *
  * Results come by name, the names that start with the first word first; ties go by subscription,
@@ -26,8 +26,8 @@ data class SearchFilter(
         val where = StringBuilder(" WHERE provider IN (${marks(providers.size)}) AND type IN (${marks(types.size)})")
         args += providers
         args += types.map { it.name }
-        // sort_name is the name lower-cased in Kotlin, as the words are (SQL's lower() is ASCII-only).
-        for (w in words) { where.append(" AND instr(sort_name, ?) > 0"); args += w }
+        // match_name is the name folded in Kotlin, as the words are (SQL's lower() is ASCII-only).
+        for (w in words) { where.append(" AND instr(match_name, ?) > 0"); args += w }
         for (h in hidden) {
             if (h.groups.isEmpty()) continue
             where.append(" AND NOT (provider = ? AND type = ? AND IFNULL(grp, '') IN (${marks(h.groups.size)}))")
@@ -35,7 +35,7 @@ data class SearchFilter(
         }
         val order = if (ordered) {
             args += words.firstOrNull().orEmpty()
-            " ORDER BY instr(sort_name, ?) = 1 DESC, sort_name, provider, type, position"
+            " ORDER BY instr(match_name, ?) = 1 DESC, sort_name, provider, type, position"
         } else ""
         return RoomRawQuery("$select$where$order $tail") { st -> args.forEachIndexed { i, a -> st.bindText(i + 1, a) } }
     }

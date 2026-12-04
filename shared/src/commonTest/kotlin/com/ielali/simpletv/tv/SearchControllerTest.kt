@@ -244,8 +244,83 @@ class SearchControllerTest {
         s.returnTo(s.state.value.results[18].key)
         assertEquals(18, s.state.value.result)
         assertEquals(20 - SearchController.VISIBLE + 1, s.state.value.firstResult) // still in the window: it does not move
-        s.returnTo("item:p:not-loaded")
+        s.returnTo("item:p:not-loaded"); runCurrent()
         assertEquals(18, s.state.value.result)
+    }
+
+    @Test fun `back reads on to a channel past the pages read`() = runTest {
+        val (s, d) = searched("orbit")
+        assertEquals(50, s.state.value.results.size)
+        // Up full screen from the first result wraps to the last of 120.
+        s.returnTo(items.last().key); runCurrent()
+        assertEquals(119, s.state.value.result)
+        assertEquals(SearchArea.RESULTS, s.state.value.area)
+        assertEquals(listOf(0, 50, 100), d.asked.map { it.third })
+    }
+
+    @Test fun `a refresh takes the rows off at once - a category just hidden shows nothing meanwhile`() = runTest {
+        val data = Data(items)
+        val (s, _) = searched("lane", data)
+        s.toResults()
+        assertEquals(setOf("Lane Seven", "Adult Lane"), s.state.value.results.map { it.name }.toSet())
+        data.hidden = setOf("Adult Lane")
+        s.refresh()
+        // Before the new read lands, no row is drawn and OK plays nothing.
+        assertTrue(s.state.value.results.isEmpty())
+        assertNull(s.onKey(RemoteKey.OK, false).play)
+        runCurrent()
+        assertEquals(listOf("Lane Seven"), s.state.value.results.map { it.name })
+    }
+
+    @Test fun `no page is read while new words wait for the pause`() = runTest {
+        val (s, d) = searched("orbit")
+        s.toResults()
+        repeat(40) { s.onKey(RemoteKey.DOWN, false) }
+        // A number typed, then down at once into the reach of the next page.
+        s.onKey(RemoteKey.DIGITS[7], false)
+        repeat(8) { s.onKey(RemoteKey.DOWN, false) }
+        runCurrent()
+        assertEquals(listOf(0), d.asked.map { it.third })
+        advanceTimeBy(SearchController.PAUSE_MS + 1); runCurrent()
+        assertTrue(s.state.value.results.all { "orbit7" in it.name.lowercase().replace(" ", "") })
+        assertEquals(listOf("orbit", "orbit7"), d.asked.map { it.first }.distinct())
+    }
+
+    @Test fun `the digits grid reads left to right on an Arabic TV - the results lie past its start`() = runTest {
+        val (s, _) = rig()
+        s.enter(rtl = true)
+        assertEquals(KeyLayout.ARABIC, s.state.value.layout)
+        repeat(4) { s.onKey(RemoteKey.DOWN, true) }
+        assertEquals(KeyKind.DIGITS, s.state.value.focusedKey?.kind)
+        s.onKey(RemoteKey.OK, true)
+        assertEquals(KeyLayout.DIGITS, s.state.value.layout)
+        s.onKey(RemoteKey.UP, true); s.onKey(RemoteKey.UP, true)
+        val before = s.state.value.key
+        s.onKey(RemoteKey.RIGHT, true)
+        assertEquals(before + 1, s.state.value.key) // as drawn, not mirrored
+        s.onKey(RemoteKey.LEFT, true)
+        // Type 1 and 2 with the number keys, then left past the row's start goes to the results.
+        s.onKey(RemoteKey.DIGITS[1], true); s.onKey(RemoteKey.DIGITS[2], true)
+        advanceTimeBy(SearchController.PAUSE_MS + 1); runCurrent()
+        while (s.state.value.key > 0) s.onKey(RemoteKey.LEFT, true)
+        s.onKey(RemoteKey.LEFT, true)
+        assertEquals(SearchArea.RESULTS, s.state.value.area)
+    }
+
+    @Test fun `touch types a key - picks a filter and opens a result`() = runTest {
+        val (s, d) = rig()
+        s.enter(rtl = false)
+        val rows = s.state.value.rows
+        fun at(c: String) = rows.indices.firstNotNullOf { r -> rows[r].indexOfFirst { it.text == c }.takeIf { it >= 0 }?.let { r to it } }
+        "lan".forEach { c -> val (r, k) = at(c.toString()); s.tapKey(r, k) }
+        assertEquals("lan", s.state.value.query)
+        advanceTimeBy(SearchController.PAUSE_MS + 1); runCurrent()
+        s.tapFilter(1); runCurrent()
+        assertEquals(CatalogType.LIVE, d.asked.last().second)
+        assertEquals(SearchArea.FILTERS, s.state.value.area)
+        val r = s.tapResult(1)
+        assertEquals("Lanka Travel", assertNotNull(r.play).first.name)
+        assertEquals(1, s.state.value.result)
     }
 
     @Test fun `a film or series says it opens later and plays nothing`() = runTest {
