@@ -101,6 +101,7 @@
     <string name="filter_field">اسم القناة</string>
     <string name="live_range">%1$d إلى %2$d من %3$d</string>
     <string name="live_nothing">لا توجد قنوات هنا</string>
+    <string name="live_hidden">بعض الفئات مخفية</string>
     <string name="live_times">%1$s إلى %2$s</string>
     <string name="live_through">%1$d٪ مضى</string>
     <string name="live_next">التالي · %1$s، %2$s</string>

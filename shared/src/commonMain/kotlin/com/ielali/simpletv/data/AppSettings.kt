@@ -56,6 +56,8 @@ data class AppSettings(
     val previewMinutes: Int = DEFAULT_PREVIEW_MINUTES,
     /** Simple or Full (ADR-033). Absent in every settings.json written before M3, so those TVs stay Simple (S8). */
     val mode: TvMode = TvMode.SIMPLE,
+    /** Categories the page showed or hid on the TV, beyond the adult-name rule (M4, F4). */
+    val categoryChoices: CategoryChoices = CategoryChoices(),
 ) {
     companion object {
         /** The preview player's default length, in minutes of picture (PreviewSessions.DEFAULT_MINUTES). */

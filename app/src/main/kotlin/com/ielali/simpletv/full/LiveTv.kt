@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -347,7 +348,11 @@ private fun Sources(state: LiveState, actions: LiveActions) {
             }
         }
         Spacer(Modifier.weight(1f))
-        Hints(R.string.hint_open, back = R.string.hint_home)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // Hints fill what is left, ending at the far side.
+            if (state.sources.any { it.hidden }) HiddenNote()
+            Hints(R.string.hint_open, back = R.string.hint_home)
+        }
     }
 }
 
@@ -434,6 +439,7 @@ private fun Categories(b: Browse, active: Boolean, actions: LiveActions) {
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (b.source.hidden) HiddenNote()
             Spacer(Modifier.weight(1f))
             if (b.total > 0) {
                 val from = b.firstChannel + 1
@@ -602,6 +608,15 @@ internal fun Pill(text: String, fill: Color, ink: Color, modifier: Modifier = Mo
         style = TextStyle(textDirection = if (ltr) TextDirection.Ltr else TextDirection.Content),
         modifier = modifier.background(fill, RoundedCornerShape(999.dp)).padding(horizontal = if (small) 8.dp else 12.dp),
     )
+}
+
+/** Some categories are hidden (F4): said once, in the footer, never which (handover section 2). */
+@Composable
+private fun HiddenNote() {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
+        Icon(Icons.Filled.Lock, contentDescription = null, tint = TellyColors.Muted, modifier = Modifier.size(22.dp))
+        Text(stringResource(R.string.live_hidden), color = TellyColors.Muted, fontSize = captionSize())
+    }
 }
 
 @Composable

@@ -12,6 +12,7 @@ import com.ielali.simpletv.tv.ShellController
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -28,6 +29,7 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         providers = tv.providers,
         catalogs = tv.catalogs,
         logo = { ch -> tv.logos.found.value[ch.id]?.takeIf { !it.off }?.url },
+        choices = { tv.settings.current().categoryChoices },
     )
     val live = LiveController(viewModelScope, catalog)
     val shell = ShellController(live)
@@ -43,6 +45,10 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         live.startOn(tv.tv.current.value?.id)
         viewModelScope.launch {
             tv.channels.channels.map { it.channels }.distinctUntilChanged().collect { live.refreshMine() }
+        }
+        viewModelScope.launch {
+            // The page shows or hides a category (F4): the TV's lists follow without a restart.
+            tv.settings.settings.map { it.categoryChoices }.distinctUntilChanged().drop(1).collect { live.refreshCategories() }
         }
     }
 

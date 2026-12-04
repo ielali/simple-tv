@@ -99,6 +99,7 @@
     <string name="filter_field">Channel name</string>
     <string name="live_range">%1$d to %2$d of %3$d</string>
     <string name="live_nothing">No channels here</string>
+    <string name="live_hidden">Some categories are hidden</string>
     <string name="live_times">%1$s to %2$s</string>
     <string name="live_through">%1$d%% through</string>
     <string name="live_next">Next · %1$s, %2$s</string>

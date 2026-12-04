@@ -21,6 +21,8 @@ data class LiveSource(
     val channels: Int,
     val categories: Int = 0,
     val offline: Boolean = false,
+    /** Some of its categories are hidden (F4): the screen says so, never which. */
+    val hidden: Boolean = false,
 )
 
 /** What a category lists: My channels, the YouTube channels, or one of the provider's groups ([id] "" is "No category"). */
@@ -57,6 +59,12 @@ interface LiveData {
     suspend fun sources(): List<LiveSource>
 
     suspend fun categories(source: LiveSource): List<LiveCategory>
+
+    /**
+     * Whether [channel] is in a category the TV shows (F4). My channels' entries always are (plan Q6);
+     * a subscription's channel is not once its category is hidden.
+     */
+    suspend fun shown(channel: LiveChannel): Boolean = true
 
     /** Channels of [category] whose names hold every word of [filter], from [offset], at most [limit]. */
     suspend fun channels(source: LiveSource, category: LiveCategory, filter: String, offset: Int, limit: Int): LivePage
@@ -213,6 +221,38 @@ class LiveController(
         }
     }
 
+    /**
+     * Reads Sources and the open categories again in place: the page has shown or hidden categories
+     * (F4), or the PIN has shown hidden ones for the session.
+     */
+    fun refreshCategories(): Job = scope.launch {
+        // A subscription's channel from a category just hidden stops: full screen, the window, its options.
+        val p = player.state.value?.channel ?: _state.value.playing
+        if (p != null && p.lineupId == null && !shown(p)) {
+            player.close()
+            editor.close()
+            _state.update { if (it.playing?.key == p.key) it.copy(playing = null, heroFocus = null) else it }
+        }
+        editor.state.value.options?.channel?.let { ch -> if (ch.lineupId == null && !shown(ch)) editor.close() }
+        when (_state.value.screen) {
+            LiveScreen.SOURCES -> {
+                val all = runCatching { data.sources() }.getOrNull() ?: return@launch
+                _state.update { it.copy(sources = all, sourceFocus = it.sourceFocus.coerceAtMost(all.lastIndex).coerceAtLeast(0)) }
+            }
+            LiveScreen.CATEGORIES -> {
+                val all = runCatching { data.sources() }.getOrNull()
+                if (all != null) _state.update { s ->
+                    val b = s.browse
+                    s.copy(sources = all, browse = b?.copy(source = all.firstOrNull { it.id == b.source.id && it.kind == b.source.kind } ?: b.source))
+                }
+                afterEdit(focusKey = null)
+            }
+            LiveScreen.HOME -> Unit
+        }
+    }
+
+    private suspend fun shown(ch: LiveChannel) = runCatching { data.shown(ch) }.getOrDefault(true)
+
     /** The channel for the window as Full mode opens (Simple mode's last channel), by lineup id. */
     fun startOn(lineupId: String?) {
         startOn = lineupId
@@ -362,16 +402,34 @@ class LiveController(
                 if (i >= 0) _state.value = s.copy(homeFocus = i, heroFocus = null)
             }
             LiveScreen.CATEGORIES -> {
-                val b = s.browse ?: return
-                val cats = runCatching { data.categories(b.source) }.getOrNull() ?: b.categories
-                val c = cats.indexOfFirst { it.id == b.open?.id && it.kind == b.open?.kind }.takeIf { it >= 0 } ?: b.category.coerceAtMost(cats.lastIndex)
-                val open = cats.getOrNull(c)
+                val b0 = s.browse ?: return
+                val read = runCatching { data.categories(b0.source) }.getOrNull()
                 // A channel moved in My channels: its place in the list as shown, filter and all.
-                val focus = if (focusKey != null && open?.kind == CategoryKind.MINE) {
-                    runCatching { data.channels(b.source, open, b.filter, 0, MyChannelsEdit.MAX_NUMBER) }.getOrNull()
-                        ?.items?.indexOfFirst { it.key == focusKey }?.takeIf { it >= 0 } ?: b.channel
-                } else b.channel
-                putBrowse(b.copy(categories = cats, category = c.coerceAtLeast(0)))
+                val moved = if (focusKey != null && b0.open?.kind == CategoryKind.MINE) {
+                    runCatching { data.channels(b0.source, b0.open!!, b0.filter, 0, MyChannelsEdit.MAX_NUMBER) }.getOrNull()
+                        ?.items?.indexOfFirst { it.key == focusKey }?.takeIf { it >= 0 }
+                } else null
+                // Keys pressed while the reads were on their way win: start again from the screen as it is now.
+                val now = _state.value
+                val b = now.browse?.takeIf { now.screen == LiveScreen.CATEGORIES && it.source.id == b0.source.id && it.source.kind == b0.source.kind } ?: return
+                val cats = read ?: b.categories
+                val kept = cats.indexOfFirst { it.id == b.open?.id && it.kind == b.open?.kind }
+                val c = if (kept >= 0) kept else b.category.coerceAtMost(cats.lastIndex)
+                val sameOpen = b.open?.id == b0.open?.id && b.open?.kind == b0.open?.kind
+                val focus = when {
+                    kept < 0 -> 0
+                    moved != null && sameOpen -> moved
+                    else -> b.channel
+                }
+                // The open category gone (hidden from the page): focus goes back to the categories.
+                val column = if (kept >= 0) b.column else LiveColumn.CATEGORIES
+                val cc = c.coerceAtLeast(0)
+                putBrowse(
+                    b.copy(
+                        categories = cats, category = cc, column = column, filter = if (kept >= 0) b.filter else "",
+                        editingFilter = b.editingFilter && kept >= 0, firstCategory = window(cc, b.firstCategory, cats.size, VISIBLE_CATEGORIES),
+                    ),
+                )
                 loadList(focus)
             }
             LiveScreen.SOURCES -> Unit
