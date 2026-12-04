@@ -230,6 +230,7 @@ class SimpleTvApp : Application() {
                 Log.i("TellyMode", "Left Simple mode from the remote: ${if (r.saved) "done" else "not saved"}")
             },
         )
+        tv.reopensOnWake = { com.ielali.simpletv.guard.GuardPause.shownUntil(settings.current(), guard.available) <= System.currentTimeMillis() }
         // While the leave-PIN band or a sign-in code is on Telly's screen, a YouTube channel waits.
         tv.holdsScreen = { leave.isOpen || pinAuth.code.value?.let { it.expiresAt > System.currentTimeMillis() } == true }
         // A code that runs out leaves the screen by itself.
@@ -247,11 +248,22 @@ class SimpleTvApp : Application() {
                     else if (settings.current().mode == com.ielali.simpletv.data.TvMode.SIMPLE && !tv.appVisible.value) external.bringAppToFront()
                 }
         }
+        // A TV woken straight back into the YouTube app leaves its live video stalled: retune it.
+        // Only with the guard: its service keeps Telly's process awake to hear the wake and lets it
+        // start YouTube from the background; a play build relies on being the home app (Later).
+        if (guard.available) androidx.core.content.ContextCompat.registerReceiver(
+            this,
+            object : android.content.BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) { tv.onWake() }
+            },
+            android.content.IntentFilter(Intent.ACTION_SCREEN_ON),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         // Hidden categories hide again when the TV's screen turns off (ADR-036) and when Simple mode starts.
         androidx.core.content.ContextCompat.registerReceiver(
             this,
             object : android.content.BroadcastReceiver() {
-                override fun onReceive(context: Context, intent: Intent) { reveal.hide() }
+                override fun onReceive(context: Context, intent: Intent) { reveal.hide(); tv.onSleep() }
             },
             android.content.IntentFilter(Intent.ACTION_SCREEN_OFF),
             androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
