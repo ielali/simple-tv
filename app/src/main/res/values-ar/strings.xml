@@ -83,9 +83,9 @@
     <string name="options_title">خيارات القناة</string>
     <string name="option_watch">مشاهدة</string>
     <string name="option_add">إضافة إلى قنواتي</string>
-    <string name="option_becomes">تصبح القناة %1$d</string>
+    <string name="option_becomes">تصبح القناة %1$s</string>
     <string name="option_move">نقل</string>
-    <string name="option_now">الآن القناة %1$d</string>
+    <string name="option_now">الآن القناة %1$s</string>
     <string name="option_remove">إزالة من قنواتي</string>
     <string name="reorder_moving">نقل %1$s. الأرقام تتبع الترتيب.</string>
     <string name="hint_move">نقل</string>

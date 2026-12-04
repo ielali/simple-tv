@@ -92,11 +92,12 @@ private fun OptionRow(o: OptionsDialog, item: ChannelOption, focused: Boolean, o
             .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // Channel numbers stay in ASCII digits, as on the remote and the gold pills (handover section 6).
         Column(Modifier.weight(1f)) {
             Text(stringResource(optionLabel(item)), color = ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
             when (item) {
-                ChannelOption.ADD -> Text(stringResource(R.string.option_becomes, o.nextNumber), color = muted, fontSize = captionSize())
-                ChannelOption.MOVE -> o.number?.let { Text(stringResource(R.string.option_now, it), color = muted, fontSize = captionSize()) }
+                ChannelOption.ADD -> Text(stringResource(R.string.option_becomes, o.nextNumber.toString()), color = muted, fontSize = captionSize())
+                ChannelOption.MOVE -> o.number?.let { Text(stringResource(R.string.option_now, it.toString()), color = muted, fontSize = captionSize()) }
                 else -> Unit
             }
         }

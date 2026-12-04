@@ -81,9 +81,9 @@
     <string name="options_title">Channel options</string>
     <string name="option_watch">Watch</string>
     <string name="option_add">Add to My channels</string>
-    <string name="option_becomes">Becomes channel %1$d</string>
+    <string name="option_becomes">Becomes channel %1$s</string>
     <string name="option_move">Move</string>
-    <string name="option_now">Now channel %1$d</string>
+    <string name="option_now">Now channel %1$s</string>
     <string name="option_remove">Remove from My channels</string>
     <string name="reorder_moving">Moving %1$s. Numbers follow the order.</string>
     <string name="hint_move">Move</string>
