@@ -1,6 +1,7 @@
 package com.ielali.simpletv.tv
 
 import com.ielali.simpletv.data.CatalogType
+import com.ielali.simpletv.data.Years
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -21,9 +22,15 @@ data class SearchHit(
     val logo: String? = null,
     val providerId: String,
     val itemId: String,
+    /** A film's length and score, as its catalog has them. */
+    val minutes: Int? = null,
+    val score: Double? = null,
 )
 
 data class SearchPage(val total: Int, val items: List<SearchHit>)
+
+/** A film or series result as Films and Series know a title, with the catalog's facts; the rest come with its details. */
+fun SearchHit.toTitle() = LibraryItem(key, type, providerId, itemId, name, poster = logo, year = Years.parse(year), minutes = minutes, score = score)
 
 /** What Search reads: every subscription's catalog, hidden categories left out unless shown (F4). */
 interface SearchData {
@@ -80,8 +87,8 @@ data class SearchResult(val handled: Boolean, val toTabs: Boolean = false, val p
  * - From [MIN_LETTERS] letters, a pause of [pauseMs] after the last key searches every subscription's
  *   names; results come [PAGE] at a time, the next page read as focus nears the end.
  * - Results can be filtered: All, Live, Films, Series, each with its count.
- * - OK on a live result plays it full screen; up and down there move through the live results. Films
- *   and series are listed, and say they open in a later update (plan Q8, M5).
+ * - OK on a live result plays it full screen; up and down there move through the live results. A
+ *   film opens its details ([opens], M5); a series says it opens in a later update, until it can.
  * - BACK goes from the results to the keys, and from the keys to the tab row.
  */
 class SearchController(
@@ -93,6 +100,12 @@ class SearchController(
     private val _state = MutableStateFlow(SearchState())
     val state: StateFlow<SearchState> = _state.asStateFlow()
 
+    /**
+     * OK on a film or series result: the shell opens it (a film's details, from M5 slice 2) and says
+     * whether it did. Search stays as it is underneath, so BACK returns to this result.
+     */
+    var opens: (SearchHit) -> Boolean = { false }
+
     private var searchJob: Job? = null
     private var pageJob: Job? = null
     private var laterJob: Job? = null
@@ -100,6 +113,16 @@ class SearchController(
     private var generation = 0
     /** The column focus came from, kept while it moves up and down through wide keys. */
     private var column = 0
+    /**
+     * The result focus was on when the results were read again ([refresh]), and its row on screen:
+     * focus returns to it when it is still among them. Any key in Search gives the place up.
+     */
+    private var keep: Kept? = null
+
+    /** A result by its key and type (a live channel and a film can share a key), and the row it was on. */
+    private data class Kept(val key: String, val type: CatalogType, val row: Int) {
+        fun isAt(hit: SearchHit) = hit.key == key && hit.type == type
+    }
 
     /** Focus comes down from the tab row: on the first key, the grid in the TV's language when nothing is typed. */
     fun enter(rtl: Boolean) {
@@ -109,6 +132,7 @@ class SearchController(
             s.copy(area = SearchArea.KEYS, row = 0, key = 0, layout = layout, letters = letters)
         }
         column = 0
+        keep = null
     }
 
     /** Full mode opens again: nothing typed. */
@@ -117,23 +141,30 @@ class SearchController(
         generation++
         _state.value = SearchState()
         column = 0
+        keep = null
     }
 
     /**
-     * Reads the results again (a category was shown or hidden, or the PIN showed or hid them). The rows
-     * shown go at once: one of them may be in a category just hidden (F4).
+     * Reads the results again (a category was shown or hidden, the PIN showed or hid them, or a catalog
+     * came). The rows shown go at once: one of them may be in a category just hidden (F4). Focus goes
+     * back to the result it was on when that one is still there: a film's details may be open over it,
+     * and BACK returns to it.
      */
     fun refresh() {
-        if (_state.value.phase == SearchPhase.SHORT) return
+        val s = _state.value
+        if (s.phase == SearchPhase.SHORT) return
+        // A second refresh before the first has landed keeps the first one's place.
+        val place = s.results.getOrNull(s.result)?.takeIf { s.area == SearchArea.RESULTS }?.let { Kept(it.key, it.type, s.result - s.firstResult) } ?: keep
         _state.update {
             it.copy(results = emptyList(), counts = emptyMap(), total = 0, result = 0, firstResult = 0, area = if (it.area == SearchArea.RESULTS) SearchArea.FILTERS else it.area)
         }
-        search(immediately = true)
+        search(immediately = true, place = place)
     }
 
     /** [rtl]: the screen reads right to left, so the arrows mirror. [repeat]: a held key's repeat. */
     fun onKey(key: RemoteKey?, rtl: Boolean, repeat: Boolean = false): SearchResult {
         if (key == null) return NOT_HANDLED
+        keep = null
         val s0 = _state.value
         // The digits grid never mirrors (number pads read left to right in Arabic too, HANDOVER), so
         // on a right-to-left screen its arrows are as drawn and the results lie past its start.
@@ -198,6 +229,7 @@ class SearchController(
     /** A touch (or TalkBack's activate) on the grid's key [key] of row [row]: focus it and press it. */
     fun tapKey(row: Int, key: Int) {
         val k = _state.value.rows.getOrNull(row)?.getOrNull(key) ?: return
+        keep = null
         _state.update { it.copy(area = SearchArea.KEYS, row = row, key = key) }
         column = SearchKeys.startColumn(_state.value.rows[row], key)
         press(k)
@@ -206,13 +238,15 @@ class SearchController(
     /** A touch on filter [i]: it shows that type, as OK on it does. */
     fun tapFilter(i: Int) {
         if (i !in FILTERS.indices) return
+        keep = null
         _state.update { it.copy(area = SearchArea.FILTERS, filterFocus = i) }
         filtersKey(RemoteKey.OK, 0, _state.value)
     }
 
-    /** A touch on the [i]-th result read: as OK on it (a live one plays, a film or series says later). */
+    /** A touch on the [i]-th result read: as OK on it (a live one plays, a film opens, a series says later). */
     fun tapResult(i: Int): SearchResult {
         val s = _state.value
+        keep = null
         if (i !in s.results.indices) return HANDLED
         moveResult(i - s.result)
         _state.update { it.copy(area = SearchArea.RESULTS) }
@@ -265,7 +299,7 @@ class SearchController(
         pageJob = scope.launch {
             // Up and down full screen wrap, so the channel may be past the pages read: read on until it shows.
             var s = _state.value
-            while (s.results.none { it.key == key } && s.phase == SearchPhase.DONE && s.results.size < s.total && s.results.size < RETURN_LIMIT) {
+            while (s.results.none { it.isChannel(key) } && s.phase == SearchPhase.DONE && s.results.size < s.total && s.results.size < RETURN_LIMIT) {
                 val page = runCatching { data.find(s.query.trim(), FILTERS[s.filter], s.results.size, PAGE) }.getOrNull() ?: return@launch
                 if (gen != generation || page.items.isEmpty()) return@launch
                 s = _state.updateAndGet { it.copy(results = it.results + page.items, total = page.total) }
@@ -274,8 +308,11 @@ class SearchController(
         }
     }
 
+    /** The live channel with [key]: a film or a series of the same subscription can share it. */
+    private fun SearchHit.isChannel(key: String) = type == CatalogType.LIVE && this.key == key
+
     private fun focusKey(key: String): Boolean {
-        val i = _state.value.results.indexOfFirst { it.key == key }
+        val i = _state.value.results.indexOfFirst { it.isChannel(key) }
         if (i < 0) return false
         _state.update { it.copy(area = SearchArea.RESULTS) }
         moveResult(i - _state.value.result)
@@ -300,6 +337,7 @@ class SearchController(
 
     private fun open(hit: SearchHit, s: SearchState): SearchResult {
         if (hit.type != CatalogType.LIVE) {
+            if (opens(hit)) return HANDLED
             laterJob?.cancel()
             _state.update { it.copy(later = true) }
             laterJob = scope.launch { delay(laterMs); _state.update { it.copy(later = false) } }
@@ -358,11 +396,14 @@ class SearchController(
     }
 
     /** Searches what is typed after the pause (or at once); under [MIN_LETTERS] letters clears the results. */
-    private fun search(immediately: Boolean) {
+    private fun search(immediately: Boolean, place: Kept? = null) {
         searchJob?.cancel(); pageJob?.cancel()
+        // New words or another filter: the old place means nothing. Only [refresh] brings one.
+        keep = place
         val gen = ++generation
         val q = _state.value.query.trim()
         if (q.replace(" ", "").length < MIN_LETTERS) {
+            keep = null
             _state.update { it.copy(phase = SearchPhase.SHORT, counts = emptyMap(), total = 0, results = emptyList(), result = 0, firstResult = 0, area = SearchArea.KEYS) }
             return
         }
@@ -370,14 +411,35 @@ class SearchController(
         searchJob = scope.launch {
             if (!immediately) delay(pauseMs)
             val type = FILTERS[_state.value.filter]
-            val found = runCatching { data.counts(q) to data.find(q, type, 0, PAGE) }.getOrNull()
+            var found = runCatching { data.counts(q) to data.find(q, type, 0, PAGE) }.getOrNull()
             if (gen != generation) return@launch
+            // The results were read again with focus on one of them: read on until it shows, as
+            // [returnTo] does, unless the viewer has moved on meanwhile.
+            val place = keep
+            while (found != null && place != null && keep == place) {
+                val page = found.second
+                if (page.items.any(place::isAt) || page.items.size >= page.total || page.items.size >= RETURN_LIMIT) break
+                val more = runCatching { data.find(q, type, page.items.size, PAGE) }.getOrNull()
+                // Before anything else: a read that was called off (a newer search, the rows hidden
+                // again) fails like any other, and what it had read must not reach the screen.
+                if (gen != generation) return@launch
+                if (more == null || more.items.isEmpty()) break
+                found = found.first to SearchPage(more.total, page.items + more.items)
+            }
+            val at = if (place != null && keep == place) found?.second?.items?.indexOfFirst(place::isAt) ?: -1 else -1
+            if (keep == place) keep = null
             _state.update { s ->
                 if (found == null) return@update s.copy(phase = SearchPhase.FAILED, results = emptyList(), total = 0, result = 0, firstResult = 0, area = if (s.area == SearchArea.RESULTS) SearchArea.KEYS else s.area)
                 val (counts, page) = found
                 s.copy(
-                    phase = SearchPhase.DONE, counts = counts, total = page.total, results = page.items, result = 0, firstResult = 0,
-                    area = if (s.area == SearchArea.RESULTS && page.items.isEmpty()) SearchArea.FILTERS else s.area,
+                    phase = SearchPhase.DONE, counts = counts, total = page.total, results = page.items,
+                    result = at.coerceAtLeast(0),
+                    firstResult = if (at >= 0) (at - (place?.row ?: 0)).coerceAtLeast(0) else 0,
+                    area = when {
+                        at >= 0 -> SearchArea.RESULTS
+                        s.area == SearchArea.RESULTS && page.items.isEmpty() -> SearchArea.FILTERS
+                        else -> s.area
+                    },
                 )
             }
         }

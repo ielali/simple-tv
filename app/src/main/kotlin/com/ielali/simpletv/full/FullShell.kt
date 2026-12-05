@@ -195,7 +195,7 @@ private fun tabIcon(tab: Tab): ImageVector? = when (tab) {
 
 /** HH:mm in ASCII digits, left to right in every language (ADR-035, handover section 6). */
 @Composable
-private fun Clock() {
+internal fun Clock() {
     var now by remember { mutableStateOf(Date()) }
     LaunchedEffect(Unit) { while (true) { now = Date(); delay(15_000) } }
     Text(

@@ -185,4 +185,21 @@
     <string name="library_retry">Try again</string>
     <string name="library_hours_minutes">%1$sh %2$sm</string>
     <string name="library_minutes">%1$sm</string>
+    <string name="film_play">Play</string>
+    <string name="film_score">Rated %1$s</string>
+    <string name="film_cast">With %1$s</string>
+    <string name="film_director">Directed by %1$s</string>
+    <string name="list_comma">", "</string>
+    <string name="film_details_loading">Getting details…</string>
+    <string name="film_locked">This title is marked adult. Show hidden categories in Settings to play it.</string>
+    <string name="film_paused">Paused</string>
+    <string name="film_no_signal">This film isn\'t answering</string>
+    <string name="film_no_signal_body">Still trying from where it stopped. Wait, or press BACK.</string>
+    <string name="film_unavailable">This film can\'t be played now</string>
+    <string name="film_unavailable_body">It may have left your subscription, or be hidden on this TV.</string>
+    <string name="hint_pause">Pause</string>
+    <string name="hint_carry_on">Carry on</string>
+    <string name="hint_left_right">LEFT RIGHT</string>
+    <string name="hint_skip">Skip</string>
+    <string name="hint_details">Details</string>
 </resources>

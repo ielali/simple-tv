@@ -149,6 +149,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     private var queueItem: Pair<Channel, String>? = null
 
     init {
+        // Hidden categories hide again: Full mode's engine lets go of what the PIN's reveal allowed.
+        viewModelScope.launch { simpleTv.reveal.shown.collect { shown -> if (!shown) fullRevealEnded() } }
         // The leave-PIN band replaces the settings card and the channel list.
         viewModelScope.launch {
             simpleTv.leave.band.collect { b -> if (b != null) { settingsVisible.value = false; controller.closeList() } }
@@ -164,6 +166,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             combine(controller.current, simpleTv.settings.settings.map { it.mode }.distinctUntilChanged()) { ch, mode ->
                 ch to (mode == com.ielali.simpletv.data.TvMode.SIMPLE)
             }.collectLatest { (ch, simple) ->
+                // Simple mode takes the engine: Full mode's item goes before anything is read here.
+                if (simple) fullHandsOver()
                 saveQueueProgress()
                 if (!simple) { leaveQueueItem(); return@collectLatest }
                 ch?.let { c -> viewModelScope.launch { runCatching { simpleTv.guide.touch(c) } } }
@@ -329,24 +333,118 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Full mode's video window (M3 slice 4): plays [ch] on the same engine, or nothing. Only in Full
      * mode; Simple mode's channel, and the switch back to it, are left to the collector above.
+     * [revealed]: [ch] was read while the PIN showed hidden categories (see [fullRevealEnded]).
      */
-    fun fullPlay(ch: Channel?) {
+    fun fullPlay(ch: Channel?, revealed: Boolean = false) {
         if (simpleMode()) return
         viewModelScope.launch {
             if (simpleMode()) return@launch
             leaveQueueItem()
             previewedId = null
             if (ch != null && ch.type == SourceType.STREAM) {
-                if (playing.value == ch.id && engine.state.value != PlaybackState.IDLE) { _fullPlaying.value = ch.id; return@launch }
+                if (playing.value == ch.id && engine.state.value != PlaybackState.IDLE) {
+                    fullRevealed = fullRevealed || revealed
+                    _fullPlaying.value = ch.id
+                    return@launch
+                }
                 playing.value = ch.id
+                fullRevealed = revealed
                 engine.play(ch)
                 _fullPlaying.value = ch.id
             } else {
                 playing.value = null
+                fullRevealed = false
                 engine.stop()
                 _fullPlaying.value = null
             }
         }
+    }
+
+    /**
+     * Full mode's film player (M5 slice 2): plays [ch], a film read with its address, from [startMs] on
+     * the same engine. Only in Full mode, as [fullPlay]; closing the film is fullPlay(null). [session]
+     * tells this opening of the film from the last: asked again for the one already playing (the
+     * screen was rebuilt for a new language), the film carries on where it is. [revealed] as in
+     * [fullPlay].
+     */
+    fun fullPlayFilm(ch: Channel, startMs: Long, session: Int, revealed: Boolean = false) {
+        if (simpleMode()) return
+        viewModelScope.launch {
+            if (simpleMode()) return@launch
+            if (playing.value == ch.id && filmSession == session && engine.state.value != PlaybackState.IDLE) {
+                fullRevealed = fullRevealed || revealed
+                _fullPlaying.value = ch.id
+                return@launch
+            }
+            leaveQueueItem()
+            previewedId = null
+            playing.value = ch.id
+            filmSession = session
+            fullRevealed = revealed
+            engine.play(ch, ch.url, ch.headers, startMs, live = false)
+            _fullPlaying.value = ch.id
+        }
+    }
+
+    /**
+     * Hidden categories have hidden again (ADR-036): Telly left the screen, the TV's screen turned
+     * off, the page changed the PIN, or the household hid them. Full mode's engine lets go, here and
+     * now, of a channel or film it was given while the PIN showed them, so it does not carry on with
+     * it for a moment, or when Telly is back (F4), whatever a read of the database says later. The
+     * screen then reads what to play again, under the rules as they are ([fullRereads]). Called as
+     * the reveal ends wherever that happens (init), and by the screen as it leaves.
+     *
+     * It ends too when the page switches the TV to Simple mode, and word of that may get here before
+     * Simple mode has taken the engine: the engine lets go all the same, since Simple mode's own
+     * channel may come only after a read (a film channel's place). Simple mode's channel is never
+     * touched: [fullRevealed] is true only while Full mode's item has the engine ([fullHandsOver]).
+     */
+    fun fullRevealEnded() {
+        if (!fullRevealed) return
+        fullRevealed = false
+        playing.value = null
+        engine.stop()
+        _fullPlaying.value = null
+        _fullRereads.value++
+    }
+
+    /**
+     * Simple mode takes the engine (the page switched the mode): what Full mode's engine had is no
+     * longer Full mode's. One given while the PIN showed hidden categories stops here, not when
+     * Simple mode's channel has been read, and not when word that they hid gets round.
+     */
+    private fun fullHandsOver() {
+        if (fullRevealed) {
+            playing.value = null
+            engine.stop()
+        }
+        fullRevealed = false
+        _fullPlaying.value = null
+    }
+
+    private val _fullRereads = MutableStateFlow(0)
+    /** Bumped when Full mode's engine let go of what it had ([fullRevealEnded]): the screen reads what to play again. */
+    val fullRereads: StateFlow<Int> = _fullRereads
+
+    /**
+     * What Full mode's engine has was read while the PIN showed hidden categories. Kept here with the
+     * engine: the screen may be built again while it plays. Never true once Simple mode has the engine.
+     */
+    private var fullRevealed = false
+
+    /** Which opening of a film Full mode's engine is on (see [fullPlayFilm]). */
+    private var filmSession: Int? = null
+
+    /** The film player's pause and carry on. A paused film stays paused when the TV comes back from standby. */
+    fun fullPause(pause: Boolean) {
+        if (simpleMode()) return
+        paused.value = pause
+        engine.player.playWhenReady = !pause
+    }
+
+    /** The film player's skip: the picture jumps to [positionMs]. */
+    fun fullSeek(positionMs: Long) {
+        if (!simpleMode()) engine.seekTo(positionMs)
     }
 
     private val _fullPlaying = MutableStateFlow<String?>(null)

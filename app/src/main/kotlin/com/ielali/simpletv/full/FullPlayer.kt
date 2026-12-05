@@ -90,7 +90,7 @@ private fun Loading(ch: LiveChannel) {
 
 /** The solid panel along the bottom that every banner uses. */
 @Composable
-private fun Banner(content: @Composable () -> Unit) {
+internal fun Banner(content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         Column(Modifier.fillMaxWidth().heightIn(min = 200.dp).background(TellyColors.Dialog)) {
             // The top edge runs the screen's full width, as the boards draw it.
@@ -197,6 +197,6 @@ internal fun Digits(digits: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun Spinner(size: Int) {
+internal fun Spinner(size: Int) {
     CircularProgressIndicator(color = TellyColors.Gold, trackColor = TellyColors.Line, strokeWidth = 5.dp, modifier = Modifier.size(size.dp))
 }

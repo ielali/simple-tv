@@ -22,6 +22,8 @@ class LiveControllerTest {
         var mineCount: Int = 5,
         /** Categories whose channels the TV no longer shows (F4). */
         var hiddenGroups: Set<String> = emptySet(),
+        /** Single channels the TV no longer shows, by key. */
+        var hiddenKeys: Set<String> = emptySet(),
         /** Every subscription says some of its categories are hidden (F4). */
         var hiding: Boolean = false,
         var sizes: Map<String, Int> = mapOf("News" to 214, "Sport" to 482, "Kids" to 9),
@@ -58,7 +60,13 @@ class LiveControllerTest {
                 sizes.map { (k, v) -> LiveCategory(k, k, v) }
         } }
 
-        override suspend fun shown(channel: LiveChannel) = channel.lineupId != null || hiddenGroups.none { channel.key.contains(":$it:") }
+        /** The check of whether a channel is shown waits here for the database. */
+        var shownGate: CompletableDeferred<Unit>? = null
+
+        override suspend fun shown(channel: LiveChannel): Boolean {
+            shownGate?.await()
+            return channel.lineupId != null || (channel.key !in hiddenKeys && hiddenGroups.none { channel.key.contains(":$it:") })
+        }
 
         override suspend fun channels(source: LiveSource, category: LiveCategory, filter: String, offset: Int, limit: Int): LivePage {
             requests += Triple(category.id, filter, offset)
@@ -288,6 +296,24 @@ class LiveControllerTest {
         assertEquals(listOf("mine", "News", "Kids"), c.state.value.browse!!.categories.map { it.id })
     }
 
+    @Test fun `a check that answers late does not close the channel tuned since`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        val hidden = c.player.state.value!!
+        assertEquals("harbour:Sport:0", hidden.channel.key)
+        data.hiddenGroups = setOf("Sport")
+        val gate = CompletableDeferred<Unit>()
+        data.shownGate = gate
+        c.refreshCategories(); runCurrent()
+        // While the TV reads, the viewer tunes one of My channels.
+        c.player.open(data.mineList()[1], hidden.place)
+        gate.complete(Unit); runCurrent()
+        assertEquals("mine:2", c.player.state.value?.channel?.key)
+    }
+
     @Test fun `options on a channel from a category just hidden close`() = runTest {
         val data = FakeData()
         val c = live(data)
@@ -298,6 +324,378 @@ class LiveControllerTest {
         data.hiddenGroups = setOf("Sport")
         c.refreshCategories(); runCurrent()
         assertNull(c.editor.state.value.options)
+    }
+
+    @Test fun `a check that answers late leaves the number being typed`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        // Back on its row: the window keeps the channel, nothing is full screen.
+        c.press(RemoteKey.BACK); runCurrent()
+        assertNull(c.player.state.value)
+        assertEquals("harbour:Sport:0", c.state.value.playing?.key)
+        data.hiddenGroups = setOf("Sport")
+        val gate = CompletableDeferred<Unit>()
+        data.shownGate = gate
+        c.refreshCategories(); runCurrent()
+        // While the TV reads, the viewer starts a number.
+        c.player.digit(2)
+        gate.complete(Unit); runCurrent()
+        assertNull(c.state.value.playing)
+        assertEquals("2", c.player.digits.value)
+    }
+
+    @Test fun `a check that answers late leaves the options opened on another channel`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        c.press(RemoteKey.BACK); runCurrent()
+        assertEquals("harbour:Sport:0", c.state.value.playing?.key)
+        data.hiddenKeys = setOf("harbour:Sport:0")
+        val gate = CompletableDeferred<Unit>()
+        data.shownGate = gate
+        c.refreshCategories(); runCurrent()
+        // While the TV reads about the window's channel, the viewer opens the next row's options.
+        c.press(RemoteKey.DOWN); runCurrent()
+        c.press(RemoteKey.MENU)
+        assertEquals("harbour:Sport:1", c.editor.state.value.options?.channel?.key)
+        gate.complete(Unit); runCurrent()
+        assertNull(c.state.value.playing)
+        assertEquals("harbour:Sport:1", c.editor.state.value.options?.channel?.key)
+    }
+
+    @Test fun `a check of the options that answers late leaves those opened since`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.MENU)
+        assertEquals("harbour:Sport:0", c.editor.state.value.options?.channel?.key)
+        data.hiddenKeys = setOf("harbour:Sport:0")
+        val gate = CompletableDeferred<Unit>()
+        data.shownGate = gate
+        c.refreshCategories(); runCurrent()
+        // While the TV reads, the viewer closes them and opens the next row's.
+        c.press(RemoteKey.BACK); runCurrent()
+        c.press(RemoteKey.DOWN); runCurrent()
+        c.press(RemoteKey.MENU)
+        assertEquals("harbour:Sport:1", c.editor.state.value.options?.channel?.key)
+        gate.complete(Unit); runCurrent()
+        assertEquals("harbour:Sport:1", c.editor.state.value.options?.channel?.key)
+    }
+
+    // What the PIN showed leaves with it (F4, ADR-036)
+
+    @Test fun `a channel tuned while the PIN showed hidden categories closes the moment they hide`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.hiddenShown()
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        assertEquals("harbour:Sport:0", c.player.state.value?.channel?.key)
+        // The database is not asked: it may answer after Telly is back in front.
+        data.shownGate = CompletableDeferred()
+        c.hiddenHid()
+        assertNull(c.player.state.value)
+        assertNull(c.state.value.playing)
+    }
+
+    @Test fun `the window lets go of a channel tuned while the PIN showed hidden categories`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.hiddenShown()
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        c.press(RemoteKey.BACK); runCurrent()
+        assertNull(c.player.state.value)
+        assertEquals("harbour:Sport:0", c.state.value.playing?.key)
+        c.hiddenHid()
+        assertNull(c.state.value.playing)
+        assertNull(c.state.value.heroFocus)
+    }
+
+    @Test fun `the hero's buttons go with a channel tuned while the PIN showed hidden categories`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.hiddenShown()
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        // Back to its row, to Home, and up to Watch and Add under its name.
+        c.press(RemoteKey.BACK); runCurrent()
+        c.press(RemoteKey.BACK); runCurrent()
+        assertEquals(LiveScreen.HOME, c.state.value.screen)
+        c.press(RemoteKey.UP)
+        assertEquals(0, c.state.value.heroFocus)
+        assertEquals("harbour:Sport:0", c.state.value.hero?.key)
+        c.hiddenHid()
+        assertNull(c.state.value.hero?.takeIf { it.lineupId == null })
+        assertNull(c.state.value.heroFocus)
+        assertEquals(emptyList(), c.state.value.heroButtons)
+    }
+
+    @Test fun `options opened while the PIN showed hidden categories close the moment they hide`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.hiddenShown()
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.MENU)
+        assertEquals("harbour:Sport:0", c.editor.state.value.options?.channel?.key)
+        c.hiddenHid()
+        assertNull(c.editor.state.value.options)
+    }
+
+    @Test fun `the channel that was on before the PIN showed hidden categories stays`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        c.press(RemoteKey.BACK); runCurrent()
+        c.hiddenShown()
+        // Told twice, as by the Settings item and by word of it: the first telling counts.
+        c.hiddenShown()
+        c.hiddenHid()
+        assertEquals("harbour:Sport:0", c.state.value.playing?.key)
+    }
+
+    @Test fun `a channel tuned under the PIN after another was on closes and the first is not brought back`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        c.press(RemoteKey.BACK); runCurrent()
+        c.hiddenShown()
+        c.press(RemoteKey.DOWN); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        assertEquals("harbour:Sport:1", c.player.state.value?.channel?.key)
+        // Word of the reveal comes round again while it is on: what was on before it is not read anew.
+        c.hiddenShown()
+        c.hiddenHid()
+        assertNull(c.player.state.value)
+        assertNull(c.state.value.playing)
+    }
+
+    @Test fun `the channel from before the PIN closes when it was tuned again under it`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        c.press(RemoteKey.BACK); runCurrent()
+        c.hiddenShown()
+        c.press(RemoteKey.OK); runCurrent()
+        assertEquals("harbour:Sport:0", c.player.state.value?.channel?.key)
+        c.hiddenHid()
+        assertNull(c.player.state.value)
+        assertNull(c.state.value.playing)
+    }
+
+    @Test fun `the channel from before the PIN leaves the window when it was tuned again under it`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        c.press(RemoteKey.BACK); runCurrent()
+        c.hiddenShown()
+        c.press(RemoteKey.OK); runCurrent()
+        c.press(RemoteKey.BACK); runCurrent()
+        assertEquals("harbour:Sport:0", c.state.value.playing?.key)
+        c.hiddenHid()
+        assertNull(c.state.value.playing)
+    }
+
+    @Test fun `the channel from before the PIN found again in Search under it closes`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        val before = c.player.state.value!!
+        c.press(RemoteKey.BACK); runCurrent()
+        c.hiddenShown()
+        c.play(before.channel, before.place); runCurrent()
+        c.player.onKey(RemoteKey.BACK); runCurrent()
+        assertEquals("harbour:Sport:0", c.state.value.playing?.key)
+        c.hiddenHid()
+        assertNull(c.state.value.playing)
+    }
+
+    @Test fun `options opened under the PIN on the channel from before it close`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        c.press(RemoteKey.BACK); runCurrent()
+        c.hiddenShown()
+        c.press(RemoteKey.MENU)
+        assertEquals("harbour:Sport:0", c.editor.state.value.options?.channel?.key)
+        c.hiddenHid()
+        assertNull(c.editor.state.value.options)
+        // Nothing was tuned: the window keeps the channel it had before the PIN.
+        assertEquals("harbour:Sport:0", c.state.value.playing?.key)
+    }
+
+    @Test fun `a step still being read when hidden categories hide lands nowhere`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        c.hiddenShown()
+        // One of My channels, chosen from a category the PIN showed: up and down move through that list.
+        val sport = Place(LiveSource("harbour", SourceKind.SUBSCRIPTION, "harbour", 705, 3), LiveCategory("Sport", "Sport", 482), "", 3, 482)
+        c.play(data.mineList()[1], sport); runCurrent()
+        data.hold = true
+        c.player.onKey(RemoteKey.UP); runCurrent()
+        assertEquals(1, data.held.size)
+        c.hiddenHid()
+        data.hold = false
+        data.held.single().complete(Unit); runCurrent()
+        val p = c.player.state.value!!
+        assertEquals("mine:2", p.channel.key)
+        // Up and down are My channels' from here on, and BACK returns to its card.
+        assertTrue(p.place.mine)
+        assertEquals(1, p.place.index)
+        c.player.onKey(RemoteKey.UP); runCurrent()
+        assertEquals("mine:3", c.player.state.value?.channel?.key)
+    }
+
+    @Test fun `a number being typed outlives the channel that closes under it`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.hiddenShown()
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        c.press(RemoteKey.DIGIT_2)
+        c.hiddenHid()
+        assertNull(c.player.state.value)
+        assertEquals("2", c.player.digits.value)
+        advanceTimeBy(PlaybackController.DIGIT_TIMEOUT_MS + 1); runCurrent()
+        assertEquals("mine:2", c.player.state.value?.channel?.key)
+    }
+
+    @Test fun `a number being typed outlives a channel whose category was just hidden`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        c.press(RemoteKey.DIGIT_2)
+        data.hiddenGroups = setOf("Sport")
+        c.refreshCategories(); runCurrent()
+        assertNull(c.player.state.value)
+        assertEquals("2", c.player.digits.value)
+        advanceTimeBy(PlaybackController.DIGIT_TIMEOUT_MS + 1); runCurrent()
+        assertEquals("mine:2", c.player.state.value?.channel?.key)
+    }
+
+    @Test fun `My channels stay on when hidden categories hide again`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        c.hiddenShown()
+        c.enter()
+        c.press(RemoteKey.RIGHT, RemoteKey.OK); runCurrent()
+        assertEquals("mine:2", c.player.state.value?.channel?.key)
+        c.hiddenHid()
+        assertEquals("mine:2", c.player.state.value?.channel?.key)
+        assertEquals("mine:2", c.state.value.playing?.key)
+    }
+
+    @Test fun `a channel taken out of My channels under the PIN closes when hidden categories hide`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        c.hiddenShown()
+        // One of My channels, chosen from a category the PIN showed.
+        val sport = Place(LiveSource("harbour", SourceKind.SUBSCRIPTION, "harbour", 705, 3), LiveCategory("Sport", "Sport", 482), "", 3, 482)
+        c.play(data.mineList()[4], sport); runCurrent()
+        // The page takes it out of My channels while it plays: it is a subscription's channel again.
+        data.mineCount = 4
+        c.refreshMine(); runCurrent()
+        assertEquals("mine:5", c.player.state.value?.channel?.key)
+        c.hiddenHid()
+        assertNull(c.player.state.value)
+        assertNull(c.state.value.playing)
+    }
+
+    @Test fun `a card taken out of My channels under the PIN closes when hidden categories hide`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        c.hiddenShown()
+        c.enter()
+        repeat(4) { c.press(RemoteKey.RIGHT) }
+        c.press(RemoteKey.OK); runCurrent()
+        assertEquals("mine:5", c.player.state.value?.channel?.key)
+        assertTrue(c.player.state.value!!.place.mine)
+        data.mineCount = 4
+        c.refreshMine(); runCurrent()
+        c.hiddenHid()
+        assertNull(c.player.state.value)
+        assertNull(c.state.value.playing)
+    }
+
+    @Test fun `the window lets go of a card taken out of My channels under the PIN`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        c.hiddenShown()
+        c.enter()
+        repeat(4) { c.press(RemoteKey.RIGHT) }
+        c.press(RemoteKey.OK); runCurrent()
+        data.mineCount = 4
+        c.refreshMine(); runCurrent()
+        // BACK from full screen leaves it in the window, though its card is gone.
+        c.press(RemoteKey.BACK); runCurrent()
+        assertNull(c.player.state.value)
+        assertEquals("mine:5", c.state.value.playing?.key)
+        c.hiddenHid()
+        assertNull(c.state.value.playing)
+    }
+
+    @Test fun `a list of My channels is kept when hidden categories hide`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        c.hiddenShown()
+        // My channels as a subscription lists them, filtered with the household's own words: nothing the PIN showed.
+        val place = Place(
+            LiveSource("harbour", SourceKind.SUBSCRIPTION, "harbour", 705, 3),
+            LiveCategory("mine", "My channels", 5, CategoryKind.MINE), "Mine", 1, 5,
+        )
+        c.play(data.mineList()[1], place); runCurrent()
+        c.hiddenHid()
+        assertEquals("mine:2", c.player.state.value?.channel?.key)
+        assertEquals(place, c.player.state.value?.place)
+    }
+
+    @Test fun `Telly leaving the screen without the PIN closes no channel`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        c.hiddenHid()
+        assertEquals("harbour:Sport:0", c.player.state.value?.channel?.key)
+        assertEquals("harbour:Sport:0", c.state.value.playing?.key)
+    }
+
+    @Test fun `a channel tuned after hidden categories hid stays when Telly leaves the screen`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.hiddenShown()
+        c.hiddenHid()
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        // Telly leaves the screen: told again that they are hidden, with nothing shown since.
+        c.hiddenHid()
+        assertEquals("harbour:Sport:0", c.player.state.value?.channel?.key)
     }
 
     @Test fun `My channels keep playing when their category is hidden`() = runTest {
@@ -542,6 +940,16 @@ class LiveControllerTest {
         c.press(RemoteKey.BACK)
         assertEquals(LiveScreen.HOME, c.state.value.screen, "a My channels number returns to its card")
         assertEquals(3, c.state.value.homeFocus)
+    }
+
+    @Test fun `Full mode opening again drops a number being typed`() = runTest {
+        val c = live()
+        toBrowse(c)
+        c.press(RemoteKey.DIGIT_4)
+        c.reset()
+        assertEquals("", c.player.digits.value)
+        advanceTimeBy(PlaybackController.DIGIT_TIMEOUT_MS + 1); runCurrent()
+        assertNull(c.player.state.value)
     }
 
     @Test fun `BACK drops typed numbers before it steps back`() = runTest {

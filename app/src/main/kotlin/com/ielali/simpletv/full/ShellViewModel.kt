@@ -9,7 +9,10 @@ import com.ielali.simpletv.SimpleTvApp
 import com.ielali.simpletv.data.CatalogType
 import com.ielali.simpletv.data.Channel
 import com.ielali.simpletv.data.NowNext
+import com.ielali.simpletv.tv.FilmDetailsController
+import com.ielali.simpletv.tv.FilmPlayerController
 import com.ielali.simpletv.tv.LibraryController
+import com.ielali.simpletv.tv.LibraryItem
 import com.ielali.simpletv.tv.LiveChannel
 import com.ielali.simpletv.tv.LiveController
 import com.ielali.simpletv.tv.PinPad
@@ -47,7 +50,8 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         pinSet = { !tv.secrets.current().pin.isNullOrEmpty() },
         lockedUntil = tv.pinAuth::lockedUntil,
         verify = tv::checkPin,
-        onUnlock = tv.reveal::show,
+        // Live TV hears first: the channel on screen as they show was put there without the PIN.
+        onUnlock = { live.hiddenShown(); tv.reveal.show() },
     )
     /** Search (M4): every subscription's names, hidden categories left out unless shown. */
     val search = SearchController(viewModelScope, catalog)
@@ -65,7 +69,19 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
     private val memory = app.getSharedPreferences("full", Context.MODE_PRIVATE)
     val films = libraryTab(CatalogType.FILM, "films_source")
     val series = libraryTab(CatalogType.SERIES, "series_source")
-    val shell = ShellController(live, pad, tv.reveal, search, films, series)
+
+    /** A film's details and the film playing full screen (M5 slice 2). */
+    private val filmCatalog = FilmCatalog(
+        providers = tv.providers,
+        catalogs = tv.catalogs,
+        meta = tv.meta,
+        choices = { tv.settings.current().categoryChoices },
+        revealed = { tv.reveal.shown.value },
+        hideAdult = { tv.settings.current().hideAdult },
+    )
+    val details = FilmDetailsController(viewModelScope, filmCatalog)
+    val film = FilmPlayerController(viewModelScope)
+    val shell = ShellController(live, pad, tv.reveal, search, films, series, details, film)
 
     /** The key of a channel Live TV was asked to play but cannot (gone from the catalog, no address). */
     val unplayable = MutableStateFlow<String?>(null)
@@ -81,15 +97,25 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             // The page shows or hides a category (F4): the TV's lists follow without a restart.
-            tv.settings.settings.map { it.categoryChoices }.distinctUntilChanged().drop(1).collect { live.refreshCategories(); search.refresh(); recheckLibrary() }
+            tv.settings.settings.map { it.categoryChoices }.distinctUntilChanged().drop(1).collect {
+                live.refreshCategories(); search.refresh(); recheckLibrary(); details.recheck()
+            }
+        }
+        viewModelScope.launch {
+            // "Never play adult titles" or the rating country changed on the page: the open film follows.
+            tv.settings.settings.map { it.hideAdult to it.ratingCountry }.distinctUntilChanged().drop(1).collect { details.recheck() }
         }
         viewModelScope.launch {
             // The PIN shows hidden categories, or they hide again: the lists follow at once.
             tv.reveal.shown.drop(1).collect { shown ->
+                // A channel tuned while they were shown leaves the screen now; the lists are read again.
+                if (shown) live.hiddenShown() else live.hiddenHid()
                 live.refreshCategories()
                 search.refresh()
                 // More to show: the rows fill in place. Less: what was shown leaves the screen first.
                 if (shown) refreshLibrary() else recheckLibrary()
+                // A film from a hidden category, or one marked adult, closes or loses Play with them.
+                details.recheck()
             }
         }
         viewModelScope.launch {
@@ -102,6 +128,11 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
                     val ids = LibraryController.changed(before, now)
                     films.catalogChanged(ids)
                     series.catalogChanged(ids)
+                    // Search reads every subscription: a result on screen may have left, or moved into a
+                    // hidden category (F4). Focus returns to the result it was on if that one is still there.
+                    if (ids.isNotEmpty()) search.refresh()
+                    // The film open, or being opened, may have left its subscription or moved into a hidden category.
+                    if (details.target?.providerId in ids) details.recheck()
                 }
                 last = now
             }
@@ -113,6 +144,12 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         remembered = { memory.getString(key, null) },
         remember = { memory.edit { putString(key, it) } },
     )
+
+    /**
+     * The film to play, read with its address now that Play was pressed; null when the TV may not play
+     * it (gone, hidden, marked adult while such titles are not played).
+     */
+    suspend fun playable(film: LibraryItem): Channel? = filmCatalog.playable(film)
 
     private fun refreshLibrary() { films.refresh(); series.refresh() }
 

@@ -144,6 +144,12 @@ class LibraryController(
     /** A refresh left nothing to focus while focus was here: the shell takes it back to the tab row. */
     var lost: () -> Unit = {}
 
+    /**
+     * OK on a poster: the shell opens the title (a film's details, from slice 2) and says whether it
+     * did. Until a title can be opened (series, until slice 4) the screen says it comes later.
+     */
+    var opens: (LibraryItem) -> Boolean = { false }
+
     /** A subscription's row in focus, and each row's focus and first poster drawn. */
     private class Places {
         var row: String? = null
@@ -310,10 +316,11 @@ class LibraryController(
         else -> NOT_HANDLED
     }
 
-    /** OK on a poster. Details (slice 2) and series (slice 4) open here; until then the screen says so. */
+    /** OK on a poster: the title opens ([opens]); one that cannot be opened yet says so. */
     private fun openFocused() {
         // Its poster has not come (its page could not be read): asked for again now, not opened.
-        if (_state.value.hero == null) return show()
+        val title = _state.value.hero ?: return show()
+        if (opens(title)) return
         laterJob?.cancel()
         _state.update { it.copy(later = true) }
         laterJob = scope.launch {

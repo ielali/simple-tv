@@ -67,6 +67,12 @@ class CatalogRepository(
 
     suspend fun isLoaded(providerId: String): Boolean = store().isLoaded(providerId)
 
+    /** One item without its address, the first with [id] as in the provider's list. */
+    suspend fun listing(providerId: String, type: CatalogType, id: String): CatalogItem? = store().listings(providerId, type, id).firstOrNull()
+
+    /** The User-Agent the provider accepted for that item, when it is not Telly's own; its address is not read. */
+    suspend fun userAgent(providerId: String, type: CatalogType, id: String): String? = store().headers(providerId, type, id)["User-Agent"]
+
     /** One item with its address, the first with [id] as in the provider's list. */
     suspend fun item(providerId: String, type: CatalogType, id: String): CatalogItem? = store().item(providerId, type, id)
 

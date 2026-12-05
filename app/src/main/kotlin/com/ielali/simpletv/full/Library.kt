@@ -47,6 +47,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.ielali.simpletv.R
 import com.ielali.simpletv.data.CatalogType
+import com.ielali.simpletv.data.TextClean
 import com.ielali.simpletv.full.theme.TellyColors
 import com.ielali.simpletv.full.theme.TellyDimens
 import com.ielali.simpletv.full.theme.TellyFocus
@@ -206,7 +207,7 @@ private fun facts(item: LibraryItem): String {
         if (m >= 60) stringResource(R.string.library_hours_minutes, (m / 60).toString(), (m % 60).toString())
         else stringResource(R.string.library_minutes, m.toString())
     }
-    return listOfNotNull(item.year?.toString(), item.genres.firstOrNull(), length).joinToString(" · ")
+    return TextClean.facts(listOfNotNull(item.year?.toString(), item.genres.firstOrNull(), length))
 }
 
 @Composable

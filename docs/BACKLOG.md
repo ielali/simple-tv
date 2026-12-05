@@ -208,6 +208,24 @@ the handover's open questions for it (section 8) and records them in ADR-036.
   empty places for about a second while their pages are read again (seen on the Kogan with a
   70,000-film subscription). Nothing about the subscription on screen has changed, so its loaded
   pages could be kept.
+- A title's details that could not be fetched are remembered as "none" for 30 days
+  (`MetadataService.details` keeps a bare entry when the provider's call fails), so a film opened
+  once while the provider was slow shows no plot for a month, and a film channel's rating rules see
+  it as unrated for as long. Keep a failed call for minutes, not days, without asking the provider
+  again on every look (ADR-018). Older than M5; Full mode's details screen makes it visible (found
+  while building M5 slice 2).
+- The provider's details call goes out under the name the provider accepted (its User-Agent), which
+  the cache database keeps beside each title's address (`item_source`). Full mode's details screen
+  reads that name alone (`CatalogStore.headers`). The page's details and film channels' rating
+  checks still read the title with its address to ask, though ADR-038 keeps that table for playback
+  and adding channels; nothing of the address leaves that call. Read the headers alone there too,
+  or keep the accepted name with the subscription (M5 slice 2's review).
+- What the TV keeps about a title is filed under its subscription and the provider's own id for it:
+  details and TMDB's adult mark (`MetadataService`), film channels' places, and from M5 slice 3 the
+  place a film was left at. A subscription edited to point at another server keeps its id, and the
+  new server's ids name other titles: an old plot, rating or adult mark can show on a film it was
+  never about until its 30 days are up. Forget what is kept by title when a subscription's address
+  changes (as `forget` does when it is deleted). Older than M5 (found in M5 slice 2's review).
 - Names Telly makes up when a provider gives none ("Film 42", "Category 9") are stored in English,
   so an Arabic TV shows them in English: in film channels, on the page and in Full mode alike. Keep
   the name empty and say it where it is drawn (found in the M5 slice 1 review).
@@ -215,6 +233,15 @@ the handover's open questions for it (section 8) and records them in ADR-036.
   hide again (the PIN's session ends, the page hides one), so a hidden category's channels can stay
   on screen for a moment. Films, Series and Search clear at once; Live TV should too (found in the
   M5 slice 1 review).
+- A channel the page takes out of My channels while it plays full screen stays up, with its name on
+  the banner, until BACK: only the window is told (`LiveController.refreshMine`). It should leave
+  full screen as it leaves the window, and at once when its category is a hidden one (F4). With the
+  PIN showing hidden categories it does close when they hide again (found in the M5 slice 2
+  review; older than M5).
+- Search at the TV's largest text size (1.3): with five-digit counts the last filter ("Series")
+  runs off the row, and in Arabic a result's second line ("Film · 1974") is cut off at the bottom.
+  Let the filters shrink their counts or scroll, and give the rows room for the taller Arabic line
+  (seen on the Kogan with a 75,000-film search in the M5 slice 2 check; older than M5).
 - A title's kept details are read from one file per subscription that the TV holds whole in memory
   (MetadataService, used by the page's lists, film channels and now Films and Series). Move them
   into the cache database so a large subscription's details are read a title at a time (found in the

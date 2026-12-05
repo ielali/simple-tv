@@ -28,7 +28,8 @@ class TmdbClient(private val fetcher: TextFetcher) {
     /** Adds TMDB's details to [meta]: by the provider's TMDB id, else by searching title and year. */
     suspend fun enrich(meta: FilmMeta, title: String, key: String, now: Long): FilmMeta {
         return try {
-            val id = meta.tmdbId?.let { it to "id" } ?: search(meta.type, title, meta.year, key)?.let { it to "title" }
+            // An id the record brings is the provider's, or the one an earlier search found (FilmMeta.replacing).
+            val id = meta.tmdbId?.let { it to (meta.matched ?: "id") } ?: search(meta.type, title, meta.year, key)?.let { it to "title" }
                 ?: return meta.copy(tmdbAt = now)
             val url = if (meta.type == CatalogType.SERIES) TmdbApi.tvUrl(id.first, key) else TmdbApi.movieUrl(id.first, key)
             val r = fetcher.get(url, TmdbApi.headers(key))

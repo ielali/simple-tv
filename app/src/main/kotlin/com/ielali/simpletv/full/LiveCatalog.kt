@@ -237,6 +237,8 @@ class LiveCatalog(
                     key = "item:$provider:${item.id}", type = item.type, name = parts.name, chips = parts.chips,
                     year = item.year?.takeIf { it.isNotBlank() }, logo = item.logo?.takeIf { it.isNotBlank() },
                     providerId = provider, itemId = item.id,
+                    // A film's details show these at once, as they do opened from its poster.
+                    minutes = item.minutes?.takeIf { it > 0 }, score = item.score,
                 )
             },
         )
