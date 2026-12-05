@@ -2,6 +2,7 @@ package com.ielali.simpletv.full
 
 import android.app.Application
 import android.content.Context
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ielali.simpletv.SimpleTvApp
@@ -93,14 +94,24 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             // A catalog has come, or a subscription has gone: Films and Series read their rows again.
-            tv.catalogs.loadedAt.drop(1).collect { refreshLibrary() }
+            // The subscription on screen clears first: a refresh may have moved a title it shows
+            // into a hidden category (F4).
+            var last: Map<String, Long>? = null
+            tv.catalogs.loadedAt.collect { now ->
+                last?.let { before ->
+                    val ids = LibraryController.changed(before, now)
+                    films.catalogChanged(ids)
+                    series.catalogChanged(ids)
+                }
+                last = now
+            }
         }
     }
 
     private fun libraryTab(type: CatalogType, key: String) = LibraryController(
         viewModelScope, library, type,
         remembered = { memory.getString(key, null) },
-        remember = { memory.edit().putString(key, it).apply() },
+        remember = { memory.edit { putString(key, it) } },
     )
 
     private fun refreshLibrary() { films.refresh(); series.refresh() }

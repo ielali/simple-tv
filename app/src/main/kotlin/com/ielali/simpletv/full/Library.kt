@@ -20,12 +20,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -41,6 +43,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import com.ielali.simpletv.R
 import com.ielali.simpletv.data.CatalogType
 import com.ielali.simpletv.full.theme.TellyColors
@@ -182,10 +186,14 @@ private fun Hero(item: LibraryItem?) {
             )
             Text(item?.let { facts(it) }.orEmpty(), color = TellyColors.Muted, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        item?.backdrop?.let {
+        item?.backdrop?.let { address ->
+            // Only a picture this TV already holds (its details screen showed it): resting on a poster
+            // asks nobody for anything (plan Q2). Not held: nothing is drawn and the ground stays flat.
+            val context = LocalContext.current
+            val held = remember(address) { ImageRequest.Builder(context).data(address).networkCachePolicy(CachePolicy.DISABLED).build() }
             AsyncImage(
-                model = it, contentDescription = null, contentScale = ContentScale.Crop,
-                modifier = Modifier.size(width = 178.dp, height = 100.dp).clip(RoundedCornerShape(12.dp)).background(TellyColors.Card),
+                model = held, contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.size(width = 178.dp, height = 100.dp).clip(RoundedCornerShape(12.dp)),
             )
         }
     }
@@ -231,7 +239,7 @@ private fun PosterRow(row: ShownRow, focused: Boolean, onTap: (Int) -> Unit) {
 /**
  * A poster, or a plain tile with the title when the title has no picture or it has not come. In
  * focus the tile takes the one focus look (ADR-036): white fill, dark text, the 6% lift. A picture
- * covers the tile's middle and leaves the white around it. Null while its page loads.
+ * sits 6 dp inside the white tile, as the board's focused poster does. Null while its page loads.
  */
 @Composable
 private fun Poster(item: LibraryItem?, focused: Boolean, onClick: () -> Unit) {
@@ -239,7 +247,7 @@ private fun Poster(item: LibraryItem?, focused: Boolean, onClick: () -> Unit) {
     val name = item?.name.orEmpty()
     Box(
         Modifier.requiredSize(PosterWidth, PosterHeight).scale(if (focused) TellyDimens.FocusScale else 1f)
-            .background(if (focused) TellyFocus.FocusedContainer else Color.Transparent, shape).padding(if (focused) 4.dp else 0.dp)
+            .background(if (focused) TellyFocus.FocusedContainer else Color.Transparent, shape).padding(if (focused) 6.dp else 0.dp)
             .then(
                 if (item == null) Modifier
                 else Modifier.semantics { role = Role.Button; contentDescription = name; selected = focused; onClick { onClick(); true } },

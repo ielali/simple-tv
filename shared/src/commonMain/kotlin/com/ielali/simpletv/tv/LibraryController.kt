@@ -208,6 +208,17 @@ class LibraryController(
         reload()
     }
 
+    /**
+     * Catalogs have come, loaded again or gone for subscriptions [ids] (see [changed]). When the one
+     * on screen is among them its titles leave the screen until the rows are read again, as in
+     * [visibilityChanged]: a refresh may have moved one into a category the TV hides (F4). Another
+     * subscription's catalog only reads the chips and rows again in place.
+     */
+    fun catalogChanged(ids: Set<String>) {
+        val s = _state.value
+        if (s.sources.getOrNull(s.source)?.id in ids) visibilityChanged() else refresh()
+    }
+
     /** Focus comes down from the tab row; false when there is nothing to focus. */
     fun enter(): Boolean {
         val s = _state.value
@@ -315,7 +326,13 @@ class LibraryController(
     private fun pick(i: Int) {
         val s = _state.value
         val source = s.sources.getOrNull(i) ?: return
-        if (i == s.source) { _state.value = s.copy(area = LibraryArea.ROWS); return }
+        if (i == s.source) {
+            _state.value = s.copy(area = LibraryArea.ROWS)
+            // Another was chosen a moment ago and its rows are still on their way: this choice is the
+            // later one, so that one is dropped and the rows on screen are read again in its place.
+            if (choosing != null) { choosing = null; reload() }
+            return
+        }
         choosing = source.id
         reload()
     }
@@ -539,6 +556,10 @@ class LibraryController(
     }
 
     companion object {
+        /** The subscriptions whose catalog came, loaded again or went between two readings of when each last loaded. */
+        fun changed(before: Map<String, Long>, after: Map<String, Long>): Set<String> =
+            (before.keys + after.keys).filterTo(HashSet()) { before[it] != after[it] }
+
         const val PAGE = 50
         const val KEPT_PAGES = 6
         const val PREFETCH = 10

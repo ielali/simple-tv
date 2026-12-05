@@ -1,12 +1,14 @@
 package com.ielali.simpletv.tv
 
 import com.ielali.simpletv.data.CatalogType
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -35,7 +37,8 @@ class LibraryControllerTest {
         /** How often the subscriptions were read. */
         var reads = 0
         var hold = false
-        val held = mutableListOf<CompletableDeferred<Unit>>()
+        /** The reads waiting; each goes on when the test resumes it. */
+        val held = mutableListOf<Continuation<Unit>>()
         var fail = false
         /** Only the pages of posters cannot be read. */
         var failPages = false
@@ -43,7 +46,9 @@ class LibraryControllerTest {
         var tag = ""
 
         private suspend fun wait() {
-            if (hold) CompletableDeferred<Unit>().also { held += it }.await()
+            // Not cancellable, as a database read is not: an answer to a read the controller has given
+            // up on still comes back, into a cancelled job, and it is the controller that must drop it.
+            if (hold) suspendCoroutine<Unit> { held += it }
             if (fail) error("unreachable")
         }
 
@@ -292,7 +297,7 @@ class LibraryControllerTest {
         // Focus stays in the tab and comes back on the same row and poster.
         assertTrue(c.s.active)
         data.hold = false
-        data.held.forEach { it.complete(Unit) }
+        data.held.forEach { it.resume(Unit) }
         runCurrent()
         assertEquals(LibraryStatus.READY, c.s.status)
         assertEquals(listOf("", "Comedy", "Kids"), c.s.rows.map { it.id })
@@ -316,7 +321,7 @@ class LibraryControllerTest {
         data.tag = " new"
         c.visibilityChanged()
         runCurrent()
-        late.forEach { it.complete(Unit) }
+        late.forEach { it.resume(Unit) }
         runCurrent()
         assertEquals(LibraryStatus.READY, c.s.status)
         val names = c.s.shown.flatMap { it.items.filterNotNull() }.map { it.name }
@@ -337,7 +342,7 @@ class LibraryControllerTest {
         assertTrue(c.press(RemoteKey.BACK).toTabs)
         assertFalse(c.s.active)
         data.hold = false
-        data.held.forEach { it.complete(Unit) }
+        data.held.forEach { it.resume(Unit) }
         runCurrent()
         assertEquals(LibraryStatus.READY, c.s.status)
         assertEquals(0, c.top.focus)
@@ -496,7 +501,7 @@ class LibraryControllerTest {
         c.refresh()
         runCurrent()
         data.hold = false
-        data.held.forEach { it.complete(Unit) }
+        data.held.forEach { it.resume(Unit) }
         runCurrent()
         assertEquals("coast", c.s.sources[c.s.source].id)
         assertEquals(LibraryArea.ROWS, c.s.area)
@@ -615,7 +620,7 @@ class LibraryControllerTest {
         assertEquals(LibraryStatus.LOADING, c.s.status)
         assertFalse(c.enter())
         data.hold = false
-        data.held.forEach { it.complete(Unit) }
+        data.held.forEach { it.resume(Unit) }
         runCurrent()
         assertEquals(LibraryStatus.READY, c.s.status)
     }
@@ -632,7 +637,7 @@ class LibraryControllerTest {
         c.press(RemoteKey.RIGHT, RemoteKey.RIGHT, RemoteKey.RIGHT)
         assertEquals(3, c.top.focus)
         data.hold = false
-        data.held.forEach { it.complete(Unit) }
+        data.held.forEach { it.resume(Unit) }
         runCurrent()
         assertEquals(3, c.top.focus)
         assertEquals("Drama 3", c.s.hero?.name)
@@ -644,7 +649,7 @@ class LibraryControllerTest {
         c.open()
         runCurrent()
         // Sources, then rows, each held once.
-        repeat(2) { data.held.last().complete(Unit); runCurrent() }
+        repeat(2) { data.held.last().resume(Unit); runCurrent() }
         assertEquals(LibraryStatus.READY, c.s.status)
         assertEquals(LibraryController.VISIBLE_ITEMS + 1, c.top.items.size)
         assertTrue(c.top.items.all { it == null })
@@ -709,22 +714,113 @@ class LibraryControllerTest {
         assertFalse(c.s.later)
     }
 
-    @Test fun `a page read for an earlier subscription is dropped when it lands`() = runTest {
+    @Test fun `choosing the subscription on screen again drops a choice still on its way`() = runTest {
+        val data = FakeLibrary(subs = listOf("harbour", "coast"))
+        val kept = mutableListOf<String>()
+        val c = LibraryController(backgroundScope, data, CatalogType.FILM, remember = { kept += it })
+        c.open()
+        runCurrent()
+        c.enter()
+        // Coast is chosen and its rows are slow to come.
+        data.hold = true
+        c.press(RemoteKey.UP, RemoteKey.RIGHT, RemoteKey.OK)
+        runCurrent()
+        // Back on Harbour's chip, and OK: the household stays with Harbour.
+        c.press(RemoteKey.LEFT, RemoteKey.OK)
+        assertEquals(LibraryArea.ROWS, c.s.area)
+        runCurrent()
+        data.hold = false
+        data.held.toList().forEach { it.resume(Unit) }
+        runCurrent()
+        assertEquals("harbour", c.s.sources[c.s.source].id)
+        assertEquals(0, c.s.sourceFocus)
+        assertEquals(LibraryArea.ROWS, c.s.area)
+        assertEquals("recent 0", c.s.hero?.name)
+        // Nothing was chosen in the end, so nothing is kept for the next start.
+        assertTrue(kept.isEmpty())
+    }
+
+    @Test fun `a catalog that changes under the rows takes its titles off the screen until they are read again`() = runTest {
+        val data = FakeLibrary()
+        val c = library(data)
+        c.enter()
+        c.press(RemoteKey.DOWN, RemoteKey.RIGHT)
+        runCurrent()
+        assertEquals("Drama 1", c.s.hero?.name)
+        // A refresh may have moved a title on screen into a category the TV hides (F4).
+        data.hold = true
+        c.catalogChanged(setOf("harbour"))
+        runCurrent()
+        assertEquals(LibraryStatus.LOADING, c.s.status)
+        assertTrue(c.s.shown.isEmpty())
+        assertNull(c.s.hero)
+        assertTrue(c.s.active)
+        data.hold = false
+        data.held.toList().forEach { it.resume(Unit) }
+        runCurrent()
+        assertEquals(LibraryStatus.READY, c.s.status)
+        assertEquals("Drama", c.top.row.id)
+        assertEquals("Drama 1", c.s.hero?.name)
+    }
+
+    @Test fun `another subscriptions catalog changing leaves the rows on screen`() = runTest {
         val data = FakeLibrary(subs = listOf("harbour", "coast"))
         val c = library(data)
         c.enter()
-        data.hold = true
-        c.press(RemoteKey.DOWN, RemoteKey.DOWN)
+        c.press(RemoteKey.DOWN, RemoteKey.RIGHT)
         runCurrent()
-        val late = data.held.toList()
+        val before = data.reads
+        data.hold = true
+        c.catalogChanged(setOf("coast"))
+        runCurrent()
+        assertEquals(LibraryStatus.READY, c.s.status)
+        assertEquals("Drama 1", c.s.hero?.name)
+        data.hold = false
+        data.held.toList().forEach { it.resume(Unit) }
+        runCurrent()
+        // Read again all the same: Coast's count on its chip may have changed.
+        assertTrue(data.reads > before)
+        assertEquals("harbour", c.s.sources[c.s.source].id)
+        assertEquals("Drama 1", c.s.hero?.name)
+    }
+
+    @Test fun `a catalog changing before the tab was opened reads nothing`() = runTest {
+        val data = FakeLibrary()
+        val c = LibraryController(backgroundScope, data, CatalogType.FILM)
+        c.catalogChanged(setOf("harbour"))
+        runCurrent()
+        assertEquals(0, data.reads)
+        assertEquals(LibraryStatus.LOADING, c.s.status)
+    }
+
+    @Test fun `the catalogs that changed are the ones that came went or loaded again`() {
+        val before = mapOf("harbour" to 10L, "coast" to 20L, "ocean" to 30L)
+        val after = mapOf("harbour" to 10L, "coast" to 25L, "reef" to 40L)
+        assertEquals(setOf("coast", "ocean", "reef"), LibraryController.changed(before, after))
+        assertTrue(LibraryController.changed(before, before).isEmpty())
+    }
+
+    @Test fun `a page read for an earlier subscription is dropped when it lands`() = runTest {
+        val data = FakeLibrary(subs = listOf("harbour", "coast")).apply { hold = true }
+        val c = LibraryController(backgroundScope, data, CatalogType.FILM)
+        c.open()
+        runCurrent()
+        // Harbour's subscriptions and rows land; the pages of its first two rows stay on their way.
+        repeat(2) { data.held.last().resume(Unit); runCurrent() }
+        val late = data.held.drop(2)
+        assertEquals(2, late.size)
         data.held.clear()
         data.hold = false
-        c.press(RemoteKey.UP, RemoteKey.UP, RemoteKey.UP, RemoteKey.RIGHT, RemoteKey.OK)
+        c.enter()
+        c.press(RemoteKey.UP, RemoteKey.RIGHT, RemoteKey.OK)
         runCurrent()
-        late.forEach { it.complete(Unit) }
+        // Coast shows the same two rows, so Harbour's late pages would fit their places exactly.
+        late.forEach { it.resume(Unit) }
         runCurrent()
         assertEquals("coast", c.s.sources[c.s.source].id)
-        assertTrue(c.s.shown.all { row -> row.items.filterNotNull().all { it.providerId == "coast" } })
+        val drawn = c.s.shown.flatMap { it.items.filterNotNull() }
+        assertTrue(drawn.isNotEmpty())
+        assertTrue(drawn.all { it.providerId == "coast" })
     }
 
     @Test fun `OK on a poster says it opens in a later update for a while`() = runTest {
