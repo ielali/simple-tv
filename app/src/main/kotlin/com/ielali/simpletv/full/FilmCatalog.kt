@@ -9,7 +9,6 @@ import com.ielali.simpletv.data.SourceType
 import com.ielali.simpletv.tv.FilmDetailsData
 import com.ielali.simpletv.tv.FilmInfo
 import com.ielali.simpletv.tv.FilmReader
-import com.ielali.simpletv.tv.FilmShown
 import com.ielali.simpletv.tv.LibraryItem
 import com.ielali.simpletv.tv.playKey
 import kotlinx.coroutines.Dispatchers
@@ -37,7 +36,7 @@ class FilmCatalog(
         details = { provider, type, id, early -> meta.details(provider, type, id, early) },
     )
 
-    override suspend fun shown(film: LibraryItem): FilmShown = withContext(Dispatchers.IO) { reader().shown(film) }
+    override suspend fun shown(film: LibraryItem): Boolean = withContext(Dispatchers.IO) { reader().shown(film) }
 
     override fun hiddenShown(): Boolean = revealed()
 

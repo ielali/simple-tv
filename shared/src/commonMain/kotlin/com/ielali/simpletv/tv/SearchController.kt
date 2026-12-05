@@ -299,7 +299,7 @@ class SearchController(
         pageJob = scope.launch {
             // Up and down full screen wrap, so the channel may be past the pages read: read on until it shows.
             var s = _state.value
-            while (s.results.none { it.key == key } && s.phase == SearchPhase.DONE && s.results.size < s.total && s.results.size < RETURN_LIMIT) {
+            while (s.results.none { it.isChannel(key) } && s.phase == SearchPhase.DONE && s.results.size < s.total && s.results.size < RETURN_LIMIT) {
                 val page = runCatching { data.find(s.query.trim(), FILTERS[s.filter], s.results.size, PAGE) }.getOrNull() ?: return@launch
                 if (gen != generation || page.items.isEmpty()) return@launch
                 s = _state.updateAndGet { it.copy(results = it.results + page.items, total = page.total) }
@@ -308,8 +308,11 @@ class SearchController(
         }
     }
 
+    /** The live channel with [key]: a film or a series of the same subscription can share it. */
+    private fun SearchHit.isChannel(key: String) = type == CatalogType.LIVE && this.key == key
+
     private fun focusKey(key: String): Boolean {
-        val i = _state.value.results.indexOfFirst { it.key == key }
+        val i = _state.value.results.indexOfFirst { it.isChannel(key) }
         if (i < 0) return false
         _state.update { it.copy(area = SearchArea.RESULTS) }
         moveResult(i - _state.value.result)

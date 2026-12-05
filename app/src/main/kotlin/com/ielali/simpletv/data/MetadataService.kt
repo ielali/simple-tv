@@ -94,16 +94,21 @@ class MetadataService(
         if (fresh) return have
         val provider = providers.find(pid) ?: return have
         val waiting = pid + "|" + FilmMeta.key(item.type, item.id)
-        val base = have?.takeIf { clock() - it.fetchedAt < MAX_AGE_MS }
-            ?: answered[waiting]?.takeIf { clock() - it.fetchedAt < MAX_AGE_MS }
+        val kept = have?.takeIf { clock() - it.fetchedAt < MAX_AGE_MS }
+        // What the provider itself said: an answer whose TMDB call was called off, else it is asked now.
+        val said = if (kept != null) null else answered[waiting]?.takeIf { clock() - it.fetchedAt < MAX_AGE_MS }
             ?: withContext(Dispatchers.IO) { loader.loadInfo(provider, item.type, item.id, agent(), clock()) }
-            ?: FilmMeta(item.id, item.type, poster = item.logo, year = item.year, fetchedAt = clock())
+        val base = kept ?: said ?: FilmMeta(item.id, item.type, poster = item.logo, year = item.year, fetchedAt = clock())
         // A record fetched again keeps the adult mark of the one it replaces until TMDB answers anew.
         val withYear = (if (base.year == null) base.copy(year = item.year) else base).replacing(have)
         val result = if (key.isNullOrBlank()) withYear else {
-            // Kept in case this call is called off while TMDB answers (BACK on the details).
-            if (answered.size >= ANSWERED_MAX) answered.clear()
-            answered[waiting] = withYear
+            // The provider's answer is kept in case this call is called off while TMDB answers (BACK
+            // on the details). Never the stand-in for an answer that did not come: a provider that
+            // failed is asked again, by the details screen and by a film channel's check alike.
+            if (said != null) {
+                if (answered.size >= ANSWERED_MAX) answered.clear()
+                answered[waiting] = withYear
+            }
             early(withYear)
             withContext(Dispatchers.IO) { tmdb.enrich(withYear, item.name, key, clock()) }
         }

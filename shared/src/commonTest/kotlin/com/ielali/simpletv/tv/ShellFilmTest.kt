@@ -57,11 +57,10 @@ class ShellFilmTest {
         var hold = false
         var holdShown = false
         val waiting = mutableListOf<Continuation<Unit>>()
-        var byPin = false
         var hiddenShown = false
-        override suspend fun shown(film: LibraryItem): FilmShown {
+        override suspend fun shown(film: LibraryItem): Boolean {
             if (holdShown) suspendCoroutine<Unit> { waiting += it }
-            return if (!shown) FilmShown.NO else if (byPin) FilmShown.WITH_PIN else FilmShown.YES
+            return shown
         }
         override fun hiddenShown() = hiddenShown
         override suspend fun held(film: LibraryItem): FilmInfo? = null

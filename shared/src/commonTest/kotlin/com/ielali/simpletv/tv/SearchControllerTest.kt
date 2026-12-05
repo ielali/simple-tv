@@ -365,6 +365,31 @@ class SearchControllerTest {
         assertEquals(CatalogType.FILM, s.state.value.results[s.state.value.result].type)
     }
 
+    @Test fun `back from full screen returns to the channel and not to a film with the same id`() = runTest {
+        // The film is listed first: a look by key alone would land on it.
+        val twins = listOf(
+            SearchHit("item:p:9", CatalogType.FILM, "Twin Peak", providerId = "p", itemId = "9"),
+            SearchHit("item:p:8", CatalogType.LIVE, "Twin Lakes", providerId = "p", itemId = "8"),
+            SearchHit("item:p:9", CatalogType.LIVE, "Twin Peak", providerId = "p", itemId = "9"),
+        )
+        val (s, _) = searched("twin", Data(twins))
+        s.returnTo("item:p:9")
+        assertEquals(SearchArea.RESULTS, s.state.value.area)
+        assertEquals(2, s.state.value.result)
+        assertEquals(CatalogType.LIVE, s.state.value.results[s.state.value.result].type)
+    }
+
+    @Test fun `back reads on to the channel past a film with the same id`() = runTest {
+        val twins = listOf(SearchHit("item:p:9", CatalogType.FILM, "Twin Peak", providerId = "p", itemId = "9")) +
+            (1..60).map { hit("Twin $it", i = it) } +
+            SearchHit("item:p:9", CatalogType.LIVE, "Twin Peak", providerId = "p", itemId = "9")
+        val (s, _) = searched("twin", Data(twins))
+        assertEquals(50, s.state.value.results.size)
+        s.returnTo("item:p:9"); runCurrent()
+        assertEquals(61, s.state.value.result)
+        assertEquals(CatalogType.LIVE, s.state.value.results[s.state.value.result].type)
+    }
+
     @Test fun `a touch on a key while the results are read again gives up the old place`() = runTest {
         val data = Data(items)
         val (s, _) = searched("orbit", data)

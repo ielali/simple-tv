@@ -29,20 +29,10 @@ data class FilmInfo(
     val adult: Boolean = false,
 )
 
-/** Whether the TV may show a film now (F4). */
-enum class FilmShown {
-    /** It left the catalog, or every category that lists it is hidden. */
-    NO,
-    /** A category the TV shows lists it. */
-    YES,
-    /** Only hidden categories list it, and the PIN is showing them: it goes when they hide again. */
-    WITH_PIN,
-}
-
 /** What the details screen reads; the app answers from the cache database and `MetadataService`. */
 interface FilmDetailsData {
     /** Whether the TV may show [film] now: it is still in the catalog and its category is not hidden (F4). */
-    suspend fun shown(film: LibraryItem): FilmShown
+    suspend fun shown(film: LibraryItem): Boolean
 
     /** The PIN is showing hidden categories now. Asked without a read, the moment it may have changed. */
     fun hiddenShown(): Boolean
@@ -100,8 +90,10 @@ data class FilmDetailsResult(val handled: Boolean, val play: LibraryItem? = null
  *   too, since it may hold TMDB's adult mark, and a marked title never offers Play for a moment (Q8).
  *   The provider's details come next, then TMDB's. Play never waits for a call, and a call that fails
  *   leaves the facts and Play.
- * - What the PIN alone lets the TV show or play goes the moment hidden categories hide again
- *   ([recheck]): no read of the database is waited for, since Telly may be back in front before it answers.
+ * - Details opened while the PIN showed hidden categories close the moment they hide again
+ *   ([recheck]), and a film playing over them stops: whatever category the film is in, and with no
+ *   read of the database, since Telly may be back in front before one answers. So the rows and the
+ *   search results under them go too (ADR-036).
  * - Focus is on Play, the only button until resume comes (slice 3). OK plays; BACK returns to the
  *   poster or the search result the film was opened from.
  * - A title TMDB marks adult has no Play while such titles are not played (Q8).
@@ -131,8 +123,11 @@ class FilmDetailsController(
     private var gen = 0
     /** Counts the rechecks of the open film: an earlier one's answer is dropped. */
     private var checks = 0
-    /** The open film is shown only because the PIN is showing hidden categories. */
-    private var byPin = false
+    /**
+     * Hidden categories were shown when the film on screen opened, or at some moment since: it closes
+     * when they hide again. Set anew for every film that opens.
+     */
+    private var underReveal = false
     private var openJob: Job? = null
     private var checkJob: Job? = null
 
@@ -144,19 +139,24 @@ class FilmDetailsController(
         val token = gen
         pending = film
         openJob = scope.launch {
-            val shown = allowed(film)
-            if (token != gen) return@launch
-            // What the TV holds is read before anything of the film shows: it may hold TMDB's adult mark (Q8).
-            val held = if (shown == FilmShown.NO) null else quietly { Got(data.held(film)) }
-            if (token != gen) return@launch
+            var held: Got<FilmInfo?>?
+            do {
+                val revealed = data.hiddenShown()
+                val shown = allowed(film)
+                if (token != gen) return@launch
+                // What the TV holds is read before anything of the film shows: it may hold TMDB's adult mark (Q8).
+                held = if (shown) quietly { Got(data.held(film)) } else null
+                if (token != gen) return@launch
+                // Hidden categories hid again while the TV read: its answer may rest on their being
+                // shown, and word of the change may still be on its way here. Read again.
+            } while (revealed && !data.hiddenShown())
             pending = null
-            // A read that failed opens nothing. Nor does a film only the PIN showed, when its reveal
-            // ended while the TV read: word of that may still be on its way here.
-            if (held == null || (shown == FilmShown.WITH_PIN && !data.hiddenShown())) {
+            // A film the TV may not show, or a read that failed, opens nothing.
+            if (held == null) {
                 gone()
                 return@launch
             }
-            byPin = shown == FilmShown.WITH_PIN
+            underReveal = data.hiddenShown()
             val lock = held.value?.adult == true && data.adultLocked()
             _state.value = FilmDetails(film, held.value, loading = true, locked = lock)
             if (lock) locked()
@@ -171,7 +171,6 @@ class FilmDetailsController(
         gen++
         openJob?.cancel(); checkJob?.cancel()
         pending = null
-        byPin = false
         _state.value = null
     }
 
@@ -179,16 +178,16 @@ class FilmDetailsController(
      * What the TV may show or play has changed (the PIN's reveal began or ended, the page hid a
      * category, a catalog came): the open film is checked again, and closes if it may not be shown.
      *
-     * What the PIN alone allowed ends here and now, before any read: a film from a hidden category
-     * closes and an adult title loses Play, and [gone] and [locked] stop a player already started.
-     * The rest is read again. A details call in flight is left to finish: one opening asks the
-     * provider once (ADR-018).
+     * What the PIN's reveal allowed ends here and now, before any read: details opened while hidden
+     * categories were shown close, an adult title loses Play, and [gone] and [locked] stop a player
+     * already started. The rest is read again. A details call in flight is left to finish: one
+     * opening asks the provider once (ADR-018).
      */
     fun recheck() {
         // Still being checked, under the rule as it was: checked again from the start. Nothing has been asked yet.
         pending?.let { open(it); return }
         val film = _state.value?.film ?: return
-        if (byPin && !data.hiddenShown()) {
+        if (revealOver()) {
             close()
             gone()
             return
@@ -200,12 +199,12 @@ class FilmDetailsController(
         checkJob = scope.launch {
             val shown = allowed(film)
             if (token != gen || check != checks) return@launch
-            if (shown == FilmShown.NO || (shown == FilmShown.WITH_PIN && !data.hiddenShown())) {
+            // The read may have been answered while hidden categories were still shown.
+            if (!shown || revealOver()) {
                 close()
                 gone()
                 return@launch
             }
-            byPin = shown == FilmShown.WITH_PIN
             // Details still on their way are newer than anything the TV holds: the provider's may be
             // on screen and not kept yet. They are judged by the rule as it is when they land.
             if (_state.value?.loading != false) {
@@ -219,8 +218,20 @@ class FilmDetailsController(
         }
     }
 
+    /**
+     * Hidden categories have hidden again over a film that was open while the PIN showed them. Asked
+     * whenever that may have changed; while they are shown it marks the film on screen as such a one.
+     */
+    private fun revealOver(): Boolean {
+        if (data.hiddenShown()) {
+            underReveal = true
+            return false
+        }
+        return underReveal
+    }
+
     /** Whether the TV may show [film]. A check that fails says no: nothing is shown on a guess (F4). */
-    private suspend fun allowed(film: LibraryItem): FilmShown = quietly { data.shown(film) } ?: FilmShown.NO
+    private suspend fun allowed(film: LibraryItem): Boolean = quietly { data.shown(film) } ?: false
 
     /** [block]'s answer, or null when it failed; a coroutine that was cancelled stops here. */
     private suspend fun <T> quietly(block: suspend () -> T): T? = try {

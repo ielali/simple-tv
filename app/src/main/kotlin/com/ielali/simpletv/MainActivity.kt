@@ -26,6 +26,7 @@ import androidx.media3.common.util.UnstableApi
 import com.ielali.simpletv.guard.KeyLog
 import com.ielali.simpletv.guard.KeyLogEntry
 import com.ielali.simpletv.data.TvMode
+import com.ielali.simpletv.tv.FilmStage
 import com.ielali.simpletv.tv.ForgotPinDialog
 import com.ielali.simpletv.full.PinPadView
 import com.ielali.simpletv.full.SearchTaps
@@ -64,6 +65,7 @@ import com.ielali.simpletv.tv.TvViewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -207,14 +209,19 @@ class MainActivity : ComponentActivity() {
         // (ADR-028): reading what to play takes a moment, and HOME may come in it. A film or channel
         // asked for just before then starts when Telly is in front again, read anew if Telly was
         // away meanwhile (startInFront), unless something else has been asked for first; stopping
-        // never waits.
+        // never waits. What was read while the PIN showed hidden categories is let go of when
+        // Telly leaves the screen (onStop) and read again here, under the rules as they are then.
         lifecycleScope.launch {
             val titles = combine(
-                shellVm.film.state.map { p -> p?.let { FilmPlay(it.film, it.session, it.startMs) } }.distinctUntilChanged { a, b -> a?.key == b?.key },
+                // A film that cannot be played has nothing for the engine: its screen says so, and
+                // nothing starts behind it when the screen is built again for a new language.
+                shellVm.film.state.map { p -> p?.takeIf { it.stage != FilmStage.UNAVAILABLE }?.let { FilmPlay(it.film, it.session, it.startMs) } }
+                    .distinctUntilChanged { a, b -> a?.key == b?.key },
                 shellVm.details.state.map { it != null }.distinctUntilChanged(),
-            ) { film, details -> film to details }
-            combine(mode, shellVm.shell.state, shellVm.live.state, shellVm.live.player.state, titles) { m, shell, live, full, (film, details) ->
-                when {
+                rereads,
+            ) { film, details, reread -> Triple(film, details, reread) }
+            combine(mode, shellVm.shell.state, shellVm.live.state, shellVm.live.player.state, titles) { m, shell, live, full, (film, details, reread) ->
+                val play = when {
                     m != TvMode.FULL || shell.modeDialog != null -> null
                     film != null -> film
                     full != null -> LivePlay(full.channel)
@@ -222,7 +229,8 @@ class MainActivity : ComponentActivity() {
                     shell.tab == Tab.LIVE && live.screen == LiveScreen.HOME -> live.playing?.let(::LivePlay)
                     else -> null
                 }
-            }.distinctUntilChanged { a, b -> a?.key == b?.key }.collectLatest { play ->
+                play to reread
+            }.distinctUntilChanged { a, b -> a.first?.key == b.first?.key && a.second == b.second }.collectLatest { (play, _) ->
                 if (play is FilmPlay) {
                     shellVm.unplayable.value = null
                     // The film's address is built here, now that Play was pressed, and goes to the engine only.
@@ -234,12 +242,12 @@ class MainActivity : ComponentActivity() {
                         } catch (_: Exception) {
                             null
                         }
-                    }) { playable ->
+                    }) { playable, revealed ->
                         if (playable == null) {
                             shellVm.film.cannotPlay(play.film.playKey)
                             vm.fullPlay(null)
                         } else {
-                            vm.fullPlayFilm(playable, play.startMs, play.session)
+                            vm.fullPlayFilm(playable, play.startMs, play.session, revealed)
                         }
                     }
                     return@collectLatest
@@ -251,14 +259,14 @@ class MainActivity : ComponentActivity() {
                     vm.fullPlay(null)
                     return@collectLatest
                 }
-                startInFront({ shellVm.catalog.playable(ch) }) { playable ->
+                startInFront({ shellVm.catalog.playable(ch) }) { playable, revealed ->
                     shellVm.unplayable.value = ch.key.takeIf { playable == null }
                     if (playable == null || playable.type != SourceType.STREAM) {
                         shellVm.live.player.cannotPlay(ch.key, elsewhere = playable != null)
                     } else {
                         shellVm.live.player.canPlay(ch.key)
                     }
-                    vm.fullPlay(playable)
+                    vm.fullPlay(playable, revealed)
                 }
             }
         }
@@ -418,31 +426,43 @@ class MainActivity : ComponentActivity() {
         // Telly closed, or another app in front: hidden categories hide again (ADR-036), the pad goes.
         if (!isChangingConfigurations) {
             app().reveal.hide(); shellVm.pad.close()
-            // What only the PIN showed ends here, not when word of it gets round: Telly may be back in
-            // front before a read of the database answers. A film from a hidden category closes, an
-            // adult title loses Play, and the engine lets go of such a film (F4).
+            // What the PIN's reveal allowed ends here, not when word of it gets round: Telly may be
+            // back in front before a read of the database answers (F4). A film's details opened under
+            // it close, the film with them, and an adult title loses Play.
             shellVm.details.recheck()
-            if (shellVm.film.state.value == null) vm.fullFilmClosed()
         }
         stops++
+        // And the engine lets go of whatever it was given under the reveal: what to play is read
+        // again, with Telly counted as gone, and starts when it is back if it may still be played.
+        if (!isChangingConfigurations && vm.fullLetGoRevealed()) rereads.value++
         super.onStop()
     }
 
     /** Counts the times Telly left the screen. */
     private var stops = 0
 
+    /** Bumped to have what Full mode plays read again, though it is the same film or channel. */
+    private val rereads = MutableStateFlow(0)
+
     /**
      * Reads what to play and starts it, only while Telly is in front (nothing starts unseen, ADR-028)
-     * and only with what was read since Telly last left the screen: a read Telly left during is made
-     * again once it is back, under the rules as they are then, so what the PIN allowed is not played
-     * after hidden categories have hidden again (F4, ADR-036). A read made before Telly was first in
-     * front stands.
+     * and only with what was read under the rules as they are: a read Telly left during, or one
+     * made while the PIN showed hidden categories that have hidden since (the TV's screen turning off
+     * hides them before Telly is told it left), is made again, so what the PIN allowed is not played
+     * once they have hidden (F4, ADR-036). A read made before Telly was first in front stands.
+     * [start] hears whether hidden categories were shown for the read.
      */
-    private suspend fun <T> startInFront(read: suspend () -> T, start: (T) -> Unit) {
+    private suspend fun <T> startInFront(read: suspend () -> T, start: (T, revealed: Boolean) -> Unit) {
         while (true) {
             val before = stops
+            val revealed = app().reveal.shown.value
             val got = read()
-            if (withResumed { (before == stops).also { fresh -> if (fresh) start(got) } }) return
+            val started = withResumed {
+                val stands = before == stops && (!revealed || app().reveal.shown.value)
+                if (stands) start(got, revealed)
+                stands
+            }
+            if (started) return
         }
     }
 

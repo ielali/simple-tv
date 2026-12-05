@@ -34,6 +34,11 @@ data class FilmMeta(
     /** The provider's own age label when it gives one ("16+"); shown, never used for rules. */
     val providerRating: String? = null,
     val adult: Boolean = false,
+    /**
+     * The TMDB entry that marked the title [adult]: the only one whose answer takes the mark off
+     * again. Null on a record kept before this was noted, where [tmdbId] is that entry.
+     */
+    val adultBy: Long? = null,
     val fetchedAt: Long = 0L,
     /** When TMDB was asked (0 = never, e.g. no key); lets the TV fill in TMDB later. */
     val tmdbAt: Long = 0L,
@@ -45,38 +50,47 @@ data class FilmMeta(
 
     /**
      * This record, fetched anew, taking [before]'s place. A title TMDB marked adult stays marked until
-     * TMDB answers about that title again ([withTmdb]): a refresh that cannot reach TMDB, that TMDB
-     * refuses, or that runs with the key gone would otherwise hand an adult title back to the screen
-     * and to film channels (plan Q8, "never play adult titles").
+     * the TMDB entry that set the mark answers about it again ([withTmdb]): a refresh that cannot
+     * reach TMDB, that TMDB refuses, or that runs with the key gone would otherwise hand an adult title
+     * back to the screen and to film channels (plan Q8, "never play adult titles").
      *
-     * "That title" is the TMDB entry that set the mark: it comes along too when the provider names
-     * none of its own, so TMDB is asked about it by its id. Searched by name again, TMDB could match
-     * another film of that name, whose answer would take the mark off this one.
+     * So the entry that set the mark is kept with it ([adultBy]). When the provider names no entry of
+     * its own and the last answer came from that one, it comes along as the entry to ask, by its id:
+     * searched by name again, TMDB could match another film of that name.
      */
-    fun replacing(before: FilmMeta?): FilmMeta = when {
-        before?.adult != true || adult -> this
-        tmdbId != null -> copy(adult = true)
-        else -> copy(adult = true, tmdbId = before.tmdbId, matched = before.matched)
+    fun replacing(before: FilmMeta?): FilmMeta {
+        if (before?.adult != true || adult) return this
+        val by = before.adultBy ?: before.tmdbId
+        val marked = copy(adult = true, adultBy = by)
+        return if (tmdbId == null && by != null && by == before.tmdbId) marked.copy(tmdbId = by, matched = before.matched) else marked
     }
 
-    /** TMDB's details win where it has them; the provider's fill the gaps. */
-    fun withTmdb(d: TmdbApi.Details, id: Long, how: String, now: Long) = copy(
-        tmdbId = id,
-        matched = how,
-        poster = d.poster ?: poster,
-        backdrop = d.backdrop ?: backdrop,
-        plot = d.plot ?: plot,
-        cast = d.cast.ifEmpty { cast },
-        director = d.director ?: director,
-        genres = d.genres.ifEmpty { genres },
-        year = d.year ?: year,
-        score = d.score ?: score,
-        trailer = d.trailer ?: trailer,
-        imdbId = d.imdbId ?: imdbId,
-        certs = d.certs,
-        adult = d.adult,
-        tmdbAt = now,
-    )
+    /**
+     * TMDB's details win where it has them; the provider's fill the gaps. An adult mark is TMDB's to
+     * set by any entry, and to take off only by the entry that set it: the provider may name another
+     * entry for the title, or a search by name may find one, and that one's word is not about the mark.
+     */
+    fun withTmdb(d: TmdbApi.Details, id: Long, how: String, now: Long): FilmMeta {
+        val kept = adult && !d.adult && adultBy != null && adultBy != id
+        return copy(
+            tmdbId = id,
+            matched = how,
+            poster = d.poster ?: poster,
+            backdrop = d.backdrop ?: backdrop,
+            plot = d.plot ?: plot,
+            cast = d.cast.ifEmpty { cast },
+            director = d.director ?: director,
+            genres = d.genres.ifEmpty { genres },
+            year = d.year ?: year,
+            score = d.score ?: score,
+            trailer = d.trailer ?: trailer,
+            imdbId = d.imdbId ?: imdbId,
+            certs = d.certs,
+            adult = d.adult || kept,
+            adultBy = if (d.adult) id else adultBy.takeIf { kept },
+            tmdbAt = now,
+        )
+    }
 }
 
 /** One official rating of a country, as TMDB lists them; [order] goes from mildest to strongest. */

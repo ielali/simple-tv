@@ -329,20 +329,27 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Full mode's video window (M3 slice 4): plays [ch] on the same engine, or nothing. Only in Full
      * mode; Simple mode's channel, and the switch back to it, are left to the collector above.
+     * [revealed]: [ch] was read while the PIN showed hidden categories (see [fullLetGoRevealed]).
      */
-    fun fullPlay(ch: Channel?) {
+    fun fullPlay(ch: Channel?, revealed: Boolean = false) {
         if (simpleMode()) return
         viewModelScope.launch {
             if (simpleMode()) return@launch
             leaveQueueItem()
             previewedId = null
             if (ch != null && ch.type == SourceType.STREAM) {
-                if (playing.value == ch.id && engine.state.value != PlaybackState.IDLE) { _fullPlaying.value = ch.id; return@launch }
+                if (playing.value == ch.id && engine.state.value != PlaybackState.IDLE) {
+                    fullRevealed = fullRevealed || revealed
+                    _fullPlaying.value = ch.id
+                    return@launch
+                }
                 playing.value = ch.id
+                fullRevealed = revealed
                 engine.play(ch)
                 _fullPlaying.value = ch.id
             } else {
                 playing.value = null
+                fullRevealed = false
                 engine.stop()
                 _fullPlaying.value = null
             }
@@ -353,13 +360,15 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
      * Full mode's film player (M5 slice 2): plays [ch], a film read with its address, from [startMs] on
      * the same engine. Only in Full mode, as [fullPlay]; closing the film is fullPlay(null). [session]
      * tells this opening of the film from the last: asked again for the one already playing (the
-     * screen was rebuilt for a new language), the film carries on where it is.
+     * screen was rebuilt for a new language), the film carries on where it is. [revealed] as in
+     * [fullPlay].
      */
-    fun fullPlayFilm(ch: Channel, startMs: Long, session: Int) {
+    fun fullPlayFilm(ch: Channel, startMs: Long, session: Int, revealed: Boolean = false) {
         if (simpleMode()) return
         viewModelScope.launch {
             if (simpleMode()) return@launch
             if (playing.value == ch.id && filmSession == session && engine.state.value != PlaybackState.IDLE) {
+                fullRevealed = fullRevealed || revealed
                 _fullPlaying.value = ch.id
                 return@launch
             }
@@ -367,30 +376,35 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             previewedId = null
             playing.value = ch.id
             filmSession = session
-            fullFilm = ch.id
+            fullRevealed = revealed
             engine.play(ch, ch.url, ch.headers, startMs, live = false)
             _fullPlaying.value = ch.id
         }
     }
 
     /**
-     * The film's player has closed while Telly leaves the screen: the engine lets go of the film here
-     * and now. The screen's own word to stop comes a moment later, and Telly may be back in front
-     * before it: a film only the PIN allowed must not carry on then (F4).
+     * Telly leaves the screen and hidden categories hide again (ADR-036): Full mode's engine lets go,
+     * here and now, of a channel or film it was given while the PIN showed them, so it does not carry
+     * on with it when Telly is back (F4). True when it did: the screen then reads what to play again,
+     * under the rules as they are. Never in Simple mode.
      */
-    fun fullFilmClosed() {
-        if (simpleMode() || fullFilm == null || playing.value != fullFilm) return
-        fullFilm = null
+    fun fullLetGoRevealed(): Boolean {
+        if (simpleMode() || !fullRevealed) return false
+        fullRevealed = false
         playing.value = null
         engine.stop()
         _fullPlaying.value = null
+        return true
     }
+
+    /**
+     * What Full mode's engine has was read while the PIN showed hidden categories. Kept here with the
+     * engine: the screen may be built again while it plays.
+     */
+    private var fullRevealed = false
 
     /** Which opening of a film Full mode's engine is on (see [fullPlayFilm]). */
     private var filmSession: Int? = null
-
-    /** The film Full mode's engine was last given, by its key; null once it has let go of it here. */
-    private var fullFilm: String? = null
 
     /** The film player's pause and carry on. A paused film stays paused when the TV comes back from standby. */
     fun fullPause(pause: Boolean) {
