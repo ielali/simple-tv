@@ -3024,8 +3024,24 @@ screens.settings = (() => {
       <div class="f g12"><div class="grow"><div style="font-weight:600" id="rbH">Show the rating on the TV</div><div class="cap">Next to the film's title in the channel banner.</div></div><button class="sw ${s.ratingOnBanner ? 'on' : ''}" id="rbSw" role="switch" aria-checked="${!!s.ratingOnBanner}" aria-labelledby="rbH"></button></div>
       <div class="f g12"><div class="grow"><div style="font-weight:600" id="adH">Never play adult titles</div><div class="cap">On every film channel, whatever its other rules.</div></div><button class="sw ${s.hideAdult ? 'on' : ''}" id="adSw" role="switch" aria-checked="${!!s.hideAdult}" aria-labelledby="adH"></button></div>
       <p class="hint">Each film channel can also set its own highest rating and lowest score.</p>
+      ${filmTracksFields(s)}
       ${has ? '<p class="cap">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>' : ''}
     </section>`;
+  }
+  /**
+   * Full mode's films and series: one subtitles and soundtrack choice for the household (M5, plan Q6),
+   * also made on the TV while one plays. A language chosen there that the page does not list shows as
+   * one more choice.
+   */
+  function filmTracksFields(s) {
+    const seg = (choices, now, attr, label) => {
+      const list = choices.some(([k]) => k === now) ? choices : choices.concat([[now, langName(now)]]);
+      return `<div class="field"><span>${label}</span><div class="seg full" role="radiogroup" aria-label="${label} for films and series">${list.map(([k, l]) => `<button data-${attr}="${esc(k)}" class="${now === k ? 'on' : ''}" role="radio" aria-checked="${now === k}" ${k === 'ar' ? 'lang="ar"' : ''}>${esc(l)}</button>`).join('')}</div></div>`;
+    };
+    return `<div class="col g8"><div style="font-weight:600">Films and series in Full mode</div>
+      ${seg(SUB_CHOICES, s.filmSubtitles || '', 'fsub', 'Subtitles')}
+      ${seg(AUDIO_CHOICES, s.filmAudio || '', 'faudio', 'Soundtrack')}
+      <p class="hint">Also chosen on the TV while one plays: hold OK. A film without that language plays without subtitles, or with its own sound. Film channels keep their own choice.</p></div>`;
   }
   /** The play build has no home guard (ADR-033): /api/guard says available: false. */
   const noGuard = () => !!state.guard && state.guard.available === false;
@@ -3432,6 +3448,8 @@ screens.settings = (() => {
     const rc = $('#rCountry', el); if (rc) rc.onchange = async () => { await setSetting({ ratingCountry: rc.value }, 'Saved. Film channels follow ' + countryName(rc.value || (state.ratings && state.ratings.tvRegion)) + ' ratings now.'); await loadRatings(true); paint(); };
     $('#rbSw', el).onclick = () => setSetting({ ratingOnBanner: !S().ratingOnBanner });
     $('#adSw', el).onclick = () => setSetting({ hideAdult: !S().hideAdult });
+    $$('[data-fsub]', el).forEach((b) => b.onclick = () => setSetting({ filmSubtitles: b.dataset.fsub || null }, 'Saved. Films and series in Full mode follow it.'));
+    $$('[data-faudio]', el).forEach((b) => b.onclick = () => setSetting({ filmAudio: b.dataset.faudio || null }, 'Saved. Films and series in Full mode follow it.'));
     $$('[data-yt]', el).forEach((b) => b.onclick = () => setSetting({ youtubePlayback: b.dataset.yt }));
     $('#keySave', el).onclick = async () => { const v = $('#ytKey').value.trim(); if (!v) return; try { await saving(() => PUT('/api/youtube/key', { key: v }), 'Saved. @ links work now.'); state.status = await GET('/api/status'); paint(); } catch (e) { /* toast */ } };
     const kr = $('#keyRemove', el); if (kr) kr.onclick = async () => { try { await saving(() => PUT('/api/youtube/key', { key: '' }), 'Removed.'); state.status = await GET('/api/status'); paint(); } catch (e) { /* toast */ } };

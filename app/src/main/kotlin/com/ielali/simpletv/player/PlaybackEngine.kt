@@ -53,6 +53,9 @@ class PlaybackEngine(context: Context) {
     private var wish: TrackPicker.Wish? = null
     private var appliedGroups = -1
 
+    /** The id of the channel, film or episode on the engine (a film's is its play key, never an address). */
+    val playingId: String? get() = currentChannel?.id
+
     private val tracker = TuneTracker()
     private val stats = PlaybackStats(SystemClock::elapsedRealtime)
     private val backoff = RetryBackoff()
@@ -174,7 +177,10 @@ class PlaybackEngine(context: Context) {
             }
         }
         appliedGroups = tracks.groups.size
+        // A choice made again (retrack) replaces the last one: a soundtrack no longer wished for goes.
         val params = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
         when (val c = TrackPicker.subtitles(text, w.subtitles)) {
             TrackPicker.Choice.Off -> params.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             is TrackPicker.Choice.Pick -> params.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
@@ -224,6 +230,17 @@ class PlaybackEngine(context: Context) {
     }
 
     fun seekTo(positionMs: Long) = player.seekTo(positionMs.coerceAtLeast(0L))
+
+    /**
+     * The film or episode playing now takes new wishes (the household chose others in Full mode's
+     * panel or on the page), without starting again. Nothing for a live channel, which has none.
+     */
+    fun retrack(tracks: TrackPicker.Wish) {
+        if (wish == null || currentChannel == null) return
+        wish = tracks
+        appliedGroups = -1
+        applyWish(player.currentTracks)
+    }
 
     /** Current position, for remembering where a film or episode stopped. */
     fun positionMs(): Long = player.currentPosition

@@ -354,8 +354,10 @@ class ShellController(
         return onKey(RemoteKey.OK, rtl)
     }
 
-    /** MENU where Live TV's content would open a channel's options; whether they opened. */
+    /** MENU where Live TV's content would open a channel's options, or a film's tracks; whether they opened. */
     private fun openOptionsByHold(): Boolean {
+        // Over a playing film: its subtitles and soundtrack (plan Q6).
+        if (pad?.isOpen != true && film?.state?.value != null) return film.openTracks()
         val s = _state.value
         if (live == null || pad?.isOpen == true || fromSearch || live.player.state.value != null) return false
         if (s.modeDialog != null || s.tab != Tab.LIVE || s.focus != ShellFocus.CONTENT) return false

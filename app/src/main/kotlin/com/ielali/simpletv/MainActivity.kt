@@ -169,9 +169,9 @@ class MainActivity : ComponentActivity() {
                 val episodes = showState
                 // A film playing covers its details, which cover the tab they were opened from.
                 if (film != null) {
-                    FilmPlayerView(film, stalled = playback == PlaybackState.REBUFFERING, video = { WindowVideo(vm.engine.player) })
+                    FilmPlayerView(film, stalled = playback == PlaybackState.REBUFFERING, tapTrack = shellVm.film::tapTrack, video = { WindowVideo(vm.engine.player, subtitles = true) })
                 } else if (live != null) {
-                    FullPlayer(live, digits, nowNext = guideVersion.let { shellVm.nowNext(live.channel) }, video = { WindowVideo(vm.engine.player) })
+                    FullPlayer(live, digits, nowNext = guideVersion.let { shellVm.nowNext(live.channel) }, video = { WindowVideo(vm.engine.player, subtitles = true) })
                 } else if (details != null) {
                     FilmDetailsView(
                         details, back = if (shellState.tab == Tab.SEARCH) R.string.tab_search else R.string.tab_films,
@@ -312,6 +312,9 @@ class MainActivity : ComponentActivity() {
         val tv = vm
         shellVm.film.pause = { tv.fullPause(it) }
         shellVm.film.seek = { tv.fullSeek(it) }
+        // Subtitles and soundtrack (plan Q6): the panel's choice is the household's; what the film carries comes back.
+        shellVm.film.chooseTrack = { kind, language -> tv.fullChooseTrack(kind, language) }
+        lifecycleScope.launch { vm.engine.tracks.collect { shellVm.film.onTracks(vm.engine.playingId, it) } }
         // Where the film is and how long it is, for its banner, while the film is open and Telly is on screen.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {

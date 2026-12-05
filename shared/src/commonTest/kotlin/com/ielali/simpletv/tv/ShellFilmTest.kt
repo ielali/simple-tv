@@ -575,4 +575,26 @@ class ShellFilmTest {
         r.shell.tapPlay(0)
         assertEquals(600_000L, r.playing?.startMs)
     }
+
+    @Test fun `a long OK over the playing film opens its subtitles and soundtrack and does not pause it`() = runTest {
+        val r = onFilm()
+        val key = r.playing!!.film.playKey
+        r.film.onStream(key, PlaybackState.PLAYING)
+        r.shell.onOkDown()
+        assertTrue(r.shell.onOkHeld(rtl = false).handled)
+        assertNotNull(r.playing?.tracks)
+        r.shell.onOkUp(rtl = false)
+        assertEquals(FilmStage.PLAYING, r.playing?.stage, "the release did not pause it")
+        r.shell.press(RemoteKey.BACK)
+        assertNull(r.playing?.tracks)
+        assertNotNull(r.playing, "BACK closed the panel, not the film")
+    }
+
+    @Test fun `a long OK while the film loads is plain OK`() = runTest {
+        val r = onFilm()
+        r.shell.onOkDown()
+        assertTrue(r.shell.onOkHeld(rtl = false).handled)
+        assertNull(r.playing?.tracks)
+        assertEquals(FilmStage.LOADING, r.playing?.stage)
+    }
 }
