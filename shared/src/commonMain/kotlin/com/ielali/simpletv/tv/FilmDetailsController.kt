@@ -1,5 +1,7 @@
 package com.ielali.simpletv.tv
 
+import com.ielali.simpletv.data.WatchPlace
+import com.ielali.simpletv.data.WatchProgress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -49,6 +51,9 @@ interface FilmDetailsData {
 
     /** Titles marked adult are not played now: "never play adult titles" is on and hidden categories are not shown. */
     fun adultLocked(): Boolean
+
+    /** Where [film] stopped last time (slice 3); the TV's own file, already in memory. */
+    fun place(film: LibraryItem): WatchPlace? = null
 }
 
 /**
@@ -63,7 +68,16 @@ data class FilmDetails(
     val loading: Boolean = true,
     /** Marked adult while such titles are not played (Q8): no Play until hidden categories are shown. */
     val locked: Boolean = false,
+    /** Where it stopped last time: Resume from there, or Start over. Null: Play alone. */
+    val resumeMs: Long? = null,
+    /** How much of it was watched, 1 to 99, when its length is known. */
+    val percent: Int? = null,
+    /** The button in focus: 0 is Resume (or Play), 1 Start over. */
+    val button: Int = 0,
 ) {
+    /** The buttons drawn: Resume and Start over, or Play. */
+    val buttons: Int get() = if (resumeMs != null) 2 else 1
+
     val year: Int? get() = film.year ?: info?.year
     val minutes: Int? get() = film.minutes ?: info?.minutes
     val score: Double? get() = film.score ?: info?.score
@@ -76,8 +90,8 @@ data class FilmDetails(
     val rating: String? get() = info?.rating
 }
 
-/** [play]: OK on Play, the film to play. [closed]: BACK left the details. */
-data class FilmDetailsResult(val handled: Boolean, val play: LibraryItem? = null, val closed: Boolean = false)
+/** [play]: OK on Resume, Start over or Play, the film to play from [fromMs]. [closed]: BACK left the details. */
+data class FilmDetailsResult(val handled: Boolean, val play: LibraryItem? = null, val fromMs: Long = 0L, val closed: Boolean = false)
 
 /**
  * A film's details (M5 slice 2, board Film-details). Pure: the screen draws [state] and the shell
@@ -94,8 +108,9 @@ data class FilmDetailsResult(val handled: Boolean, val play: LibraryItem? = null
  *   hide again ([recheck]), and a film playing over them stops: whatever category the film is in,
  *   and with no read of the database, since Telly may be back in front before one answers. So the
  *   rows and the search results under them go too (ADR-036).
- * - Focus is on Play, the only button until resume comes (slice 3). OK plays; BACK returns to the
- *   poster or the search result the film was opened from.
+ * - Focus lands on Resume ("Resume from 41:12") when the film stopped part way, with Start over
+ *   beside it, else on Play. OK plays; BACK returns to the poster or the search result the film was
+ *   opened from.
  * - A title TMDB marks adult has no Play while such titles are not played (Q8).
  */
 class FilmDetailsController(
@@ -155,7 +170,7 @@ class FilmDetailsController(
                 return@launch
             }
             val lock = held.value?.adult == true && data.adultLocked()
-            _state.value = FilmDetails(film, held.value, loading = true, locked = lock)
+            _state.value = withPlace(FilmDetails(film, held.value, loading = true, locked = lock))
             if (lock) locked()
             // A call that fails leaves what is on screen, and Play.
             val fetched = quietly { data.fetch(film) { part -> if (token == gen) landPart(part) } }
@@ -269,7 +284,23 @@ class FilmDetailsController(
         land(s.info, s.loading)
     }
 
-    fun onKey(key: RemoteKey?, repeat: Boolean = false): FilmDetailsResult {
+    /** The film's place may have changed (it played, and stopped or ended): read again, focus on the first button. */
+    fun placeChanged() {
+        val s = _state.value ?: return
+        _state.value = withPlace(s)
+    }
+
+    private fun withPlace(s: FilmDetails): FilmDetails {
+        val p = data.place(s.film)
+        return s.copy(resumeMs = WatchProgress.resumeAt(p), percent = WatchProgress.percent(p), button = 0)
+    }
+
+    /** What OK on button [i] plays, from where. */
+    private fun start(s: FilmDetails, i: Int): FilmDetailsResult =
+        if (s.locked || i !in 0 until s.buttons) HANDLED
+        else FilmDetailsResult(true, play = s.film, fromMs = if (i == 0) s.resumeMs ?: 0L else 0L)
+
+    fun onKey(key: RemoteKey?, repeat: Boolean = false, rtl: Boolean = false): FilmDetailsResult {
         val s = _state.value
         if (s == null && pending == null) return NOT_HANDLED
         // Volume, mute and power have no name here and reach the TV (A1).
@@ -279,15 +310,26 @@ class FilmDetailsController(
             // The shell tunes My channels with a number (F3).
             in RemoteKey.DIGITS -> NOT_HANDLED
             // While the film is still being checked there is nothing to play: the key is kept, no more.
-            RemoteKey.OK, RemoteKey.PLAY, RemoteKey.PLAY_PAUSE ->
-                if (repeat || s == null || s.locked) HANDLED else FilmDetailsResult(true, play = s.film)
+            RemoteKey.OK -> if (repeat || s == null) HANDLED else start(s, s.button)
+            // The media keys play from where it stopped, whichever button has focus.
+            RemoteKey.PLAY, RemoteKey.PLAY_PAUSE -> if (repeat || s == null) HANDLED else start(s, 0)
+            RemoteKey.LEFT, RemoteKey.RIGHT -> {
+                if (s != null) {
+                    val dir = if ((key == RemoteKey.RIGHT) != rtl) 1 else -1
+                    _state.value = s.copy(button = (s.button + dir).coerceIn(0, s.buttons - 1))
+                }
+                HANDLED
+            }
             RemoteKey.BACK, RemoteKey.ESCAPE -> if (repeat) HANDLED else { close(); FilmDetailsResult(true, closed = true) }
             else -> HANDLED
         }
     }
 
-    /** A touch on Play: the film to play, or null when there is none to play. */
-    fun tapPlay(): LibraryItem? = _state.value?.takeIf { !it.locked }?.film
+    /** A touch on Resume (or Play): the film to play, or null when there is none to play. */
+    fun tapPlay(): LibraryItem? = tapButton(0).play
+
+    /** A touch on button [i]: 0 Resume or Play, 1 Start over. */
+    fun tapButton(i: Int): FilmDetailsResult = _state.value?.let { start(it, i) } ?: HANDLED
 
     private companion object {
         val HANDLED = FilmDetailsResult(true)

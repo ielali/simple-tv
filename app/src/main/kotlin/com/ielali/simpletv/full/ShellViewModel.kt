@@ -40,6 +40,7 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         logo = { ch -> tv.logos.found.value[ch.id]?.takeIf { !it.off }?.url },
         choices = { tv.settings.current().categoryChoices },
         revealed = { tv.reveal.shown.value },
+        places = { tv.watch.current() },
     )
     val live = LiveController(viewModelScope, catalog)
 
@@ -64,6 +65,7 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         revealed = { tv.reveal.shown.value },
         // Only what the TV already holds: resting on a poster asks the provider for nothing (plan Q2).
         details = { provider, type, id -> tv.meta.cached(provider, type, id) },
+        places = { tv.watch.current() },
     )
     /** The subscription each tab was last put on: this TV's own memory, in no backup. */
     private val memory = app.getSharedPreferences("full", Context.MODE_PRIVATE)
@@ -78,9 +80,17 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         choices = { tv.settings.current().categoryChoices },
         revealed = { tv.reveal.shown.value },
         hideAdult = { tv.settings.current().hideAdult },
+        places = { tv.watch.current() },
     )
     val details = FilmDetailsController(viewModelScope, filmCatalog)
-    val film = FilmPlayerController(viewModelScope)
+    val film = FilmPlayerController(viewModelScope).also { player ->
+        // Where the film is, kept every 15 s, at a pause, when it closes or ends, and when Telly leaves (slice 3).
+        player.saved = { p ->
+            viewModelScope.launch {
+                runCatching { tv.watch.record(p.film.providerId, p.film.type, p.film.itemId, p.positionMs, p.durationMs, p.ended) }
+            }
+        }
+    }
     val shell = ShellController(live, pad, tv.reveal, search, films, series, details, film)
 
     /** The key of a channel Live TV was asked to play but cannot (gone from the catalog, no address). */
@@ -116,6 +126,17 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
                 if (shown) refreshLibrary() else recheckLibrary()
                 // A film from a hidden category, or one marked adult, closes or loses Play with them.
                 details.recheck()
+            }
+        }
+        viewModelScope.launch {
+            // A film's place was kept: its details say so at once; once the film has closed, Continue
+            // watching and Search's results are read again.
+            tv.watch.file.drop(1).collect {
+                details.placeChanged()
+                if (film.state.value == null) {
+                    films.watchedChanged()
+                    search.refresh()
+                }
             }
         }
         viewModelScope.launch {

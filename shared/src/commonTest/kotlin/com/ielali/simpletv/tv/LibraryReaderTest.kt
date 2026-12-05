@@ -6,6 +6,8 @@ import com.ielali.simpletv.data.CatalogType
 import com.ielali.simpletv.data.CategoryChoices
 import com.ielali.simpletv.data.CategoryVisibility
 import com.ielali.simpletv.data.FilmMeta
+import com.ielali.simpletv.data.WatchFile
+import com.ielali.simpletv.data.WatchProgress
 import com.ielali.simpletv.data.db.CatalogStore
 import com.ielali.simpletv.data.db.inMemoryTellyDatabase
 import kotlinx.coroutines.test.runTest
@@ -29,7 +31,8 @@ class LibraryReaderTest {
     private var revealed = false
     private var subscriptions = listOf("p1" to "Harbour", "p2" to "Coast")
     private val meta = HashMap<String, FilmMeta>()
-    private val reader = LibraryReader(store, { subscriptions }, { choices }, { revealed }, { _, type, id -> meta[FilmMeta.key(type, id)] })
+    private var watch = WatchFile()
+    private val reader = LibraryReader(store, { subscriptions }, { choices }, { revealed }, { _, type, id -> meta[FilmMeta.key(type, id)] }, { watch })
 
     private val day = 86_400_000L
 
@@ -209,5 +212,70 @@ class LibraryReaderTest {
         val film = reader.page(harbour, CatalogType.FILM, row, 0, 50).items.single()
         val show = reader.page(harbour, CatalogType.SERIES, row, 0, 50).items.single()
         assertTrue(film.key != show.key)
+    }
+
+    // Continue watching (slice 3): every subscription's places, newest first, hidden ones left out (F4).
+
+    private fun stopped(provider: String, id: String, at: Long, now: Long, length: Long = 6_000_000) {
+        watch = WatchProgress.record(watch, provider, CatalogType.FILM, id, at, length, now)
+    }
+
+    @Test fun `continue watching comes first with the places newest first`() = runTest {
+        load()
+        stopped("p1", "f2", 600_000, now = 1)
+        stopped("p1", "f6", 1_200_000, now = 2)
+        val rows = reader.rows(harbour, CatalogType.FILM)
+        assertEquals(LibraryRowKind.CONTINUE to 2, rows.rows.first().let { it.kind to it.count })
+        val page = reader.page(harbour, CatalogType.FILM, rows.rows.first(), 0, 50)
+        assertEquals(listOf("f6", "f2"), page.items.map { it.itemId })
+        assertEquals(1_200_000L, page.items.first().resumeMs)
+        assertEquals(20, page.items.first().percent)
+        assertEquals(2, page.total)
+    }
+
+    @Test fun `continue watching leaves out what may not be shown or is gone`() = runTest {
+        load()
+        stopped("p1", "f2", 600_000, now = 1)
+        // Adults 18+, hidden by name.
+        stopped("p1", "f3", 600_000, now = 2)
+        // Gone from the catalog, and from a subscription no longer on the TV.
+        stopped("p1", "gone", 600_000, now = 3)
+        stopped("p9", "f2", 600_000, now = 4)
+        // Watched to the end.
+        stopped("p1", "f4", 6_000_000, now = 5)
+        val rows = reader.rows(harbour, CatalogType.FILM)
+        val row = rows.rows.first()
+        assertEquals(LibraryRowKind.CONTINUE, row.kind)
+        assertEquals(listOf("f2"), reader.page(harbour, CatalogType.FILM, row, 0, 50).items.map { it.itemId })
+        revealed = true
+        assertEquals(listOf("f3", "f2"), reader.page(harbour, CatalogType.FILM, reader.rows(harbour, CatalogType.FILM).rows.first(), 0, 50).items.map { it.itemId })
+    }
+
+    @Test fun `with no place there is no continue watching row`() = runTest {
+        load()
+        stopped("p1", "f3", 600_000, now = 1)
+        assertEquals(LibraryRowKind.RECENT, reader.rows(harbour, CatalogType.FILM).rows.first().kind)
+        assertFalse(reader.rows(harbour, CatalogType.SERIES).rows.any { it.kind == LibraryRowKind.CONTINUE })
+    }
+
+    @Test fun `continue watching covers every subscription`() = runTest {
+        load()
+        db.catalog().replace(Catalog("p2", 1, "xtream", listOf(CatalogItem(id = "c1", name = "Coast film", type = CatalogType.FILM, group = "Drama"))))
+        stopped("p2", "c1", 600_000, now = 2)
+        stopped("p1", "f2", 600_000, now = 1)
+        val row = reader.rows(harbour, CatalogType.FILM).rows.first()
+        val items = reader.page(harbour, CatalogType.FILM, row, 0, 50).items
+        assertEquals(listOf("p2" to "c1", "p1" to "f2"), items.map { it.providerId to it.itemId })
+        assertEquals("item:p2:f:c1", items.first().key)
+    }
+
+    @Test fun `a poster in any row carries its place`() = runTest {
+        load()
+        stopped("p1", "f2", 3_000_000, now = 1)
+        val drama = reader.rows(harbour, CatalogType.FILM).rows.first { it.id == "Drama" }
+        val f2 = reader.page(harbour, CatalogType.FILM, drama, 0, 50).items.first { it.itemId == "f2" }
+        assertEquals(50, f2.percent)
+        assertEquals(3_000_000L, f2.resumeMs)
+        assertNull(reader.page(harbour, CatalogType.FILM, drama, 0, 50).items.first { it.itemId == "f0" }.percent)
     }
 }

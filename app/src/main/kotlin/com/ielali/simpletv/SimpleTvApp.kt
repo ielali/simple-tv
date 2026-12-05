@@ -125,6 +125,8 @@ class SimpleTvApp : Application() {
     /** Subtitles and soundtracks of the film or episode on screen, by channel id (set by the player). */
     /** Where YouTube playlist channels stopped (ADR-023). */
     lateinit var ytProgress: com.ielali.simpletv.data.YouTubeProgress
+    /** Where films stopped in Full mode (M5 slice 3). */
+    lateinit var watch: com.ielali.simpletv.data.WatchStore
     val nowTracks = kotlinx.coroutines.flow.MutableStateFlow<Pair<String, com.ielali.simpletv.player.TrackPicker.Report>?>(null)
 
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -291,6 +293,7 @@ class SimpleTvApp : Application() {
         queue = QueuePlayback(this, catalog, catalogs, providers, meta, settings)
         tv.skipWhenZapping = { ch -> catalog.recentlyFailed(ch.id) }
         ytProgress = com.ielali.simpletv.data.YouTubeProgress(this)
+        watch = com.ielali.simpletv.data.WatchStore(this)
         meta.start()
         guide = GuideService(this, appScope, providers, channels, catalogs, settings, HttpFetcher(readTimeoutMs = 15_000), db)
         guide.start()

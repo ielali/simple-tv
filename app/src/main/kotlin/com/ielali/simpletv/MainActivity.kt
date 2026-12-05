@@ -421,6 +421,12 @@ class MainActivity : ComponentActivity() {
         vm.controller.onAppVisible(false)
         // A number typed just before HOME must not start a stream behind another app.
         shellVm.live.player.cancelDigits()
+        // The film playing keeps its place (slice 3), read from the engine before it lets go.
+        shellVm.film.state.value?.film?.playKey?.takeIf { it == vm.fullPlaying.value }?.let { key ->
+            val length = vm.engine.player.duration
+            shellVm.film.onProgress(key, vm.engine.positionMs(), if (length == C.TIME_UNSET) 0L else length)
+        }
+        shellVm.film.saveNow()
         // Standby, or another app in front: a live channel gives up its stream until Telly is back.
         vm.engine.onScreenGone()
         // Counted before anything below asks for what to play again: that read is made with Telly gone.

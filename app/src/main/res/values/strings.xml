@@ -186,6 +186,14 @@
     <string name="library_hours_minutes">%1$sh %2$sm</string>
     <string name="library_minutes">%1$sm</string>
     <string name="film_play">Play</string>
+    <!-- Slice 3: where a film stopped. %1$s is a time in the film, as 41:12 or 1:52:00. -->
+    <string name="film_resume_from">Resume from %1$s</string>
+    <string name="film_resume_at">Resume at %1$s</string>
+    <string name="film_start_over">Start over</string>
+    <string name="film_resume">Resume</string>
+    <!-- %1$s is a whole number from 1 to 99. -->
+    <string name="film_watched_percent">%1$s%% watched</string>
+    <string name="library_continue">Continue watching</string>
     <string name="film_score">Rated %1$s</string>
     <string name="film_cast">With %1$s</string>
     <string name="film_director">Directed by %1$s</string>
