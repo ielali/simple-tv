@@ -93,6 +93,13 @@ class CatalogStore(private val dao: CatalogDao) {
     suspend fun listings(provider: String, type: CatalogType, id: String): List<CatalogItem> =
         dao.rows(provider, type, id).map { it.toItem(null) }
 
+    /**
+     * The headers [id]'s first listing is asked for with, without its address: what the provider's
+     * details call needs of a title's source (the User-Agent the provider accepted).
+     */
+    suspend fun headers(provider: String, type: CatalogType, id: String): Map<String, String> =
+        CatalogRows.headers(dao.headersOf(provider, type, id))
+
     /** As [listings], each with its address: for playback only (ADR-038). */
     suspend fun playableListings(provider: String, type: CatalogType, id: String): List<CatalogItem> = dao.playable(provider, type, id)
 

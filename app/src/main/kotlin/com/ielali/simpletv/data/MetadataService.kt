@@ -40,6 +40,12 @@ class MetadataService(
     private val cache = ConcurrentHashMap<String, ConcurrentHashMap<String, FilmMeta>>()
     private val writeLock = Mutex()
     private val fetchLock = Mutex()
+    /**
+     * The provider's own answers whose TMDB call has not come back: a second look at the title (BACK
+     * and OK again while TMDB is slow) does not ask the provider again (ADR-018). Read by nothing
+     * that judges a film: film channels see a title once it is checked.
+     */
+    private val answered = ConcurrentHashMap<String, FilmMeta>()
     private val work = Queue<Pair<String, CatalogItem>>(Queue.UNLIMITED)
     private val queued = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var certLists: CertLists? = null
@@ -72,32 +78,49 @@ class MetadataService(
     /**
      * Details for one title; downloads them when missing, or when TMDB can now add to them. [early]
      * hears the provider's own details when TMDB is still to be asked: TMDB can take seconds, or
-     * never answer, and a details screen need not wait for it.
+     * never answer, and a details screen need not wait for it. [agent] is the User-Agent the provider
+     * accepted for the title, asked for only when the provider is.
      */
-    suspend fun details(pid: String, item: CatalogItem, save: Boolean = true, early: suspend (FilmMeta) -> Unit = {}): FilmMeta? = fetchLock.withLock {
+    suspend fun details(
+        pid: String,
+        item: CatalogItem,
+        save: Boolean = true,
+        early: suspend (FilmMeta) -> Unit = {},
+        agent: suspend () -> String? = { item.headers["User-Agent"] },
+    ): FilmMeta? = fetchLock.withLock {
         val key = secrets.current().tmdbKey
         val have = cached(pid, item.type, item.id)
         val fresh = have != null && clock() - have.fetchedAt < MAX_AGE_MS && (key.isNullOrBlank() || have.tmdbAt > 0)
         if (fresh) return have
         val provider = providers.find(pid) ?: return have
+        val waiting = pid + "|" + FilmMeta.key(item.type, item.id)
         val base = have?.takeIf { clock() - it.fetchedAt < MAX_AGE_MS }
-            ?: withContext(Dispatchers.IO) { loader.loadInfo(provider, item.type, item.id, item.headers["User-Agent"], clock()) }
+            ?: answered[waiting]?.takeIf { clock() - it.fetchedAt < MAX_AGE_MS }
+            ?: withContext(Dispatchers.IO) { loader.loadInfo(provider, item.type, item.id, agent(), clock()) }
             ?: FilmMeta(item.id, item.type, poster = item.logo, year = item.year, fetchedAt = clock())
         // A record fetched again keeps the adult mark of the one it replaces until TMDB answers anew.
         val withYear = (if (base.year == null) base.copy(year = item.year) else base).replacing(have)
         val result = if (key.isNullOrBlank()) withYear else {
+            // Kept in case this call is called off while TMDB answers (BACK on the details).
+            if (answered.size >= ANSWERED_MAX) answered.clear()
+            answered[waiting] = withYear
             early(withYear)
             withContext(Dispatchers.IO) { tmdb.enrich(withYear, item.name, key, clock()) }
         }
+        answered.remove(waiting)
         all(pid)[result.key] = result
         if (save) persist(pid)
         result
     }
 
+    /**
+     * Details for a title the TV opened (Full mode's details screen). The title is read without its
+     * address (ADR-038); its source is asked only for the User-Agent the provider accepted, and only
+     * when the provider is asked.
+     */
     suspend fun details(pid: String, type: CatalogType, itemId: String, early: suspend (FilmMeta) -> Unit = {}): FilmMeta? {
-        // Read with its headers: the provider's details call goes out under the name the provider accepted.
-        val item = catalogs.item(pid, type, itemId) ?: return cached(pid, type, itemId)
-        return details(pid, item, early = early)
+        val item = catalogs.listing(pid, type, itemId) ?: return cached(pid, type, itemId)
+        return details(pid, item, early = early, agent = { catalogs.userAgent(pid, type, itemId) })
     }
 
     /** Where a title's official rating sits on the household country's scale (0 = youngest audience). */
@@ -165,6 +188,7 @@ class MetadataService(
 
     suspend fun forget(pid: String) {
         cache.remove(pid)
+        answered.keys.removeIf { it.startsWith("$pid|") }
         withContext(Dispatchers.IO) { file(pid).delete() }
     }
 
@@ -196,5 +220,7 @@ class MetadataService(
     private companion object {
         const val DAY_MS = 24 * 60 * 60_000L
         const val MAX_AGE_MS = 30 * DAY_MS
+        /** Titles whose TMDB call was called off, kept at most. */
+        const val ANSWERED_MAX = 64
     }
 }

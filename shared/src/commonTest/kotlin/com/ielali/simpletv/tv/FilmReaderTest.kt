@@ -78,31 +78,35 @@ class FilmReaderTest {
 
     @Test fun `a film is shown and one in a hidden category is not until the PIN shows them`() = runTest {
         load()
-        assertTrue(reader.shown(film("f1")))
-        assertFalse(reader.shown(film("f2")))
+        assertEquals(FilmShown.YES, reader.shown(film("f1")))
+        assertEquals(FilmShown.NO, reader.shown(film("f2")))
+        assertFalse(reader.hiddenShown())
         assertNull(reader.held(film("f2")))
         assertNull(reader.source(film("f2")))
         revealed = true
-        assertTrue(reader.shown(film("f2")))
+        // Shown only while the PIN shows hidden categories; a film in a shown one owes it nothing.
+        assertEquals(FilmShown.WITH_PIN, reader.shown(film("f2")))
+        assertEquals(FilmShown.YES, reader.shown(film("f1")))
+        assertTrue(reader.hiddenShown())
         assertNotNull(reader.source(film("f2")))
     }
 
     @Test fun `a film that left the catalog or whose subscription has gone is not shown`() = runTest {
         load()
-        assertFalse(reader.shown(film("f9")))
+        assertEquals(FilmShown.NO, reader.shown(film("f9")))
         assertNull(reader.source(film("f9")))
         // A live channel is no film, whatever its id.
-        assertFalse(reader.shown(film("c1")))
+        assertEquals(FilmShown.NO, reader.shown(film("c1")))
         assertNull(reader.source(film("c1")))
         providers = providers.drop(1)
-        assertFalse(reader.shown(film("f1")))
+        assertEquals(FilmShown.NO, reader.shown(film("f1")))
         assertNull(reader.source(film("f1")))
     }
 
     @Test fun `a film listed again in a shown category opens though its first listing is hidden`() = runTest {
         load()
         // Its poster is on the Thrillers row: it opens, with that listing's facts and address.
-        assertTrue(reader.shown(film("f4")))
+        assertEquals(FilmShown.YES, reader.shown(film("f4")))
         assertEquals(2001, reader.held(film("f4"))?.year)
         fetched = FilmMeta("f4", CatalogType.FILM, plot = "Fetched.")
         assertEquals(2001, reader.fetch(film("f4"))?.year)
@@ -246,9 +250,25 @@ class FilmReaderTest {
         assertNull(reader.source(film("m3", "p2")))
     }
 
+    @Test fun `a film listed in a shown and a hidden category does not hang on the PIN`() = runTest {
+        load()
+        revealed = true
+        // f4: first listed in a hidden category, again in a shown one.
+        assertEquals(FilmShown.YES, reader.shown(film("f4")))
+    }
+
+    @Test fun `the name the provider accepted is read without the films address`() = runTest {
+        load()
+        assertEquals(mapOf("User-Agent" to "Harbour/1"), store.headers("p1", CatalogType.FILM, "f1"))
+        // A title with no headers of its own, and one that is not there.
+        assertEquals(emptyMap(), store.headers("p1", CatalogType.FILM, "f2"))
+        assertEquals(emptyMap(), store.headers("p1", CatalogType.FILM, "f9"))
+        assertEquals(emptyMap(), store.headers("p1", CatalogType.SERIES, "f1"))
+    }
+
     @Test fun `a YouTube link in a playlist is never played as a film`() = runTest {
         load()
-        assertTrue(reader.shown(film("m2", "p2")))
+        assertEquals(FilmShown.YES, reader.shown(film("m2", "p2")))
         assertNull(reader.source(film("m2", "p2")))
     }
 

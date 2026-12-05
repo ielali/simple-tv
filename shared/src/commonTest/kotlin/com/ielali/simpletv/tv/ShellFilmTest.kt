@@ -57,10 +57,13 @@ class ShellFilmTest {
         var hold = false
         var holdShown = false
         val waiting = mutableListOf<Continuation<Unit>>()
-        override suspend fun shown(film: LibraryItem): Boolean {
+        var byPin = false
+        var hiddenShown = false
+        override suspend fun shown(film: LibraryItem): FilmShown {
             if (holdShown) suspendCoroutine<Unit> { waiting += it }
-            return shown
+            return if (!shown) FilmShown.NO else if (byPin) FilmShown.WITH_PIN else FilmShown.YES
         }
+        override fun hiddenShown() = hiddenShown
         override suspend fun held(film: LibraryItem): FilmInfo? = null
         override suspend fun fetch(film: LibraryItem, early: suspend (FilmInfo) -> Unit): FilmInfo? {
             // Not cancellable, as a network call that has left is not.

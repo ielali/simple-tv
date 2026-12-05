@@ -29,10 +29,23 @@ data class FilmInfo(
     val adult: Boolean = false,
 )
 
+/** Whether the TV may show a film now (F4). */
+enum class FilmShown {
+    /** It left the catalog, or every category that lists it is hidden. */
+    NO,
+    /** A category the TV shows lists it. */
+    YES,
+    /** Only hidden categories list it, and the PIN is showing them: it goes when they hide again. */
+    WITH_PIN,
+}
+
 /** What the details screen reads; the app answers from the cache database and `MetadataService`. */
 interface FilmDetailsData {
     /** Whether the TV may show [film] now: it is still in the catalog and its category is not hidden (F4). */
-    suspend fun shown(film: LibraryItem): Boolean
+    suspend fun shown(film: LibraryItem): FilmShown
+
+    /** The PIN is showing hidden categories now. Asked without a read, the moment it may have changed. */
+    fun hiddenShown(): Boolean
 
     /** What the TV already holds about [film]; asks nobody. */
     suspend fun held(film: LibraryItem): FilmInfo?
@@ -83,8 +96,12 @@ data class FilmDetailsResult(val handled: Boolean, val play: LibraryItem? = null
  * - Nothing of a film shows until the TV has checked it may show it now (F4): a poster or result left
  *   on screen from before its category was hidden opens nothing. The check reads the TV's own
  *   database and asks nobody; one that fails counts as no.
- * - Then the catalog's facts show at once. What the TV already holds comes next, then the provider's
- *   details, then TMDB's. Play never waits for any of it, and a call that fails leaves the facts and Play.
+ * - Then the catalog's facts show, with what the TV already holds about the film: that is read first
+ *   too, since it may hold TMDB's adult mark, and a marked title never offers Play for a moment (Q8).
+ *   The provider's details come next, then TMDB's. Play never waits for a call, and a call that fails
+ *   leaves the facts and Play.
+ * - What the PIN alone lets the TV show or play goes the moment hidden categories hide again
+ *   ([recheck]): no read of the database is waited for, since Telly may be back in front before it answers.
  * - Focus is on Play, the only button until resume comes (slice 3). OK plays; BACK returns to the
  *   poster or the search result the film was opened from.
  * - A title TMDB marks adult has no Play while such titles are not played (Q8).
@@ -114,10 +131,13 @@ class FilmDetailsController(
     private var gen = 0
     /** Counts the rechecks of the open film: an earlier one's answer is dropped. */
     private var checks = 0
-    /** Counts the times details landed, so a recheck can tell that newer ones came while it read. */
-    private var landings = 0
+    /** The open film is shown only because the PIN is showing hidden categories. */
+    private var byPin = false
     private var openJob: Job? = null
     private var checkJob: Job? = null
+
+    /** What a read gave; without one, the read failed. A read may rightly give null. */
+    private class Got<T>(val value: T)
 
     fun open(film: LibraryItem) {
         close()
@@ -126,15 +146,20 @@ class FilmDetailsController(
         openJob = scope.launch {
             val shown = allowed(film)
             if (token != gen) return@launch
+            // What the TV holds is read before anything of the film shows: it may hold TMDB's adult mark (Q8).
+            val held = if (shown == FilmShown.NO) null else quietly { Got(data.held(film)) }
+            if (token != gen) return@launch
             pending = null
-            if (!shown) {
+            // A read that failed opens nothing. Nor does a film only the PIN showed, when its reveal
+            // ended while the TV read: word of that may still be on its way here.
+            if (held == null || (shown == FilmShown.WITH_PIN && !data.hiddenShown())) {
                 gone()
                 return@launch
             }
-            _state.value = FilmDetails(film)
-            val held = quietly { data.held(film) }
-            if (token != gen) return@launch
-            land(held, loading = true)
+            byPin = shown == FilmShown.WITH_PIN
+            val lock = held.value?.adult == true && data.adultLocked()
+            _state.value = FilmDetails(film, held.value, loading = true, locked = lock)
+            if (lock) locked()
             // A call that fails leaves what is on screen, and Play.
             val fetched = quietly { data.fetch(film) { part -> if (token == gen) landPart(part) } }
             if (token != gen) return@launch
@@ -146,41 +171,56 @@ class FilmDetailsController(
         gen++
         openJob?.cancel(); checkJob?.cancel()
         pending = null
+        byPin = false
         _state.value = null
     }
 
     /**
      * What the TV may show or play has changed (the PIN's reveal began or ended, the page hid a
      * category, a catalog came): the open film is checked again, and closes if it may not be shown.
-     * A details call in flight is left to finish: one opening asks the provider once (ADR-018).
+     *
+     * What the PIN alone allowed ends here and now, before any read: a film from a hidden category
+     * closes and an adult title loses Play, and [gone] and [locked] stop a player already started.
+     * The rest is read again. A details call in flight is left to finish: one opening asks the
+     * provider once (ADR-018).
      */
     fun recheck() {
         // Still being checked, under the rule as it was: checked again from the start. Nothing has been asked yet.
         pending?.let { open(it); return }
         val film = _state.value?.film ?: return
+        if (byPin && !data.hiddenShown()) {
+            close()
+            gone()
+            return
+        }
+        relock()
         val token = gen
         val check = ++checks
         checkJob?.cancel()
         checkJob = scope.launch {
             val shown = allowed(film)
             if (token != gen || check != checks) return@launch
-            if (!shown) {
+            if (shown == FilmShown.NO || (shown == FilmShown.WITH_PIN && !data.hiddenShown())) {
                 close()
                 gone()
                 return@launch
             }
-            val seen = landings
+            byPin = shown == FilmShown.WITH_PIN
+            // Details still on their way are newer than anything the TV holds: the provider's may be
+            // on screen and not kept yet. They are judged by the rule as it is when they land.
+            if (_state.value?.loading != false) {
+                relock()
+                return@launch
+            }
             val held = quietly { data.held(film) }
             if (token != gen || check != checks) return@launch
-            // Details that landed while this read was out are newer than it, and were judged by the new rule.
-            if (seen != landings) return@launch
             val s = _state.value ?: return@launch
-            land(held ?: s.info, loading = s.loading)
+            land(held ?: s.info, loading = false)
         }
     }
 
     /** Whether the TV may show [film]. A check that fails says no: nothing is shown on a guess (F4). */
-    private suspend fun allowed(film: LibraryItem): Boolean = quietly { data.shown(film) } ?: false
+    private suspend fun allowed(film: LibraryItem): FilmShown = quietly { data.shown(film) } ?: FilmShown.NO
 
     /** [block]'s answer, or null when it failed; a coroutine that was cancelled stops here. */
     private suspend fun <T> quietly(block: suspend () -> T): T? = try {
@@ -201,10 +241,15 @@ class FilmDetailsController(
 
     private fun land(info: FilmInfo?, loading: Boolean) {
         val s = _state.value ?: return
-        landings++
         val lock = info?.adult == true && data.adultLocked()
         _state.value = s.copy(info = info, loading = loading, locked = lock)
         if (lock && !s.locked) locked()
+    }
+
+    /** Whether the film on screen may be played, by the rule as it is now. */
+    private fun relock() {
+        val s = _state.value ?: return
+        land(s.info, s.loading)
     }
 
     fun onKey(key: RemoteKey?, repeat: Boolean = false): FilmDetailsResult {

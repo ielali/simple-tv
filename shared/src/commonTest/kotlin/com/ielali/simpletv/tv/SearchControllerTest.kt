@@ -1,6 +1,7 @@
 package com.ielali.simpletv.tv
 
 import com.ielali.simpletv.data.CatalogType
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -20,6 +21,9 @@ class SearchControllerTest {
         var hidden: Set<String> = emptySet()
         var revealed = false
         var failing = false
+        /** Pages from [gateFrom] on wait here for the database, and can be called off while they wait. */
+        var gate: CompletableDeferred<Unit>? = null
+        var gateFrom = 0
 
         private fun matches(q: String) = items.filter { h ->
             q.lowercase().split(' ').filter { it.isNotEmpty() }.all { it in h.name.lowercase() } && (revealed || h.name !in hidden)
@@ -33,6 +37,7 @@ class SearchControllerTest {
         override suspend fun find(query: String, type: CatalogType?, offset: Int, limit: Int): SearchPage {
             if (failing) error("db")
             asked += Triple(query, type, offset)
+            if (offset >= gateFrom) gate?.await()
             val all = matches(query).filter { type == null || it.type == type }
             return SearchPage(all.size, all.drop(offset).take(limit))
         }
@@ -319,6 +324,60 @@ class SearchControllerTest {
         s.onKey(RemoteKey.RIGHT, false)
         runCurrent()
         assertEquals(SearchArea.FILTERS, s.state.value.area)
+        assertEquals(0, s.state.value.result)
+        assertEquals(50, s.state.value.results.size)
+    }
+
+    @Test fun `a read on that is called off shows nothing of what it had read`() = runTest {
+        val data = Data(items)
+        val (s, _) = searched("orbit", data)
+        s.returnTo(items.last().key); runCurrent()
+        // The results are read again, and the read on to the focused result waits on the database.
+        data.gate = CompletableDeferred(); data.gateFrom = 50
+        s.refresh(); runCurrent()
+        assertEquals(50, data.asked.last().third)
+        // Hidden categories hide again meanwhile, every Orbit with them: that read is called off,
+        // and the new one waits on the database in its turn.
+        data.hidden = items.map { it.name }.filter { it.startsWith("Orbit") }.toSet()
+        data.gateFrom = 0
+        s.refresh(); runCurrent()
+        // The first page the old read had in hand is of rows now hidden (F4).
+        assertTrue(s.state.value.results.isEmpty())
+        assertEquals(SearchPhase.SEARCHING, s.state.value.phase)
+        data.gate!!.complete(Unit); runCurrent()
+        assertTrue(s.state.value.results.isEmpty())
+        assertEquals(0, s.state.value.total)
+    }
+
+    @Test fun `focus returns to the film and not to a channel with the same id`() = runTest {
+        // One subscription numbers a channel and a film alike: their keys are the same.
+        val twins = listOf(
+            SearchHit("item:p:9", CatalogType.LIVE, "Twin Peak", providerId = "p", itemId = "9"),
+            SearchHit("item:p:9", CatalogType.FILM, "Twin Peak", providerId = "p", itemId = "9"),
+        )
+        val (s, _) = searched("twin", Data(twins))
+        s.toResults()
+        s.onKey(RemoteKey.DOWN, false)
+        assertEquals(CatalogType.FILM, s.state.value.results[s.state.value.result].type)
+        s.refresh(); runCurrent()
+        assertEquals(SearchArea.RESULTS, s.state.value.area)
+        assertEquals(1, s.state.value.result)
+        assertEquals(CatalogType.FILM, s.state.value.results[s.state.value.result].type)
+    }
+
+    @Test fun `a touch on a key while the results are read again gives up the old place`() = runTest {
+        val data = Data(items)
+        val (s, _) = searched("orbit", data)
+        s.toResults()
+        repeat(3) { s.onKey(RemoteKey.DOWN, false) }
+        data.gate = CompletableDeferred()
+        s.refresh(); runCurrent()
+        // TalkBack activates the key to the digits: it types nothing, and the viewer is on the keys now.
+        val rows = s.state.value.rows
+        val r = rows.indexOfFirst { row -> row.any { it.kind == KeyKind.DIGITS } }
+        s.tapKey(r, rows[r].indexOfFirst { it.kind == KeyKind.DIGITS })
+        data.gate!!.complete(Unit); runCurrent()
+        assertEquals(SearchArea.KEYS, s.state.value.area)
         assertEquals(0, s.state.value.result)
         assertEquals(50, s.state.value.results.size)
     }

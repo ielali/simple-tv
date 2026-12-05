@@ -205,8 +205,9 @@ class MainActivity : ComponentActivity() {
         // shows in its window, and only while one of them is on screen: nothing plays unseen behind a
         // film's details, Sources, Categories or another tab. Nor behind another app or in standby
         // (ADR-028): reading what to play takes a moment, and HOME may come in it. A film or channel
-        // asked for just before then starts when Telly is in front again (withResumed), unless
-        // something else has been asked for first; stopping never waits.
+        // asked for just before then starts when Telly is in front again, read anew if Telly was
+        // away meanwhile (startInFront), unless something else has been asked for first; stopping
+        // never waits.
         lifecycleScope.launch {
             val titles = combine(
                 shellVm.film.state.map { p -> p?.let { FilmPlay(it.film, it.session, it.startMs) } }.distinctUntilChanged { a, b -> a?.key == b?.key },
@@ -225,31 +226,40 @@ class MainActivity : ComponentActivity() {
                 if (play is FilmPlay) {
                     shellVm.unplayable.value = null
                     // The film's address is built here, now that Play was pressed, and goes to the engine only.
-                    val playable = try {
-                        shellVm.playable(play.film)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        null
-                    }
-                    if (playable == null) {
-                        shellVm.film.cannotPlay(play.film.playKey)
-                        vm.fullPlay(null)
-                    } else {
-                        withResumed { vm.fullPlayFilm(playable, play.startMs, play.session) }
+                    startInFront({
+                        try {
+                            shellVm.playable(play.film)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }) { playable ->
+                        if (playable == null) {
+                            shellVm.film.cannotPlay(play.film.playKey)
+                            vm.fullPlay(null)
+                        } else {
+                            vm.fullPlayFilm(playable, play.startMs, play.session)
+                        }
                     }
                     return@collectLatest
                 }
                 val ch = (play as? LivePlay)?.channel
                 shellVm.touchGuide(ch)
-                val playable = ch?.let { shellVm.catalog.playable(it) }
-                shellVm.unplayable.value = ch?.key?.takeIf { playable == null }
-                if (ch != null && (playable == null || playable.type != SourceType.STREAM)) {
-                    shellVm.live.player.cannotPlay(ch.key, elsewhere = playable != null)
-                } else if (ch != null) {
-                    shellVm.live.player.canPlay(ch.key)
+                if (ch == null) {
+                    shellVm.unplayable.value = null
+                    vm.fullPlay(null)
+                    return@collectLatest
                 }
-                if (playable != null && playable.type == SourceType.STREAM) withResumed { vm.fullPlay(playable) } else vm.fullPlay(playable)
+                startInFront({ shellVm.catalog.playable(ch) }) { playable ->
+                    shellVm.unplayable.value = ch.key.takeIf { playable == null }
+                    if (playable == null || playable.type != SourceType.STREAM) {
+                        shellVm.live.player.cannotPlay(ch.key, elsewhere = playable != null)
+                    } else {
+                        shellVm.live.player.canPlay(ch.key)
+                    }
+                    vm.fullPlay(playable)
+                }
             }
         }
         // Full screen's Loading, playing and No signal follow the engine, for the channel or film it is on.
@@ -406,8 +416,34 @@ class MainActivity : ComponentActivity() {
         // Standby, or another app in front: a live channel gives up its stream until Telly is back.
         vm.engine.onScreenGone()
         // Telly closed, or another app in front: hidden categories hide again (ADR-036), the pad goes.
-        if (!isChangingConfigurations) { app().reveal.hide(); shellVm.pad.close() }
+        if (!isChangingConfigurations) {
+            app().reveal.hide(); shellVm.pad.close()
+            // What only the PIN showed ends here, not when word of it gets round: Telly may be back in
+            // front before a read of the database answers. A film from a hidden category closes, an
+            // adult title loses Play, and the engine lets go of such a film (F4).
+            shellVm.details.recheck()
+            if (shellVm.film.state.value == null) vm.fullFilmClosed()
+        }
+        stops++
         super.onStop()
+    }
+
+    /** Counts the times Telly left the screen. */
+    private var stops = 0
+
+    /**
+     * Reads what to play and starts it, only while Telly is in front (nothing starts unseen, ADR-028)
+     * and only with what was read since Telly last left the screen: a read Telly left during is made
+     * again once it is back, under the rules as they are then, so what the PIN allowed is not played
+     * after hidden categories have hidden again (F4, ADR-036). A read made before Telly was first in
+     * front stands.
+     */
+    private suspend fun <T> startInFront(read: suspend () -> T, start: (T) -> Unit) {
+        while (true) {
+            val before = stops
+            val got = read()
+            if (withResumed { (before == stops).also { fresh -> if (fresh) start(got) } }) return
+        }
     }
 
     override fun onResume() {

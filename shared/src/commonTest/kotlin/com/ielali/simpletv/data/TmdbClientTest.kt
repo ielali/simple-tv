@@ -54,8 +54,10 @@ class TmdbClientTest {
     @Test
     fun `a record fetched again keeps the adult mark of the one it replaces`() {
         assertTrue(again.replacing(marked).adult)
-        // Everything else is the new record's.
-        assertEquals(again.copy(adult = true), again.replacing(marked))
+        // With the mark comes the TMDB title that set it; everything else is the new record's.
+        assertEquals(again.copy(adult = true, tmdbId = 1234, matched = "title"), again.replacing(marked))
+        // A TMDB id the provider gives now is the provider's word on which title this is.
+        assertEquals(again.copy(adult = true, tmdbId = 55), again.copy(tmdbId = 55).replacing(marked))
         // Nothing to keep: the new record as it is.
         assertEquals(again, again.replacing(null))
         assertEquals(again, again.replacing(marked.copy(adult = false)))
@@ -72,12 +74,32 @@ class TmdbClientTest {
 
     @Test
     fun `an adult mark stays when TMDB is busy or refuses the key or finds no such title`() = runTest {
-        for (code in listOf(429, 401, 500)) {
+        for (code in listOf(429, 401, 500, 404)) {
             val refusing = TmdbClient(TextFetcher { _, _ -> HttpResult(code, "{}") })
             assertTrue(refusing.enrich(again.replacing(marked), "Harvey", "eyJkey", 90L).adult, "HTTP $code")
         }
-        val none = TmdbClient(TextFetcher { _, _ -> HttpResult(200, """{"results":[]}""") })
-        assertTrue(none.enrich(again.replacing(marked), "Harvey", "eyJkey", 90L).adult)
+    }
+
+    @Test
+    fun `another film of the same name does not take the adult mark off`() = runTest {
+        // Searched by name today, TMDB would find a family film called Harvey first.
+        val seen = mutableListOf<String>()
+        val tmdb = TmdbClient(TextFetcher { url, _ ->
+            seen += url
+            when {
+                url.contains("/search/movie") -> HttpResult(200, """{"results":[{"id":999,"title":"Harvey","release_date":"1950-01-01"}]}""")
+                url.contains("/movie/999") -> HttpResult(200, movieJson)
+                url.contains("/movie/1234") -> HttpResult(200, movieJson.replace("\"adult\":false", "\"adult\":true"))
+                else -> HttpResult(404, "{}")
+            }
+        })
+        val m = tmdb.enrich(again.replacing(marked), "Harvey (1950)", "eyJkey", 90L)
+        // TMDB is asked about the title that was marked, by its id, and still marks it.
+        assertTrue(m.adult)
+        assertEquals(1234L, m.tmdbId)
+        assertEquals("title", m.matched)
+        assertTrue(seen.none { it.contains("/search/") })
+        assertTrue(seen.any { it.contains("/movie/1234") })
     }
 
     @Test

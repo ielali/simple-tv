@@ -292,6 +292,36 @@ class FilmPlayerControllerTest {
         assertNull(r.s.target)
     }
 
+    @Test fun `a held arrow still waits for its last repeat when the signal goes`() = runTest {
+        val r = playing(at = 0L)
+        r.c.onKey(RemoteKey.RIGHT)
+        advanceTimeBy(100)
+        r.c.onStream(key, PlaybackState.ERROR)
+        assertEquals(FilmStage.NO_SIGNAL, r.s.stage)
+        // The arrow is still down: its repeats take no step without a picture, and the jump waits for them.
+        repeat(5) {
+            advanceTimeBy(150)
+            r.c.onKey(RemoteKey.RIGHT, repeat = true)
+            assertTrue(r.seeks.isEmpty())
+        }
+        assertEquals(10_000L, r.s.target)
+        assertFalse(r.s.banner)
+        advanceTimeBy(FilmPlayerController.SKIP_SETTLE_MS - 1)
+        assertTrue(r.seeks.isEmpty())
+        advanceTimeBy(2)
+        assertEquals(listOf(10_000L), r.seeks)
+    }
+
+    @Test fun `an arrow with no picture and no skip on its way does nothing`() = runTest {
+        val r = playing(at = 0L)
+        r.c.onStream(key, PlaybackState.ERROR)
+        r.c.onKey(RemoteKey.RIGHT)
+        r.c.onKey(RemoteKey.RIGHT, repeat = true)
+        advanceTimeBy(FilmPlayerController.SKIP_SETTLE_MS + 1)
+        assertTrue(r.seeks.isEmpty())
+        assertNull(r.s.target)
+    }
+
     @Test fun `a repeat with no skip on its way starts none`() = runTest {
         val r = playing(at = 0L)
         r.c.onKey(RemoteKey.RIGHT)

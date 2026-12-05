@@ -38,8 +38,11 @@ object CatalogRows {
         headers = item.headers.takeIf { it.isNotEmpty() }?.let { json.encodeToString(headersSerializer, it) },
     )
 
-    fun headers(source: ItemSourceRow?): Map<String, String> =
-        source?.headers?.let { runCatching { json.decodeFromString(headersSerializer, it) }.getOrNull() }.orEmpty()
+    fun headers(source: ItemSourceRow?): Map<String, String> = headers(source?.headers)
+
+    /** The headers of a source as the database keeps them. */
+    fun headers(stored: String?): Map<String, String> =
+        stored?.let { runCatching { json.decodeFromString(headersSerializer, it) }.getOrNull() }.orEmpty()
 
     fun episode(provider: String, series: String, position: Int, e: Episode) =
         EpisodeRow(provider, series, position, e.id, e.season, e.episode, e.title, e.ext, e.minutes)

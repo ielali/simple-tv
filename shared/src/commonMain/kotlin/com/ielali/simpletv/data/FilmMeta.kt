@@ -48,8 +48,16 @@ data class FilmMeta(
      * TMDB answers about that title again ([withTmdb]): a refresh that cannot reach TMDB, that TMDB
      * refuses, or that runs with the key gone would otherwise hand an adult title back to the screen
      * and to film channels (plan Q8, "never play adult titles").
+     *
+     * "That title" is the TMDB entry that set the mark: it comes along too when the provider names
+     * none of its own, so TMDB is asked about it by its id. Searched by name again, TMDB could match
+     * another film of that name, whose answer would take the mark off this one.
      */
-    fun replacing(before: FilmMeta?): FilmMeta = if (before?.adult == true && !adult) copy(adult = true) else this
+    fun replacing(before: FilmMeta?): FilmMeta = when {
+        before?.adult != true || adult -> this
+        tmdbId != null -> copy(adult = true)
+        else -> copy(adult = true, tmdbId = before.tmdbId, matched = before.matched)
+    }
 
     /** TMDB's details win where it has them; the provider's fill the gaps. */
     fun withTmdb(d: TmdbApi.Details, id: Long, how: String, now: Long) = copy(

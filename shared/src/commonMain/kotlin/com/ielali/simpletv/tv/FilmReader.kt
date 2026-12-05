@@ -58,7 +58,18 @@ class FilmReader(
         return store.listings(film.providerId, CatalogType.FILM, film.itemId).firstOrNull { !concealed(film.providerId, it.group.orEmpty()) }
     }
 
-    override suspend fun shown(film: LibraryItem): Boolean = listing(film) != null
+    override suspend fun shown(film: LibraryItem): FilmShown {
+        if (provider(film.providerId) == null) return FilmShown.NO
+        val groups = store.listings(film.providerId, CatalogType.FILM, film.itemId).map { it.group.orEmpty() }
+        return when {
+            groups.isEmpty() -> FilmShown.NO
+            groups.any { !CategoryVisibility.hidden(choices(), film.providerId, CatalogType.FILM, it) } -> FilmShown.YES
+            revealed() -> FilmShown.WITH_PIN
+            else -> FilmShown.NO
+        }
+    }
+
+    override fun hiddenShown(): Boolean = revealed()
 
     override suspend fun held(film: LibraryItem): FilmInfo? =
         listing(film)?.let { info(it, cached(film.providerId, CatalogType.FILM, film.itemId)) }

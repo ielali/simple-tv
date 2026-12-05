@@ -367,13 +367,30 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             previewedId = null
             playing.value = ch.id
             filmSession = session
+            fullFilm = ch.id
             engine.play(ch, ch.url, ch.headers, startMs, live = false)
             _fullPlaying.value = ch.id
         }
     }
 
+    /**
+     * The film's player has closed while Telly leaves the screen: the engine lets go of the film here
+     * and now. The screen's own word to stop comes a moment later, and Telly may be back in front
+     * before it: a film only the PIN allowed must not carry on then (F4).
+     */
+    fun fullFilmClosed() {
+        if (simpleMode() || fullFilm == null || playing.value != fullFilm) return
+        fullFilm = null
+        playing.value = null
+        engine.stop()
+        _fullPlaying.value = null
+    }
+
     /** Which opening of a film Full mode's engine is on (see [fullPlayFilm]). */
     private var filmSession: Int? = null
+
+    /** The film Full mode's engine was last given, by its key; null once it has let go of it here. */
+    private var fullFilm: String? = null
 
     /** The film player's pause and carry on. A paused film stays paused when the TV comes back from standby. */
     fun fullPause(pause: Boolean) {

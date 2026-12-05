@@ -117,7 +117,12 @@ class SearchController(
      * The result focus was on when the results were read again ([refresh]), and its row on screen:
      * focus returns to it when it is still among them. Any key in Search gives the place up.
      */
-    private var keep: Pair<String, Int>? = null
+    private var keep: Kept? = null
+
+    /** A result by its key and type (a live channel and a film can share a key), and the row it was on. */
+    private data class Kept(val key: String, val type: CatalogType, val row: Int) {
+        fun isAt(hit: SearchHit) = hit.key == key && hit.type == type
+    }
 
     /** Focus comes down from the tab row: on the first key, the grid in the TV's language when nothing is typed. */
     fun enter(rtl: Boolean) {
@@ -149,7 +154,7 @@ class SearchController(
         val s = _state.value
         if (s.phase == SearchPhase.SHORT) return
         // A second refresh before the first has landed keeps the first one's place.
-        val place = s.results.getOrNull(s.result)?.takeIf { s.area == SearchArea.RESULTS }?.let { it.key to (s.result - s.firstResult) } ?: keep
+        val place = s.results.getOrNull(s.result)?.takeIf { s.area == SearchArea.RESULTS }?.let { Kept(it.key, it.type, s.result - s.firstResult) } ?: keep
         _state.update {
             it.copy(results = emptyList(), counts = emptyMap(), total = 0, result = 0, firstResult = 0, area = if (it.area == SearchArea.RESULTS) SearchArea.FILTERS else it.area)
         }
@@ -224,6 +229,7 @@ class SearchController(
     /** A touch (or TalkBack's activate) on the grid's key [key] of row [row]: focus it and press it. */
     fun tapKey(row: Int, key: Int) {
         val k = _state.value.rows.getOrNull(row)?.getOrNull(key) ?: return
+        keep = null
         _state.update { it.copy(area = SearchArea.KEYS, row = row, key = key) }
         column = SearchKeys.startColumn(_state.value.rows[row], key)
         press(k)
@@ -387,7 +393,7 @@ class SearchController(
     }
 
     /** Searches what is typed after the pause (or at once); under [MIN_LETTERS] letters clears the results. */
-    private fun search(immediately: Boolean, place: Pair<String, Int>? = null) {
+    private fun search(immediately: Boolean, place: Kept? = null) {
         searchJob?.cancel(); pageJob?.cancel()
         // New words or another filter: the old place means nothing. Only [refresh] brings one.
         keep = place
@@ -409,13 +415,15 @@ class SearchController(
             val place = keep
             while (found != null && place != null && keep == place) {
                 val page = found.second
-                if (page.items.any { it.key == place.first } || page.items.size >= page.total || page.items.size >= RETURN_LIMIT) break
-                val more = runCatching { data.find(q, type, page.items.size, PAGE) }.getOrNull() ?: break
+                if (page.items.any(place::isAt) || page.items.size >= page.total || page.items.size >= RETURN_LIMIT) break
+                val more = runCatching { data.find(q, type, page.items.size, PAGE) }.getOrNull()
+                // Before anything else: a read that was called off (a newer search, the rows hidden
+                // again) fails like any other, and what it had read must not reach the screen.
                 if (gen != generation) return@launch
-                if (more.items.isEmpty()) break
+                if (more == null || more.items.isEmpty()) break
                 found = found.first to SearchPage(more.total, page.items + more.items)
             }
-            val at = if (place != null && keep == place) found?.second?.items?.indexOfFirst { it.key == place.first } ?: -1 else -1
+            val at = if (place != null && keep == place) found?.second?.items?.indexOfFirst(place::isAt) ?: -1 else -1
             if (keep == place) keep = null
             _state.update { s ->
                 if (found == null) return@update s.copy(phase = SearchPhase.FAILED, results = emptyList(), total = 0, result = 0, firstResult = 0, area = if (s.area == SearchArea.RESULTS) SearchArea.KEYS else s.area)
@@ -423,7 +431,7 @@ class SearchController(
                 s.copy(
                     phase = SearchPhase.DONE, counts = counts, total = page.total, results = page.items,
                     result = at.coerceAtLeast(0),
-                    firstResult = if (at >= 0) (at - (place?.second ?: 0)).coerceAtLeast(0) else 0,
+                    firstResult = if (at >= 0) (at - (place?.row ?: 0)).coerceAtLeast(0) else 0,
                     area = when {
                         at >= 0 -> SearchArea.RESULTS
                         s.area == SearchArea.RESULTS && page.items.isEmpty() -> SearchArea.FILTERS

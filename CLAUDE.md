@@ -122,7 +122,8 @@ shared/                   Kotlin Multiplatform core for Android, iOS and tvOS (A
                           from the cache database, hidden categories left out),
                           tv/FilmDetailsController (a film's details: nothing until the TV has
                           checked it may show the film, then the catalog's facts, the rest as it
-                          comes, Play), tv/FilmPlayerController (the film player: Loading, Paused,
+                          comes, Play; what only the PIN showed goes the moment hidden categories
+                          hide again), tv/FilmPlayerController (the film player: Loading, Paused,
                           No signal, skips) and FilmReader (a film's details and, at Play only, its
                           address; hidden and adult titles left out),
                           data/ChannelName (provider tags and quality out of names, as chips).

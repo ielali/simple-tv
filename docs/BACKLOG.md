@@ -215,12 +215,17 @@ the handover's open questions for it (section 8) and records them in ADR-036.
   again on every look (ADR-018). Older than M5; Full mode's details screen makes it visible (found
   while building M5 slice 2).
 - The provider's details call goes out under the name the provider accepted (its User-Agent), which
-  the cache database keeps beside each title's address (`item_source`). `MetadataService.details`
-  therefore reads the title with its address to ask for details, for Full mode's details screen as
-  for the page's and for film channels' rating checks, though ADR-038 keeps that table for playback
-  and adding channels. Nothing of the address leaves that call. Read the headers alone, or keep the
-  accepted name with the subscription (M5 slice 2's review; the details screen's own reads take no
-  address).
+  the cache database keeps beside each title's address (`item_source`). Full mode's details screen
+  reads that name alone (`CatalogStore.headers`). The page's details and film channels' rating
+  checks still read the title with its address to ask, though ADR-038 keeps that table for playback
+  and adding channels; nothing of the address leaves that call. Read the headers alone there too,
+  or keep the accepted name with the subscription (M5 slice 2's review).
+- What the TV keeps about a title is filed under its subscription and the provider's own id for it:
+  details and TMDB's adult mark (`MetadataService`), film channels' places, and from M5 slice 3 the
+  place a film was left at. A subscription edited to point at another server keeps its id, and the
+  new server's ids name other titles: an old plot, rating or adult mark can show on a film it was
+  never about until its 30 days are up. Forget what is kept by title when a subscription's address
+  changes (as `forget` does when it is deleted). Older than M5 (found in M5 slice 2's review).
 - Names Telly makes up when a provider gives none ("Film 42", "Category 9") are stored in English,
   so an Arabic TV shows them in English: in film channels, on the page and in Full mode alike. Keep
   the name empty and say it where it is drawn (found in the M5 slice 1 review).

@@ -30,6 +30,10 @@ class FilmDetailsControllerTest {
 
     private class Fake : FilmDetailsData {
         var shown = true
+        /** Shown only because the PIN is showing hidden categories. */
+        var byPin = false
+        var hiddenShown = false
+        var failHeld = false
         var held: FilmInfo? = null
         var fetched: FilmInfo? = null
         var fail = false
@@ -45,15 +49,17 @@ class FilmDetailsControllerTest {
         val waiting = mutableListOf<Continuation<Unit>>()
         var fetches = 0
 
-        override suspend fun shown(film: LibraryItem): Boolean {
+        override suspend fun shown(film: LibraryItem): FilmShown {
             if (holdShown) suspendCoroutine<Unit> { waiting += it }
             if (failShown) error("the database is closed")
-            return shown
+            return if (!shown) FilmShown.NO else if (byPin) FilmShown.WITH_PIN else FilmShown.YES
         }
         override suspend fun held(film: LibraryItem): FilmInfo? {
             if (holdHeld) suspendCoroutine<Unit> { waiting += it }
+            if (failHeld) error("the database is closed")
             return held
         }
+        override fun hiddenShown() = hiddenShown
         override suspend fun fetch(film: LibraryItem, early: suspend (FilmInfo) -> Unit): FilmInfo? {
             fetches++
             if (!lateEarly) this.early?.let { early(it) }
@@ -69,14 +75,14 @@ class FilmDetailsControllerTest {
     private fun TestScope.controller(data: Fake) = FilmDetailsController(backgroundScope, data)
     private val FilmDetailsController.s get() = state.value!!
 
-    @Test fun `the catalogs facts show before any details are read and Play does not wait`() = runTest {
-        val data = Fake().apply { holdHeld = true; fetched = full }
+    @Test fun `the catalogs facts show before the details call answers and Play does not wait`() = runTest {
+        val data = Fake().apply { hold = true; fetched = full }
         val c = controller(data)
         c.open(film)
         runCurrent()
-        // The TV has checked it may show the film, and read nothing else yet: the title, year, length,
-        // score and poster are the list's.
-        assertEquals(0, data.fetches)
+        // The TV has checked it may show the film and asked for its details, which are still on their
+        // way: the title, year, length, score and poster are the list's.
+        assertEquals(1, data.fetches)
         assertEquals("The Lantern Road", c.s.film.name)
         assertEquals(2024, c.s.year)
         assertEquals(112, c.s.minutes)
@@ -219,24 +225,168 @@ class FilmDetailsControllerTest {
         assertNull(c.state.value)
     }
 
-    @Test fun `what was held does not land over details that came during a recheck`() = runTest {
-        val data = Fake().apply { hold = true; fetched = full }
+    @Test fun `a recheck while TMDB is still answering keeps the providers details`() = runTest {
+        // The provider's plot is on screen and not yet kept on the TV: what the TV holds is the catalog's facts alone.
+        val data = Fake().apply { hold = true; early = FilmInfo(plot = "The provider's plot."); held = FilmInfo(year = 2024); fetched = full }
         val c = controller(data)
         c.open(film)
         runCurrent()
-        // A recheck reads what the TV holds; the details call comes back before that read does.
-        data.holdHeld = true
+        assertEquals("The provider's plot.", c.s.plot)
+        // The rating country changes on the page.
         c.recheck()
         runCurrent()
-        assertEquals(2, data.waiting.size)
-        data.waiting[0].resume(Unit)
-        runCurrent()
-        assertEquals("A courier crosses the desert.", c.s.plot)
-        data.held = FilmInfo(plot = "Held before the call.")
-        data.waiting[1].resume(Unit)
+        assertEquals("The provider's plot.", c.s.plot)
+        assertTrue(c.s.loading)
+        data.waiting.single().resume(Unit)
         runCurrent()
         assertEquals("A courier crosses the desert.", c.s.plot)
         assertFalse(c.s.loading)
+    }
+
+    @Test fun `a recheck once the details are in reads what the TV holds again`() = runTest {
+        val data = Fake().apply { fetched = full }
+        val c = controller(data)
+        c.open(film)
+        runCurrent()
+        assertEquals("PG", c.s.rating)
+        // The rating country changes on the page: the same details, read for the new country.
+        data.held = full.copy(rating = "M")
+        c.recheck()
+        runCurrent()
+        assertEquals("M", c.s.rating)
+        assertFalse(c.s.loading)
+        assertEquals(1, data.fetches)
+    }
+
+    @Test fun `an adult title the TV knows offers no Play at any moment while it opens`() = runTest {
+        val data = Fake().apply { held = FilmInfo(adult = true); holdHeld = true; hold = true }
+        val c = controller(data)
+        c.open(film)
+        runCurrent()
+        // Checked as one the TV may show, and what the TV holds about it is still being read: no
+        // details yet, so no Play to press.
+        assertNull(c.state.value)
+        assertTrue(c.opening)
+        assertNull(c.onKey(RemoteKey.OK).play)
+        assertNull(c.tapPlay())
+        data.waiting.single().resume(Unit)
+        runCurrent()
+        assertTrue(c.s.locked)
+        assertNull(c.onKey(RemoteKey.OK).play)
+    }
+
+    @Test fun `a film whose kept details cannot be read does not open`() = runTest {
+        // Whether it is marked adult is not known: nothing is shown on a guess.
+        val data = Fake().apply { failHeld = true; fetched = full }
+        val c = controller(data)
+        var told = 0
+        c.gone = { told++ }
+        c.open(film)
+        runCurrent()
+        assertNull(c.state.value)
+        assertFalse(c.opening)
+        assertEquals(1, told)
+        assertEquals(0, data.fetches)
+    }
+
+    @Test fun `what only the PIN showed closes the moment hidden categories hide again`() = runTest {
+        val data = Fake().apply { byPin = true; hiddenShown = true; fetched = full }
+        val c = controller(data)
+        var told = 0
+        c.gone = { told++ }
+        c.open(film)
+        runCurrent()
+        assertNotNull(c.state.value)
+        // Telly leaves the screen and the reveal ends. No read is waited for: this one never answers.
+        data.hiddenShown = false
+        data.holdShown = true
+        c.recheck()
+        assertNull(c.state.value)
+        assertEquals(1, told)
+        assertFalse(c.opening)
+    }
+
+    @Test fun `a film only the PIN showed does not open once the reveal has ended`() = runTest {
+        val data = Fake().apply { byPin = true; hiddenShown = true; holdHeld = true; fetched = full }
+        val c = controller(data)
+        var told = 0
+        c.gone = { told++ }
+        c.open(film)
+        runCurrent()
+        // Checked while the PIN showed hidden categories; they hide again before the film is on
+        // screen, and word of that has not reached the details yet.
+        data.hiddenShown = false
+        data.waiting.single().resume(Unit)
+        runCurrent()
+        assertNull(c.state.value)
+        assertFalse(c.opening)
+        assertEquals(1, told)
+        assertEquals(0, data.fetches)
+    }
+
+    @Test fun `a recheck that finds the film only the PINs closes it once the reveal has ended`() = runTest {
+        val data = Fake().apply { hiddenShown = true; fetched = full }
+        val c = controller(data)
+        var told = 0
+        c.gone = { told++ }
+        c.open(film)
+        runCurrent()
+        // The page hides the film's category while the PIN shows hidden ones; the reveal ends
+        // while the TV reads.
+        data.byPin = true
+        data.holdShown = true
+        c.recheck()
+        runCurrent()
+        data.hiddenShown = false
+        data.waiting.single().resume(Unit)
+        runCurrent()
+        assertNull(c.state.value)
+        assertEquals(1, told)
+    }
+
+    @Test fun `a film in a shown category stays open when hidden categories hide again`() = runTest {
+        val data = Fake().apply { hiddenShown = true; fetched = full }
+        val c = controller(data)
+        c.open(film)
+        runCurrent()
+        data.hiddenShown = false
+        c.recheck()
+        assertNotNull(c.state.value)
+        runCurrent()
+        assertEquals("A courier crosses the desert.", c.s.plot)
+    }
+
+    @Test fun `a film the page hides while the PIN shows it closes when the reveal ends`() = runTest {
+        // Open in a shown category; the page then hides that category while hidden ones are shown.
+        val data = Fake().apply { hiddenShown = true; fetched = full }
+        val c = controller(data)
+        c.open(film)
+        runCurrent()
+        data.byPin = true
+        c.recheck()
+        runCurrent()
+        assertNotNull(c.state.value)
+        data.hiddenShown = false
+        data.holdShown = true
+        c.recheck()
+        assertNull(c.state.value)
+    }
+
+    @Test fun `an adult title loses Play the moment the reveal ends`() = runTest {
+        val data = Fake().apply { fetched = full.copy(adult = true); adultLocked = false }
+        val c = controller(data)
+        var told = 0
+        c.locked = { told++ }
+        c.open(film)
+        runCurrent()
+        assertFalse(c.s.locked)
+        // The reveal ends: Play goes at once, and a player already started stops, whatever the reads say later.
+        data.adultLocked = true
+        data.holdShown = true
+        c.recheck()
+        assertTrue(c.s.locked)
+        assertEquals(1, told)
+        assertNull(c.onKey(RemoteKey.OK).play)
     }
 
     @Test fun `the providers details show while TMDBs are on their way`() = runTest {

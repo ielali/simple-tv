@@ -93,6 +93,16 @@ abstract class CatalogDao {
     open suspend fun playable(provider: String, type: CatalogType, id: String): List<CatalogItem> =
         rows(provider, type, id).map { it.toItem(sourceAt(provider, type, it.position)) }
 
+    /**
+     * The headers the first listing of [id] is asked for with, as stored, and nothing else of its
+     * source: the provider's details call goes out under the same name, and has no use for the address.
+     */
+    @Query(
+        "SELECT s.headers FROM catalog_item i JOIN item_source s ON s.provider = i.provider AND s.type = i.type AND s.position = i.position " +
+            "WHERE i.provider = :provider AND i.type = :type AND i.id = :id ORDER BY i.position LIMIT 1",
+    )
+    abstract suspend fun headersOf(provider: String, type: CatalogType, id: String): String?
+
     @Query("SELECT * FROM item_source WHERE provider = :provider AND type = :type AND position = :position")
     protected abstract suspend fun sourceAt(provider: String, type: CatalogType, position: Int): ItemSourceRow?
 

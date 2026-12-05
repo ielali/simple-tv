@@ -160,15 +160,26 @@ class FilmPlayerController(
 
     private fun skip(key: RemoteKey, dir: Int, repeat: Boolean) {
         val p = _state.value ?: return
-        if (p.stage != FilmStage.PLAYING && p.stage != FilmStage.PAUSED) return
+        if (p.stage != FilmStage.PLAYING && p.stage != FilmStage.PAUSED) {
+            // The picture went (No signal) with a skip on its way and the arrow still down: no step
+            // is taken without a picture, but the jump still waits for the last press.
+            p.target?.let(::settle)
+            return
+        }
         val step = stepFor(key, repeat)
         // Never onto the very end: that would close the film under the viewer.
         val last = if (p.durationMs > 0) (p.durationMs - END_GUARD_MS).coerceAtLeast(0L) else Long.MAX_VALUE
         // A repeat that takes no step still says the arrow is held: the jump waits for the last of
         // them. With no skip on its way it starts none.
         val to = if (step != null) (p.shownMs + dir * step).coerceIn(0L, last) else p.target ?: return
-        bannerJob?.cancel(); settleJob?.cancel()
+        bannerJob?.cancel()
         _state.value = p.copy(target = to, banner = true)
+        settle(to)
+    }
+
+    /** The picture jumps to [to] once no arrow has come for [skipSettleMs]. */
+    private fun settle(to: Long) {
+        settleJob?.cancel()
         settleJob = scope.launch {
             delay(skipSettleMs)
             seek(to)
