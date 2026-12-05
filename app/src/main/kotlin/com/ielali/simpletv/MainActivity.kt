@@ -65,7 +65,6 @@ import com.ielali.simpletv.tv.TvViewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -210,7 +209,8 @@ class MainActivity : ComponentActivity() {
         // asked for just before then starts when Telly is in front again, read anew if Telly was
         // away meanwhile (startInFront), unless something else has been asked for first; stopping
         // never waits. What was read while the PIN showed hidden categories is let go of when
-        // Telly leaves the screen (onStop) and read again here, under the rules as they are then.
+        // they hide again (TvViewModel.fullRevealEnded) and read again here, under the rules as
+        // they are then.
         lifecycleScope.launch {
             val titles = combine(
                 // A film that cannot be played has nothing for the engine: its screen says so, and
@@ -218,7 +218,7 @@ class MainActivity : ComponentActivity() {
                 shellVm.film.state.map { p -> p?.takeIf { it.stage != FilmStage.UNAVAILABLE }?.let { FilmPlay(it.film, it.session, it.startMs) } }
                     .distinctUntilChanged { a, b -> a?.key == b?.key },
                 shellVm.details.state.map { it != null }.distinctUntilChanged(),
-                rereads,
+                vm.fullRereads,
             ) { film, details, reread -> Triple(film, details, reread) }
             combine(mode, shellVm.shell.state, shellVm.live.state, shellVm.live.player.state, titles) { m, shell, live, full, (film, details, reread) ->
                 val play = when {
@@ -423,26 +423,23 @@ class MainActivity : ComponentActivity() {
         shellVm.live.player.cancelDigits()
         // Standby, or another app in front: a live channel gives up its stream until Telly is back.
         vm.engine.onScreenGone()
+        // Counted before anything below asks for what to play again: that read is made with Telly gone.
+        stops++
         // Telly closed, or another app in front: hidden categories hide again (ADR-036), the pad goes.
         if (!isChangingConfigurations) {
             app().reveal.hide(); shellVm.pad.close()
             // What the PIN's reveal allowed ends here, not when word of it gets round: Telly may be
             // back in front before a read of the database answers (F4). A film's details opened under
-            // it close, the film with them, and an adult title loses Play.
+            // it close, the film with them, and an adult title loses Play; the engine lets go of
+            // whatever it was given under it, and what to play is read again when Telly is back.
             shellVm.details.recheck()
+            vm.fullRevealEnded()
         }
-        stops++
-        // And the engine lets go of whatever it was given under the reveal: what to play is read
-        // again, with Telly counted as gone, and starts when it is back if it may still be played.
-        if (!isChangingConfigurations && vm.fullLetGoRevealed()) rereads.value++
         super.onStop()
     }
 
     /** Counts the times Telly left the screen. */
     private var stops = 0
-
-    /** Bumped to have what Full mode plays read again, though it is the same film or channel. */
-    private val rereads = MutableStateFlow(0)
 
     /**
      * Reads what to play and starts it, only while Telly is in front (nothing starts unseen, ADR-028)

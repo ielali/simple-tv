@@ -58,9 +58,12 @@ class TmdbClientTest {
         assertEquals(again.copy(adult = true, adultBy = 1234, tmdbId = 1234, matched = "title"), again.replacing(marked))
         // An entry the provider names now is asked for the details, and the mark still names its own.
         assertEquals(again.copy(adult = true, adultBy = 1234, tmdbId = 55), again.copy(tmdbId = 55).replacing(marked))
-        // The last answer came from another entry than the one that set the mark: none comes along,
-        // and TMDB is searched by name.
-        assertEquals(again.copy(adult = true, adultBy = 1234), again.replacing(marked.copy(adultBy = 1234, tmdbId = 55, matched = "id")))
+        // The last answer came from another entry than the one that set the mark, and the provider
+        // names none now: the one that set it is asked, the only one that can take it off.
+        assertEquals(
+            again.copy(adult = true, adultBy = 1234, tmdbId = 1234, matched = "kept"),
+            again.replacing(marked.copy(adultBy = 1234, tmdbId = 55, matched = "id")),
+        )
         // Nothing to keep: the new record as it is.
         assertEquals(again, again.replacing(null))
         assertEquals(again, again.replacing(marked.copy(adult = false)))
@@ -128,32 +131,41 @@ class TmdbClientTest {
         val second = none.enrich(again.copy(tmdbId = 55).replacing(marked), "Harvey (1950)", "eyJkey", 90L)
         assertTrue(second.adult)
         assertEquals(55L, second.tmdbId)
-        // A month on the provider names none, and TMDB, searched by name, finds 55, unmarked.
+        // A month on the provider names none. Searched by name, TMDB would find 55, unmarked: it is
+        // the entry that set the mark that is asked, and it still marks the title.
         val seen = mutableListOf<String>()
         val tmdb = TmdbClient(TextFetcher { url, _ ->
             seen += url
             when {
                 url.contains("/search/movie") -> HttpResult(200, """{"results":[{"id":55,"title":"Harvey","release_date":"1950-10-13"}]}""")
                 url.contains("/movie/55") -> HttpResult(200, other)
+                url.contains("/movie/1234") -> HttpResult(200, movieJson.replace("\"adult\":false", "\"adult\":true"))
                 else -> HttpResult(404, "{}")
             }
         })
         val third = tmdb.enrich(again.replacing(second), "Harvey (1950)", "eyJkey", 180L)
-        assertTrue(seen.any { it.contains("/movie/55") })
+        assertTrue(seen.none { it.contains("/search/") || it.contains("/movie/55") })
         assertTrue(third.adult)
         assertEquals(1234L, third.adultBy)
+        assertEquals("kept", third.matched)
     }
 
     @Test
-    fun `the entry that set the mark takes it off when it is found again`() = runTest {
+    fun `the entry that set the mark is asked again and takes it off after another was named`() = runTest {
+        // 1234 marked the title; the provider then named 55, which TMDB did not have; now it names
+        // none, TMDB no longer marks 1234, and a search by name would only ever find 55.
+        val seen = mutableListOf<String>()
         val tmdb = TmdbClient(TextFetcher { url, _ ->
+            seen += url
             when {
-                url.contains("/search/movie") -> HttpResult(200, """{"results":[{"id":1234,"title":"Harvey","release_date":"1950-10-13"}]}""")
+                url.contains("/search/movie") -> HttpResult(200, """{"results":[{"id":55,"title":"Harvey","release_date":"1950-10-13"}]}""")
+                url.contains("/movie/55") -> HttpResult(200, other)
                 url.contains("/movie/1234") -> HttpResult(200, movieJson)
                 else -> HttpResult(404, "{}")
             }
         })
         val m = tmdb.enrich(again.replacing(marked.copy(adultBy = 1234, tmdbId = 55, matched = "id")), "Harvey (1950)", "eyJkey", 90L)
+        assertTrue(seen.none { it.contains("/search/") })
         assertFalse(m.adult)
         assertNull(m.adultBy)
         assertEquals(1234L, m.tmdbId)

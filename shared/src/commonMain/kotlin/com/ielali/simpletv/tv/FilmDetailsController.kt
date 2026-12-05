@@ -90,10 +90,10 @@ data class FilmDetailsResult(val handled: Boolean, val play: LibraryItem? = null
  *   too, since it may hold TMDB's adult mark, and a marked title never offers Play for a moment (Q8).
  *   The provider's details come next, then TMDB's. Play never waits for a call, and a call that fails
  *   leaves the facts and Play.
- * - Details opened while the PIN showed hidden categories close the moment they hide again
- *   ([recheck]), and a film playing over them stops: whatever category the film is in, and with no
- *   read of the database, since Telly may be back in front before one answers. So the rows and the
- *   search results under them go too (ADR-036).
+ * - Details opened, or asked for, while the PIN showed hidden categories close the moment they
+ *   hide again ([recheck]), and a film playing over them stops: whatever category the film is in,
+ *   and with no read of the database, since Telly may be back in front before one answers. So the
+ *   rows and the search results under them go too (ADR-036).
  * - Focus is on Play, the only button until resume comes (slice 3). OK plays; BACK returns to the
  *   poster or the search result the film was opened from.
  * - A title TMDB marks adult has no Play while such titles are not played (Q8).
@@ -124,8 +124,8 @@ class FilmDetailsController(
     /** Counts the rechecks of the open film: an earlier one's answer is dropped. */
     private var checks = 0
     /**
-     * Hidden categories were shown when the film on screen opened, or at some moment since: it closes
-     * when they hide again. Set anew for every film that opens.
+     * Hidden categories were shown when the film was asked for, or at some moment since: it closes
+     * when they hide again, open or still being checked. Set anew for every film asked for.
      */
     private var underReveal = false
     private var openJob: Job? = null
@@ -138,25 +138,22 @@ class FilmDetailsController(
         close()
         val token = gen
         pending = film
+        underReveal = data.hiddenShown()
         openJob = scope.launch {
-            var held: Got<FilmInfo?>?
-            do {
-                val revealed = data.hiddenShown()
-                val shown = allowed(film)
-                if (token != gen) return@launch
-                // What the TV holds is read before anything of the film shows: it may hold TMDB's adult mark (Q8).
-                held = if (shown) quietly { Got(data.held(film)) } else null
-                if (token != gen) return@launch
-                // Hidden categories hid again while the TV read: its answer may rest on their being
-                // shown, and word of the change may still be on its way here. Read again.
-            } while (revealed && !data.hiddenShown())
+            val shown = allowed(film)
+            if (token != gen) return@launch
+            // What the TV holds is read before anything of the film shows: it may hold TMDB's adult mark (Q8).
+            val held = if (shown) quietly { Got(data.held(film)) } else null
+            if (token != gen) return@launch
             pending = null
-            // A film the TV may not show, or a read that failed, opens nothing.
-            if (held == null) {
+            // A film the TV may not show, or a read that failed, opens nothing. Nor does one asked
+            // for while the PIN showed hidden categories that have hidden since, though word of it
+            // may still be on its way here: the poster it was asked from, whose name and picture
+            // the details would show, may be one only they showed, wherever else the film is listed.
+            if (held == null || revealOver()) {
                 gone()
                 return@launch
             }
-            underReveal = data.hiddenShown()
             val lock = held.value?.adult == true && data.adultLocked()
             _state.value = FilmDetails(film, held.value, loading = true, locked = lock)
             if (lock) locked()
@@ -184,8 +181,17 @@ class FilmDetailsController(
      * opening asks the provider once (ADR-018).
      */
     fun recheck() {
-        // Still being checked, under the rule as it was: checked again from the start. Nothing has been asked yet.
-        pending?.let { open(it); return }
+        // Still being checked, under the rule as it was: checked again from the start, unless it was
+        // asked for under a reveal that is over. Nothing has been asked yet.
+        pending?.let {
+            if (revealOver()) {
+                close()
+                gone()
+            } else {
+                open(it)
+            }
+            return
+        }
         val film = _state.value?.film ?: return
         if (revealOver()) {
             close()

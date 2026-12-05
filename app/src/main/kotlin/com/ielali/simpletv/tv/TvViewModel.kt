@@ -149,6 +149,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     private var queueItem: Pair<Channel, String>? = null
 
     init {
+        // Hidden categories hide again: Full mode's engine lets go of what the PIN's reveal allowed.
+        viewModelScope.launch { simpleTv.reveal.shown.collect { shown -> if (!shown) fullRevealEnded() } }
         // The leave-PIN band replaces the settings card and the channel list.
         viewModelScope.launch {
             simpleTv.leave.band.collect { b -> if (b != null) { settingsVisible.value = false; controller.closeList() } }
@@ -329,7 +331,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Full mode's video window (M3 slice 4): plays [ch] on the same engine, or nothing. Only in Full
      * mode; Simple mode's channel, and the switch back to it, are left to the collector above.
-     * [revealed]: [ch] was read while the PIN showed hidden categories (see [fullLetGoRevealed]).
+     * [revealed]: [ch] was read while the PIN showed hidden categories (see [fullRevealEnded]).
      */
     fun fullPlay(ch: Channel?, revealed: Boolean = false) {
         if (simpleMode()) return
@@ -383,19 +385,27 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Telly leaves the screen and hidden categories hide again (ADR-036): Full mode's engine lets go,
-     * here and now, of a channel or film it was given while the PIN showed them, so it does not carry
-     * on with it when Telly is back (F4). True when it did: the screen then reads what to play again,
-     * under the rules as they are. Never in Simple mode.
+     * Hidden categories have hidden again (ADR-036): Telly left the screen, the TV's screen turned
+     * off, the page changed the PIN, or the household hid them. Full mode's engine lets go, here and
+     * now, of a channel or film it was given while the PIN showed them, so it does not carry on with
+     * it for a moment, or when Telly is back (F4), whatever a read of the database says later. The
+     * screen then reads what to play again, under the rules as they are ([fullRereads]). Called as
+     * the reveal ends wherever that happens (init), and by the screen as it leaves. Never touches
+     * Simple mode's channel.
      */
-    fun fullLetGoRevealed(): Boolean {
-        if (simpleMode() || !fullRevealed) return false
+    fun fullRevealEnded() {
+        if (!fullRevealed) return
         fullRevealed = false
+        if (simpleMode()) return
         playing.value = null
         engine.stop()
         _fullPlaying.value = null
-        return true
+        _fullRereads.value++
     }
+
+    private val _fullRereads = MutableStateFlow(0)
+    /** Bumped when Full mode's engine let go of what it had ([fullRevealEnded]): the screen reads what to play again. */
+    val fullRereads: StateFlow<Int> = _fullRereads
 
     /**
      * What Full mode's engine has was read while the PIN showed hidden categories. Kept here with the

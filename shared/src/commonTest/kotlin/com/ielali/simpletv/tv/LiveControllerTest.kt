@@ -58,7 +58,13 @@ class LiveControllerTest {
                 sizes.map { (k, v) -> LiveCategory(k, k, v) }
         } }
 
-        override suspend fun shown(channel: LiveChannel) = channel.lineupId != null || hiddenGroups.none { channel.key.contains(":$it:") }
+        /** The check of whether a channel is shown waits here for the database. */
+        var shownGate: CompletableDeferred<Unit>? = null
+
+        override suspend fun shown(channel: LiveChannel): Boolean {
+            shownGate?.await()
+            return channel.lineupId != null || hiddenGroups.none { channel.key.contains(":$it:") }
+        }
 
         override suspend fun channels(source: LiveSource, category: LiveCategory, filter: String, offset: Int, limit: Int): LivePage {
             requests += Triple(category.id, filter, offset)
@@ -286,6 +292,24 @@ class LiveControllerTest {
         assertNull(c.player.state.value)
         assertNull(c.state.value.playing)
         assertEquals(listOf("mine", "News", "Kids"), c.state.value.browse!!.categories.map { it.id })
+    }
+
+    @Test fun `a check that answers late does not close the channel tuned since`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        val hidden = c.player.state.value!!
+        assertEquals("harbour:Sport:0", hidden.channel.key)
+        data.hiddenGroups = setOf("Sport")
+        val gate = CompletableDeferred<Unit>()
+        data.shownGate = gate
+        c.refreshCategories(); runCurrent()
+        // While the TV reads, the viewer tunes one of My channels.
+        c.player.open(data.mineList()[1], hidden.place)
+        gate.complete(Unit); runCurrent()
+        assertEquals("mine:2", c.player.state.value?.channel?.key)
     }
 
     @Test fun `options on a channel from a category just hidden close`() = runTest {

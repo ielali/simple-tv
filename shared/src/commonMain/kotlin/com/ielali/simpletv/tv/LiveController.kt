@@ -232,8 +232,11 @@ class LiveController(
         // A subscription's channel from a category just hidden stops: full screen, the window, its options.
         val p = player.state.value?.channel ?: _state.value.playing
         if (p != null && p.lineupId == null && !shown(p)) {
-            player.close()
-            editor.close()
+            // The read took a moment: the channel it was about closes, not one tuned since.
+            if (player.state.value?.channel?.let { it.key == p.key } != false) {
+                player.close()
+                editor.close()
+            }
             _state.update { if (it.playing?.key == p.key) it.copy(playing = null, heroFocus = null) else it }
         }
         editor.state.value.options?.channel?.let { ch -> if (ch.lineupId == null && !shown(ch)) editor.close() }

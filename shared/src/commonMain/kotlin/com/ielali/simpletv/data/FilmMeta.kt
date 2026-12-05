@@ -12,7 +12,11 @@ data class FilmMeta(
     val itemId: String,
     val type: CatalogType,
     val tmdbId: Long? = null,
-    /** How TMDB was matched: "id" (the provider gave its TMDB id) or "title" (search by title and year). */
+    /**
+     * How TMDB was matched: "id" (the provider gave its TMDB id), "title" (search by title and year)
+     * or "kept" (the entry that marked the title adult, asked again though it is not known how it
+     * was first matched; see [replacing]).
+     */
     val matched: String? = null,
     val poster: String? = null,
     val backdrop: String? = null,
@@ -45,6 +49,9 @@ data class FilmMeta(
 ) {
     companion object {
         fun key(type: CatalogType, id: String) = (if (type == CatalogType.SERIES) "s:" else "f:") + id
+
+        /** [matched] for the entry that marked a title adult, asked again by its id. */
+        const val KEPT = "kept"
     }
     val key: String get() = key(type, itemId)
 
@@ -55,14 +62,15 @@ data class FilmMeta(
      * back to the screen and to film channels (plan Q8, "never play adult titles").
      *
      * So the entry that set the mark is kept with it ([adultBy]). When the provider names no entry of
-     * its own and the last answer came from that one, it comes along as the entry to ask, by its id:
-     * searched by name again, TMDB could match another film of that name.
+     * its own, that one comes along as the entry to ask, by its id: it is the one that can take the
+     * mark off, and searched by name again, TMDB could match another film of that name.
      */
     fun replacing(before: FilmMeta?): FilmMeta {
         if (before?.adult != true || adult) return this
         val by = before.adultBy ?: before.tmdbId
         val marked = copy(adult = true, adultBy = by)
-        return if (tmdbId == null && by != null && by == before.tmdbId) marked.copy(tmdbId = by, matched = before.matched) else marked
+        if (tmdbId != null || by == null) return marked
+        return marked.copy(tmdbId = by, matched = if (by == before.tmdbId) before.matched else KEPT)
     }
 
     /**
