@@ -193,4 +193,21 @@
     <string name="library_retry">حاول مرة أخرى</string>
     <string name="library_hours_minutes">%1$s س %2$s د</string>
     <string name="library_minutes">%1$s د</string>
+    <string name="film_play">تشغيل</string>
+    <string name="film_score">التقييم %1$s</string>
+    <string name="film_cast">بطولة %1$s</string>
+    <string name="film_director">إخراج %1$s</string>
+    <string name="list_comma">"، "</string>
+    <string name="film_details_loading">جارٍ جلب التفاصيل…</string>
+    <string name="film_locked">هذا العنوان مصنّف للبالغين. أظهر الفئات المخفية من الإعدادات لتشغيله.</string>
+    <string name="film_paused">متوقف مؤقتًا</string>
+    <string name="film_no_signal">هذا الفيلم لا يستجيب</string>
+    <string name="film_no_signal_body">ما زلنا نحاول من حيث توقف. انتظر أو اضغط رجوع.</string>
+    <string name="film_unavailable">لا يمكن تشغيل هذا الفيلم الآن</string>
+    <string name="film_unavailable_body">ربما لم يعد ضمن اشتراكك، أو أنه مخفي على هذا التلفاز.</string>
+    <string name="hint_pause">إيقاف مؤقت</string>
+    <string name="hint_carry_on">متابعة</string>
+    <string name="hint_left_right">يسار يمين</string>
+    <string name="hint_skip">تخطي</string>
+    <string name="hint_details">التفاصيل</string>
 </resources>

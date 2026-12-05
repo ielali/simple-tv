@@ -120,6 +120,10 @@ shared/                   Kotlin Multiplatform core for Android, iOS and tvOS (A
                           tv/LibraryController (Films and Series: rows of posters, one
                           subscription at a time, paging, focus) and LibraryReader (their rows
                           from the cache database, hidden categories left out),
+                          tv/FilmDetailsController (a film's details: the catalog's facts at once,
+                          the rest as it comes, Play), tv/FilmPlayerController (the film player:
+                          Loading, Paused, No signal, skips) and FilmReader (a film's details and,
+                          at Play only, its address; hidden and adult titles left out),
                           data/ChannelName (provider tags and quality out of names, as chips).
                           data/db/ is the cache database (ADR-038, Room with the bundled SQLite):
                           TellyDatabase and its tables (schema in shared/schemas/, rebuilt not
@@ -196,7 +200,8 @@ app/src/main/kotlin/com/ielali/simpletv/
                           FullPlayer (full screen: Loading, Playing and No-signal banners),
                           SearchView (Search: field, key grid, filters, results),
                           Library (Films and Series: hero, rows of posters), LibraryCatalog (their
-                          data, read off the main thread)
+                          data, read off the main thread), FilmDetailsView and FilmPlayerView (a
+                          film's details and its full-screen player), FilmCatalog (their data)
   config/PinGate.kt       The sign-in gate on the routing tree: judges the matched route, so encoded or
                           doubled-slash spellings of /api routes meet it too (no-store, session once a PIN is set);
                           restoreGate: 409 on every /api write while a restore waits

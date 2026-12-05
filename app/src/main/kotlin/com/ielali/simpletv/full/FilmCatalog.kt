@@ -1,0 +1,52 @@
+package com.ielali.simpletv.full
+
+import com.ielali.simpletv.data.CatalogRepository
+import com.ielali.simpletv.data.CategoryChoices
+import com.ielali.simpletv.data.Channel
+import com.ielali.simpletv.data.MetadataService
+import com.ielali.simpletv.data.ProviderRepository
+import com.ielali.simpletv.data.SourceType
+import com.ielali.simpletv.tv.FilmDetailsData
+import com.ielali.simpletv.tv.FilmInfo
+import com.ielali.simpletv.tv.FilmReader
+import com.ielali.simpletv.tv.LibraryItem
+import com.ielali.simpletv.tv.playKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * A film's details and address on this TV (M5 slice 2): FilmReader over the cache database, off the
+ * main thread, with MetadataService for what the provider and TMDB say (one call per film opened,
+ * kept 30 days, ADR-018).
+ */
+class FilmCatalog(
+    private val providers: ProviderRepository,
+    private val catalogs: CatalogRepository,
+    private val meta: MetadataService,
+    private val choices: () -> CategoryChoices,
+    private val revealed: () -> Boolean,
+    private val hideAdult: () -> Boolean,
+) : FilmDetailsData {
+
+    private suspend fun reader() = FilmReader(
+        catalogs.store(), providers::find, choices, revealed, hideAdult, meta::country,
+        cached = meta::cached,
+        details = { provider, type, id -> meta.details(provider, type, id) },
+    )
+
+    override suspend fun shown(film: LibraryItem): Boolean = withContext(Dispatchers.IO) { reader().shown(film) }
+
+    override suspend fun held(film: LibraryItem): FilmInfo? = withContext(Dispatchers.IO) { reader().held(film) }
+
+    override suspend fun fetch(film: LibraryItem): FilmInfo? = withContext(Dispatchers.IO) { reader().fetch(film) }
+
+    override fun adultLocked(): Boolean = hideAdult() && !revealed()
+
+    /**
+     * The film as the engine plays it, its address built now that Play was pressed (only playback
+     * reads addresses); null when the TV may not play it. It is handed to the engine and kept nowhere.
+     */
+    suspend fun playable(film: LibraryItem): Channel? = withContext(Dispatchers.IO) {
+        reader().source(film)?.let { Channel(id = film.playKey, number = 0, name = film.name, url = it.url, type = SourceType.STREAM, headers = it.headers) }
+    }
+}

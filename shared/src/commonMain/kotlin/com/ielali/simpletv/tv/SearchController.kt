@@ -1,6 +1,7 @@
 package com.ielali.simpletv.tv
 
 import com.ielali.simpletv.data.CatalogType
+import com.ielali.simpletv.data.Years
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -24,6 +25,9 @@ data class SearchHit(
 )
 
 data class SearchPage(val total: Int, val items: List<SearchHit>)
+
+/** A film or series result as Films and Series know a title; its other facts come with its details. */
+fun SearchHit.toTitle() = LibraryItem(key, type, providerId, itemId, name, poster = logo, year = Years.parse(year))
 
 /** What Search reads: every subscription's catalog, hidden categories left out unless shown (F4). */
 interface SearchData {
@@ -80,8 +84,8 @@ data class SearchResult(val handled: Boolean, val toTabs: Boolean = false, val p
  * - From [MIN_LETTERS] letters, a pause of [pauseMs] after the last key searches every subscription's
  *   names; results come [PAGE] at a time, the next page read as focus nears the end.
  * - Results can be filtered: All, Live, Films, Series, each with its count.
- * - OK on a live result plays it full screen; up and down there move through the live results. Films
- *   and series are listed, and say they open in a later update (plan Q8, M5).
+ * - OK on a live result plays it full screen; up and down there move through the live results. A
+ *   film opens its details ([opens], M5); a series says it opens in a later update, until it can.
  * - BACK goes from the results to the keys, and from the keys to the tab row.
  */
 class SearchController(
@@ -92,6 +96,12 @@ class SearchController(
 ) {
     private val _state = MutableStateFlow(SearchState())
     val state: StateFlow<SearchState> = _state.asStateFlow()
+
+    /**
+     * OK on a film or series result: the shell opens it (a film's details, from M5 slice 2) and says
+     * whether it did. Search stays as it is underneath, so BACK returns to this result.
+     */
+    var opens: (SearchHit) -> Boolean = { false }
 
     private var searchJob: Job? = null
     private var pageJob: Job? = null
@@ -210,7 +220,7 @@ class SearchController(
         filtersKey(RemoteKey.OK, 0, _state.value)
     }
 
-    /** A touch on the [i]-th result read: as OK on it (a live one plays, a film or series says later). */
+    /** A touch on the [i]-th result read: as OK on it (a live one plays, a film opens, a series says later). */
     fun tapResult(i: Int): SearchResult {
         val s = _state.value
         if (i !in s.results.indices) return HANDLED
@@ -300,6 +310,7 @@ class SearchController(
 
     private fun open(hit: SearchHit, s: SearchState): SearchResult {
         if (hit.type != CatalogType.LIVE) {
+            if (opens(hit)) return HANDLED
             laterJob?.cancel()
             _state.update { it.copy(later = true) }
             laterJob = scope.launch { delay(laterMs); _state.update { it.copy(later = false) } }

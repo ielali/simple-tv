@@ -1,0 +1,303 @@
+package com.ielali.simpletv.tv
+
+import com.ielali.simpletv.data.CatalogType
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** A film's details (M5 slice 2, board Film-details): the catalog's facts at once, the rest as it comes. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class FilmDetailsControllerTest {
+
+    private val film = LibraryItem(
+        "item:sub:f:7", CatalogType.FILM, "sub", "7", "The Lantern Road",
+        poster = "poster-from-list", year = 2024, minutes = 112, score = 7.4,
+    )
+    private val full = FilmInfo(
+        plot = "A courier crosses the desert.", genres = listOf("Drama"), cast = listOf("A", "B"), director = "D", rating = "PG",
+        year = 2023, minutes = 115, score = 6.9, poster = "poster-from-details", backdrop = "backdrop",
+    )
+
+    private class Fake : FilmDetailsData {
+        var shown = true
+        var held: FilmInfo? = null
+        var fetched: FilmInfo? = null
+        var fail = false
+        var adultLocked = true
+        var hold = false
+        var holdShown = false
+        var holdHeld = false
+        val waiting = mutableListOf<Continuation<Unit>>()
+        var fetches = 0
+
+        override suspend fun shown(film: LibraryItem): Boolean {
+            if (holdShown) suspendCoroutine<Unit> { waiting += it }
+            return shown
+        }
+        override suspend fun held(film: LibraryItem): FilmInfo? {
+            if (holdHeld) suspendCoroutine<Unit> { waiting += it }
+            return held
+        }
+        override suspend fun fetch(film: LibraryItem): FilmInfo? {
+            fetches++
+            // Not cancellable, as a network call that has left is not.
+            if (hold) suspendCoroutine<Unit> { waiting += it }
+            if (fail) error("unreachable")
+            return fetched
+        }
+        override fun adultLocked() = adultLocked
+    }
+
+    private fun TestScope.controller(data: Fake) = FilmDetailsController(backgroundScope, data)
+    private val FilmDetailsController.s get() = state.value!!
+
+    @Test fun `the catalogs facts show at once and Play does not wait`() = runTest {
+        val data = Fake().apply { hold = true; fetched = full }
+        val c = controller(data)
+        c.open(film)
+        // Before anything is read: the title, year, length, score and poster from the list.
+        assertEquals("The Lantern Road", c.s.film.name)
+        assertEquals(2024, c.s.year)
+        assertEquals(112, c.s.minutes)
+        assertEquals(7.4, c.s.score)
+        assertEquals("poster-from-list", c.s.poster)
+        assertNull(c.s.plot)
+        assertTrue(c.s.loading)
+        runCurrent()
+        assertTrue(c.s.loading)
+        val r = c.onKey(RemoteKey.OK)
+        assertTrue(r.handled)
+        assertEquals(film, r.play)
+    }
+
+    @Test fun `details fill in when they arrive and the lists facts stay`() = runTest {
+        val data = Fake().apply { fetched = full }
+        val c = controller(data)
+        c.open(film)
+        runCurrent()
+        assertFalse(c.s.loading)
+        assertEquals("A courier crosses the desert.", c.s.plot)
+        assertEquals(listOf("Drama"), c.s.genres)
+        assertEquals(listOf("A", "B"), c.s.cast)
+        assertEquals("PG", c.s.rating)
+        assertEquals("backdrop", c.s.backdrop)
+        // The list's facts are the ones the row's hero showed: they stay, as does the poster drawn there.
+        assertEquals(112, c.s.minutes)
+        assertEquals(2024, c.s.year)
+        assertEquals(7.4, c.s.score)
+        assertEquals("poster-from-list", c.s.poster)
+        assertEquals(1, data.fetches)
+        // A film the list knows less about takes them from its details.
+        c.open(film.copy(year = null, minutes = null, score = null, poster = null))
+        runCurrent()
+        assertEquals(115, c.s.minutes)
+        assertEquals(2023, c.s.year)
+        assertEquals(6.9, c.s.score)
+        assertEquals("poster-from-details", c.s.poster)
+    }
+
+    @Test fun `what the TV already holds shows before the call comes back`() = runTest {
+        val data = Fake().apply { held = FilmInfo(plot = "Held plot."); fetched = full; hold = true }
+        val c = controller(data)
+        c.open(film)
+        runCurrent()
+        assertEquals("Held plot.", c.s.plot)
+        assertTrue(c.s.loading)
+        data.waiting.single().resume(Unit)
+        runCurrent()
+        assertEquals("A courier crosses the desert.", c.s.plot)
+        assertFalse(c.s.loading)
+    }
+
+    @Test fun `a failed details call leaves the facts and Play`() = runTest {
+        val data = Fake().apply { fail = true }
+        val c = controller(data)
+        c.open(film)
+        runCurrent()
+        assertFalse(c.s.loading)
+        assertEquals(2024, c.s.year)
+        assertNull(c.s.plot)
+        assertFalse(c.s.locked)
+        assertEquals(film, c.onKey(RemoteKey.OK).play)
+    }
+
+    @Test fun `BACK closes and other keys are kept without acting`() = runTest {
+        val c = controller(Fake())
+        c.open(film)
+        runCurrent()
+        for (k in listOf(RemoteKey.LEFT, RemoteKey.RIGHT, RemoteKey.UP, RemoteKey.DOWN, RemoteKey.MENU, RemoteKey.INFO)) {
+            val r = c.onKey(k)
+            assertTrue(r.handled)
+            assertNull(r.play)
+            assertNotNull(c.state.value)
+        }
+        // Volume and the like reach the TV (A1).
+        assertFalse(c.onKey(null).handled)
+        assertTrue(c.onKey(RemoteKey.BACK, repeat = true).handled)
+        assertNotNull(c.state.value)
+        val r = c.onKey(RemoteKey.BACK)
+        assertTrue(r.handled && r.closed)
+        assertNull(c.state.value)
+        assertFalse(c.onKey(RemoteKey.OK).handled)
+    }
+
+    @Test fun `a held OK does not play again`() = runTest {
+        val c = controller(Fake())
+        c.open(film)
+        runCurrent()
+        val r = c.onKey(RemoteKey.OK, repeat = true)
+        assertTrue(r.handled)
+        assertNull(r.play)
+    }
+
+    @Test fun `details that come back after BACK are dropped`() = runTest {
+        val data = Fake().apply { hold = true; fetched = full }
+        val c = controller(data)
+        c.open(film)
+        runCurrent()
+        c.onKey(RemoteKey.BACK)
+        data.waiting.single().resume(Unit)
+        runCurrent()
+        assertNull(c.state.value)
+    }
+
+    @Test fun `details for the film before do not land on the one open now`() = runTest {
+        val data = Fake().apply { hold = true; fetched = full }
+        val c = controller(data)
+        c.open(film)
+        runCurrent()
+        val other = film.copy(key = "item:sub:f:8", itemId = "8", name = "Salt and Smoke")
+        data.hold = false
+        data.fetched = FilmInfo(plot = "Other plot.")
+        c.open(other)
+        runCurrent()
+        assertEquals("Other plot.", c.s.plot)
+        // The first film's call comes back now, with its own answer.
+        data.fetched = full
+        data.waiting.single().resume(Unit)
+        runCurrent()
+        assertEquals("Salt and Smoke", c.s.film.name)
+        assertEquals("Other plot.", c.s.plot)
+    }
+
+    @Test fun `a verdict on the film before does not close the one open now`() = runTest {
+        val data = Fake().apply { holdShown = true; fetched = full }
+        val c = controller(data)
+        var told = 0
+        c.gone = { told++ }
+        c.open(film)
+        runCurrent()
+        data.holdShown = false
+        c.open(film.copy(key = "item:sub:f:8", itemId = "8", name = "Salt and Smoke"))
+        runCurrent()
+        assertEquals("Salt and Smoke", c.s.film.name)
+        // The first film turns out to be one the TV may not show: that is no word on this one.
+        data.shown = false
+        data.waiting.single().resume(Unit)
+        runCurrent()
+        assertEquals("Salt and Smoke", c.s.film.name)
+        assertEquals(0, told)
+    }
+
+    @Test fun `what was held for the film before does not land on the one open now`() = runTest {
+        val data = Fake().apply { holdHeld = true; held = FilmInfo(plot = "First plot.") }
+        val c = controller(data)
+        c.open(film)
+        runCurrent()
+        data.holdHeld = false
+        data.held = FilmInfo(plot = "Other plot.")
+        c.open(film.copy(key = "item:sub:f:8", itemId = "8", name = "Salt and Smoke"))
+        runCurrent()
+        assertEquals("Other plot.", c.s.plot)
+        // The first film's read comes back, with what is held for the first film.
+        data.held = FilmInfo(plot = "First plot.", adult = true)
+        data.waiting.single().resume(Unit)
+        runCurrent()
+        assertEquals("Other plot.", c.s.plot)
+        assertFalse(c.s.locked)
+    }
+
+    @Test fun `a title TMDB marks adult has no Play until hidden categories are shown`() = runTest {
+        val data = Fake().apply { fetched = full.copy(adult = true) }
+        val c = controller(data)
+        var told = 0
+        c.locked = { told++ }
+        c.open(film)
+        runCurrent()
+        assertTrue(c.s.locked)
+        // A player already started for it is stopped.
+        assertEquals(1, told)
+        val r = c.onKey(RemoteKey.OK)
+        assertTrue(r.handled)
+        assertNull(r.play)
+        // The PIN shows hidden categories: it plays.
+        data.adultLocked = false
+        c.recheck()
+        runCurrent()
+        assertFalse(c.s.locked)
+        assertEquals(film, c.onKey(RemoteKey.OK).play)
+    }
+
+    @Test fun `an adult title the TV already knows is locked before the call comes back`() = runTest {
+        val data = Fake().apply { held = FilmInfo(adult = true); hold = true }
+        val c = controller(data)
+        c.open(film)
+        runCurrent()
+        assertTrue(c.s.locked)
+        assertNull(c.onKey(RemoteKey.OK).play)
+    }
+
+    @Test fun `with adult titles allowed an adult title plays`() = runTest {
+        val data = Fake().apply { fetched = full.copy(adult = true); adultLocked = false }
+        val c = controller(data)
+        c.open(film)
+        runCurrent()
+        assertFalse(c.s.locked)
+        assertEquals(film, c.onKey(RemoteKey.OK).play)
+    }
+
+    @Test fun `a film whose category is hidden again closes`() = runTest {
+        val data = Fake().apply { fetched = full }
+        val c = controller(data)
+        var told = 0
+        c.gone = { told++ }
+        c.open(film)
+        runCurrent()
+        data.shown = false
+        c.recheck()
+        runCurrent()
+        assertNull(c.state.value)
+        assertEquals(1, told)
+    }
+
+    @Test fun `a film that is not shown does not open`() = runTest {
+        val data = Fake().apply { shown = false; fetched = full }
+        val c = controller(data)
+        var told = 0
+        c.gone = { told++ }
+        c.open(film)
+        runCurrent()
+        assertNull(c.state.value)
+        assertEquals(1, told)
+        // Nothing was asked of the provider for it.
+        assertEquals(0, data.fetches)
+    }
+
+    @Test fun `a tap on Play plays`() = runTest {
+        val c = controller(Fake())
+        assertNull(c.tapPlay())
+        c.open(film)
+        runCurrent()
+        assertEquals(film, c.tapPlay())
+    }
+}

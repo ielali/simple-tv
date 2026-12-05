@@ -349,6 +349,44 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Full mode's film player (M5 slice 2): plays [ch], a film read with its address, from [startMs] on
+     * the same engine. Only in Full mode, as [fullPlay]; closing the film is fullPlay(null). [session]
+     * tells this opening of the film from the last: asked again for the one already playing (the
+     * screen was rebuilt for a new language), the film carries on where it is.
+     */
+    fun fullPlayFilm(ch: Channel, startMs: Long, session: Int) {
+        if (simpleMode()) return
+        viewModelScope.launch {
+            if (simpleMode()) return@launch
+            if (playing.value == ch.id && filmSession == session && engine.state.value != PlaybackState.IDLE) {
+                _fullPlaying.value = ch.id
+                return@launch
+            }
+            leaveQueueItem()
+            previewedId = null
+            playing.value = ch.id
+            filmSession = session
+            engine.play(ch, ch.url, ch.headers, startMs, live = false)
+            _fullPlaying.value = ch.id
+        }
+    }
+
+    /** Which opening of a film Full mode's engine is on (see [fullPlayFilm]). */
+    private var filmSession: Int? = null
+
+    /** The film player's pause and carry on. A paused film stays paused when the TV comes back from standby. */
+    fun fullPause(pause: Boolean) {
+        if (simpleMode()) return
+        paused.value = pause
+        engine.player.playWhenReady = !pause
+    }
+
+    /** The film player's skip: the picture jumps to [positionMs]. */
+    fun fullSeek(positionMs: Long) {
+        if (!simpleMode()) engine.seekTo(positionMs)
+    }
+
     private val _fullPlaying = MutableStateFlow<String?>(null)
     /**
      * The channel Full mode's engine is on (a lineup id, or a catalog channel's key), set once the

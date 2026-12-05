@@ -208,6 +208,12 @@ the handover's open questions for it (section 8) and records them in ADR-036.
   empty places for about a second while their pages are read again (seen on the Kogan with a
   70,000-film subscription). Nothing about the subscription on screen has changed, so its loaded
   pages could be kept.
+- A title's details that could not be fetched are remembered as "none" for 30 days
+  (`MetadataService.details` keeps a bare entry when the provider's call fails), so a film opened
+  once while the provider was slow shows no plot for a month, and a film channel's rating rules see
+  it as unrated for as long. Keep a failed call for minutes, not days, without asking the provider
+  again on every look (ADR-018). Older than M5; Full mode's details screen makes it visible (found
+  while building M5 slice 2).
 - Names Telly makes up when a provider gives none ("Film 42", "Category 9") are stored in English,
   so an Arabic TV shows them in English: in film channels, on the page and in Full mode alike. Keep
   the name empty and say it where it is drawn (found in the M5 slice 1 review).
