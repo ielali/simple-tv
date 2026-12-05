@@ -131,7 +131,9 @@
     <string name="player_no_signal">هذه القناة لا تستجيب</string>
     <string name="player_no_signal_body">ما زلنا نحاول. انتظر أو غيّر القناة.</string>
     <string name="player_elsewhere">تُعرض هذه القناة في الوضع البسيط حالياً</string>
-    <string name="player_elsewhere_body">تصل قنوات الأفلام والمسلسلات ويوتيوب إلى الوضع الكامل لاحقاً. غيّر القناة أو اضغط رجوع.</string>
+    <string name="player_elsewhere_body">تصل قنوات يوتيوب إلى الوضع الكامل لاحقاً. غيّر القناة أو اضغط رجوع.</string>
+    <string name="hint_next_back">التالي أو السابق</string>
+    <string name="queue_empty_body">يبحث التلفاز مجدداً كل دقيقة. غيّر القناة أو اضغط رجوع.</string>
     <string name="hint_up_down">أعلى أسفل</string>
     <string name="hint_channel">القناة</string>
     <string name="hint_cancel">إلغاء</string>

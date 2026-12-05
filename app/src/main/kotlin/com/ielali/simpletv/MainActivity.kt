@@ -34,6 +34,8 @@ import com.ielali.simpletv.full.SearchView
 import com.ielali.simpletv.tv.ShellFocus
 import com.ielali.simpletv.config.NetworkAddress
 import com.ielali.simpletv.data.SourceType
+import com.ielali.simpletv.data.playsOnSimpleTv
+import com.ielali.simpletv.tv.QueueEmpty
 import com.ielali.simpletv.full.Digits
 import com.ielali.simpletv.full.FilmDetailsView
 import com.ielali.simpletv.full.FilmPlayerView
@@ -169,7 +171,7 @@ class MainActivity : ComponentActivity() {
                 if (film != null) {
                     FilmPlayerView(film, stalled = playback == PlaybackState.REBUFFERING, video = { WindowVideo(vm.engine.player) })
                 } else if (live != null) {
-                    FullPlayer(live, digits, nowNext = guideVersion.let { shellVm.nowNext(live.channel) }, video = { WindowVideo(vm.engine.player) })
+                    FullPlayer(live, digits, nowNext = guideVersion.let { shellVm.nowNext(live.channel) }, video = { WindowVideo(vm.engine.player, subtitles = live.channel.queue) })
                 } else if (details != null) {
                     FilmDetailsView(
                         details, back = if (shellState.tab == Tab.SEARCH) R.string.tab_search else R.string.tab_films,
@@ -236,7 +238,7 @@ class MainActivity : ComponentActivity() {
                 val play = when {
                     m != TvMode.FULL || shell.modeDialog != null -> null
                     film != null -> film
-                    full != null -> LivePlay(full.channel)
+                    full != null -> LivePlay(full.channel, full = true)
                     details -> null
                     shell.tab == Tab.LIVE && live.screen == LiveScreen.HOME -> live.playing?.let(::LivePlay)
                     else -> null
@@ -273,6 +275,13 @@ class MainActivity : ComponentActivity() {
                 }
                 startInFront({ shellVm.catalog.playable(ch) }) { playable, revealed ->
                     shellVm.unplayable.value = ch.key.takeIf { playable == null }
+                    // A film or series channel (Q9): full screen plays its queue; Home's window shows its
+                    // tile, so resting on its card never moves its place.
+                    if (playable != null && playable.playlist != null && playable.playsOnSimpleTv) {
+                        shellVm.live.player.canPlay(ch.key)
+                        if ((play as LivePlay).full) vm.fullPlayQueue(playable) else vm.fullPlay(null)
+                        return@startInFront
+                    }
                     if (playable == null || playable.type != SourceType.STREAM) {
                         shellVm.live.player.cannotPlay(ch.key, elsewhere = playable != null)
                     } else {
@@ -287,6 +296,16 @@ class MainActivity : ComponentActivity() {
             combine(vm.engine.state, vm.fullPlaying) { st, id -> id to st }.collect { (id, st) ->
                 shellVm.live.player.onStream(id, st)
                 shellVm.film.onStream(id, st)
+            }
+        }
+        // A film or series channel full screen (Q9): its keys go to its queue, and what it plays comes back.
+        shellVm.live.player.queueKey = { vm.fullQueueAction(it) }
+        shellVm.live.player.position = { vm.engine.positionMs() }
+        lifecycleScope.launch {
+            vm.fullQueueView.collect { q ->
+                if (q == null) return@collect
+                shellVm.live.player.queueEmpty(q.channelId, q.empty?.let { it == QueueEmpty.CHECKING })
+                shellVm.live.player.queueState(q.channelId, q.title, q.paused)
             }
         }
         // The film player's pause and skips go to the engine; the view model outlives this screen.
@@ -329,7 +348,10 @@ class MainActivity : ComponentActivity() {
 
     /** What Full mode's engine should be on: a live channel, or a film from a place. */
     private sealed interface FullPlay { val key: String }
-    private class LivePlay(val channel: LiveChannel) : FullPlay { override val key get() = channel.key }
+    /** [full]: full screen, where a film or series channel plays; Home's window shows its tile instead (Q9). */
+    private class LivePlay(val channel: LiveChannel, val full: Boolean = false) : FullPlay {
+        override val key get() = (if (full && channel.queue) "queue:" else "") + channel.key
+    }
     /** [session] tells the same film opened again from the one that was open. */
     private class FilmPlay(val film: LibraryItem, val session: Int, val startMs: Long) : FullPlay {
         override val key get() = "${film.playKey}#$session"

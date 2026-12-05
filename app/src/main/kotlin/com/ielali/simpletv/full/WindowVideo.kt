@@ -10,10 +10,13 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 
-/** The player's picture for Full mode's video window: no controls, no subtitles, letterboxed on black. */
+/**
+ * The player's picture for Full mode's video window: no controls, letterboxed on black. [subtitles]:
+ * the ones the engine picked show (a film or series channel full screen); the window shows none.
+ */
 @UnstableApi
 @Composable
-fun WindowVideo(player: Player) {
+fun WindowVideo(player: Player, subtitles: Boolean = false) {
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { ctx ->
@@ -22,7 +25,7 @@ fun WindowVideo(player: Player) {
                 useController = false
                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                 setShutterBackgroundColor(android.graphics.Color.BLACK)
-                subtitleView?.visibility = android.view.View.GONE
+                subtitleView?.visibility = if (subtitles) android.view.View.VISIBLE else android.view.View.GONE
                 layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             }
         },

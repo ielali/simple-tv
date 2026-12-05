@@ -48,6 +48,8 @@ data class LiveChannel(
     val providerId: String? = null,
     val itemId: String? = null,
     val youtube: Boolean = false,
+    /** A film or series channel of My channels: full screen, Right, Left and OK move within it (ADR-019, M5 Q9). */
+    val queue: Boolean = false,
 )
 
 /** One page of a category: the [total] it comes from and the items from [offset]. */

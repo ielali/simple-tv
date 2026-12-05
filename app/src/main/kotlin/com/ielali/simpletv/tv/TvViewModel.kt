@@ -68,6 +68,9 @@ data class TvUiState(
 enum class TvHint { CONTROLS, SKIPPED }
 enum class QueueEmpty { CHECKING, NOTHING }
 
+/** Full mode's film or series channel ([TvViewModel.fullQueueView]): what plays, paused, or nothing yet. */
+data class FullQueueView(val channelId: String, val title: String?, val paused: Boolean, val empty: QueueEmpty?)
+
 /** Screen adapter: video surface and the settings overlay. Channel state lives in [TvController]. */
 @UnstableApi
 class TvViewModel(app: Application) : AndroidViewModel(app) {
@@ -221,8 +224,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         // Moves asked for on the config page (next, back to the start, pause, a chosen item).
         viewModelScope.launch {
             simpleTv.queue.commands.collect { c ->
-                if (!simpleMode()) return@collect
-                val ch = controller.current.value ?: return@collect
+                val ch = queueOwner() ?: return@collect
                 if (ch.id != c.channelId || ch.playlist == null) return@collect
                 if (c.reload) playQueued(ch, simpleTv.queue.current(ch), banner = true)
                 else c.action?.let { queueAction(ch, it) }
@@ -231,7 +233,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         // A film or episode finished: move to the next one in the queue.
         viewModelScope.launch {
             engine.ended.collect {
-                val ch = controller.current.value ?: return@collect
+                val ch = queueOwner() ?: return@collect
                 if (ch.playlist != null && playing.value == ch.id) playQueued(ch, simpleTv.queue.advance(ch))
             }
         }
@@ -339,7 +341,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         if (simpleMode()) return
         viewModelScope.launch {
             if (simpleMode()) return@launch
-            leaveQueueItem()
+            leaveFullQueue()
             previewedId = null
             if (ch != null && ch.type == SourceType.STREAM) {
                 if (playing.value == ch.id && engine.state.value != PlaybackState.IDLE) {
@@ -376,7 +378,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
                 _fullPlaying.value = ch.id
                 return@launch
             }
-            leaveQueueItem()
+            leaveFullQueue()
             previewedId = null
             playing.value = ch.id
             filmSession = session
@@ -384,6 +386,58 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             engine.play(ch, ch.url, ch.headers, startMs, live = false)
             _fullPlaying.value = ch.id
         }
+    }
+
+    /**
+     * Full mode's full screen on a film or series channel of My channels (M5 slice 5, Q9): its queue
+     * plays from where it stopped, as in Simple mode, with the same place, rules and keys
+     * ([fullQueueAction]). Asked again for the channel already playing (the screen was rebuilt), it
+     * carries on. Only in Full mode; closing it is fullPlay(null).
+     */
+    fun fullPlayQueue(ch: Channel) {
+        if (simpleMode()) return
+        viewModelScope.launch {
+            if (simpleMode()) return@launch
+            if (fullQueue?.id == ch.id && playing.value == ch.id) {
+                _fullPlaying.value = ch.id
+                return@launch
+            }
+            leaveFullQueue()
+            previewedId = null
+            filmSession = null
+            fullRevealed = false
+            fullQueue = ch
+            playing.value = ch.id
+            _fullPlaying.value = ch.id
+            playQueued(ch, simpleTv.queue.current(ch))
+        }
+    }
+
+    /** Right, Left, OK and the media keys on Full mode's film or series channel (ADR-019). */
+    fun fullQueueAction(a: QueueKeys.Action) {
+        if (simpleMode()) return
+        fullQueue?.let { queueAction(it, a) }
+    }
+
+    /** Full mode's film or series channel leaves the engine: where it stopped is kept first. */
+    private suspend fun leaveFullQueue() {
+        if (fullQueue != null) saveQueueProgress()
+        fullQueue = null
+        leaveQueueItem()
+    }
+
+    /** The film or series channel Full mode's full screen plays, if any. */
+    private var fullQueue: Channel? = null
+
+    /** Whose queue plays: Simple mode's channel, or Full mode's film or series channel. */
+    private fun queueOwner(): Channel? = if (simpleMode()) controller.current.value else fullQueue
+
+    /** What Full mode's film or series channel shows: the film or episode, paused, or nothing to play yet. */
+    val fullQueueView: StateFlow<FullQueueView?> by lazy {
+        combine(_fullPlaying, simpleTv.queue.nowTitle, paused, queueEmpty) { id, now, p, empty ->
+            val ch = fullQueue?.takeIf { it.id == id } ?: return@combine null
+            FullQueueView(ch.id, now?.takeIf { it.first == ch.id }?.second, p, empty)
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     }
 
     /**
@@ -414,6 +468,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
      * Simple mode's channel has been read, and not when word that they hid gets round.
      */
     private fun fullHandsOver() {
+        // Simple mode's collector keeps where Full mode's film stopped (saveQueueProgress) before it reads its own.
+        fullQueue = null
         if (fullRevealed) {
             playing.value = null
             engine.stop()
@@ -520,7 +576,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             emptyRetry = viewModelScope.launch {
                 while (true) {
                     delay(60_000)
-                    if (controller.current.value?.id != ch.id) return@launch
+                    if (queueOwner()?.id != ch.id) return@launch
                     simpleTv.queue.current(ch)?.let { playQueued(ch, it); return@launch }
                 }
             }
@@ -529,7 +585,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         queueEmpty.value = null
         queueItem = ch to item.itemId
         simpleTv.queue.report(QueuePlayback.State(ch.id, item.itemId, paused = false))
-        if (banner) controller.showBanner()
+        if (banner && simpleMode()) controller.showBanner()
         val spec = ch.playlist
         engine.play(ch, item.url, item.headers, item.startPositionMs, live = false,
             tracks = spec?.let { TrackPicker.Wish(it.subtitles, it.audio) })
@@ -555,7 +611,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             QueueKeys.Action.NEXT -> viewModelScope.launch {
                 queueItem?.second?.let { skipped = Triple(it, engine.positionMs(), System.currentTimeMillis()) }
                 playQueued(ch, simpleTv.queue.advance(ch))
-                teach(TvHint.SKIPPED, UNDO_MS)
+                if (simpleMode()) teach(TvHint.SKIPPED, UNDO_MS)
             }
             QueueKeys.Action.PREVIOUS -> viewModelScope.launch {
                 val s = skipped?.takeIf { System.currentTimeMillis() - it.third < UNDO_MS && it.first.isNotEmpty() }
@@ -567,7 +623,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
                     playQueued(ch, simpleTv.queue.back(ch), banner = true)
                 }
             }
-            QueueKeys.Action.RESTART -> { engine.seekTo(0); setPaused(false); engine.player.play(); controller.showBanner() }
+            QueueKeys.Action.RESTART -> { engine.seekTo(0); setPaused(false); engine.player.play(); if (simpleMode()) controller.showBanner() }
             QueueKeys.Action.TOGGLE_PAUSE -> if (paused.value) queueAction(ch, QueueKeys.Action.PLAY) else queueAction(ch, QueueKeys.Action.PAUSE)
             QueueKeys.Action.PAUSE -> { engine.player.pause(); setPaused(true); viewModelScope.launch { saveQueueProgress() } }
             QueueKeys.Action.PLAY -> { setPaused(false); engine.player.play() }
