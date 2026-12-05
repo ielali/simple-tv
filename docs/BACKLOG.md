@@ -233,6 +233,11 @@ the handover's open questions for it (section 8) and records them in ADR-036.
   hide again (the PIN's session ends, the page hides one), so a hidden category's channels can stay
   on screen for a moment. Films, Series and Search clear at once; Live TV should too (found in the
   M5 slice 1 review).
+- A channel the page takes out of My channels while it plays full screen stays up, with its name on
+  the banner, until BACK: only the window is told (`LiveController.refreshMine`). It should leave
+  full screen as it leaves the window, and at once when its category is a hidden one (F4). With the
+  PIN showing hidden categories it does close when they hide again (found in the M5 slice 2
+  review; older than M5).
 - Search at the TV's largest text size (1.3): with five-digit counts the last filter ("Series")
   runs off the row, and in Arabic a result's second line ("Film · 1974") is cut off at the bottom.
   Let the filters shrink their counts or scroll, and give the rows room for the taller Arabic line

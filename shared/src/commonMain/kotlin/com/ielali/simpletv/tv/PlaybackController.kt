@@ -118,18 +118,24 @@ class PlaybackController(
     }
 
     /**
-     * Hidden categories have hidden again over one of My channels playing full screen. A step still
-     * being read is called off: it was asked while the PIN showed them, and may land on a channel
-     * only the PIN showed. Up and down move through My channels from here on, not the list the
-     * channel was chosen from while they were shown; BACK returns to its card.
+     * Hidden categories have hidden again over one of My channels playing full screen from a
+     * subscription's list. A step still being read is called off: it was asked while the PIN showed
+     * them, and may land on a channel only the PIN showed. Up and down move through My channels from
+     * here on, not the list the channel was chosen from while they were shown; BACK returns to its
+     * card. A list of My channels, filtered or not, is left as it is: it holds nothing the PIN
+     * showed. A channel that is not among My channels has no place there: it leaves full screen.
      */
     fun backToMine() {
         val p = _state.value ?: return
         if (p.place.mine) return
-        stepJob?.cancel(); target = null
         val list = mine()
         val i = list.indexOfFirst { it.lineupId != null && it.lineupId == p.channel.lineupId }
-        _state.value = p.copy(place = Place.mine(i.coerceAtLeast(0), list.size))
+        if (i < 0) {
+            dismiss()
+            return
+        }
+        stepJob?.cancel(); target = null
+        _state.value = p.copy(place = Place.mine(i, list.size))
     }
 
     fun onKey(key: RemoteKey?, repeat: Boolean = false): PlayerResult {

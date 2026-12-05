@@ -305,6 +305,27 @@ class PlaybackControllerTest {
         assertTrue(p.state.value!!.banner)
     }
 
+    // Giving up a list
+
+    @Test fun `one of My channels gives up the list it was chosen from`() = runTest {
+        val data = Data()
+        val p = player(data)
+        p.open(data.mine[2], Place(sport, sportCat, "", 1, 5))
+        p.backToMine()
+        assertEquals("Mine 7", p.state.value?.channel?.name)
+        assertEquals(Place.mine(2, 4), p.state.value?.place)
+        p.onKey(RemoteKey.UP); runCurrent()
+        assertEquals("Mine 12", p.state.value?.channel?.name)
+    }
+
+    @Test fun `a channel no longer among My channels leaves when its list is given up`() = runTest {
+        val p = player()
+        // Chosen from Sport as one of My channels; its entry has been taken out since.
+        p.open(LiveChannel("lineup:l9", "Mine 9", lineupId = "l9", providerId = "harbour", itemId = "2"), Place(sport, sportCat, "", 2, 5))
+        p.backToMine()
+        assertNull(p.state.value)
+    }
+
     // Keys
 
     @Test fun `system keys pass and held OK or BACK act once`() = runTest {

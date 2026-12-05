@@ -291,20 +291,26 @@ class LiveController(
      * category it is in and with no read of the database: its name is not left on the banner, the
      * hero or the options while one answers.
      *
-     * What stays: My channels (the household's own list), though one playing full screen gives up the
-     * list it was chosen from under the PIN ([PlaybackController.backToMine]); and the window's
-     * channel from before the PIN, if nothing has been tuned since: [refreshCategories] reads about
-     * that one. Told again with nothing shown since, as every time Telly leaves the screen, it does
-     * nothing.
+     * What stays: My channels as they are now (the household's own list), though one playing full
+     * screen gives up the subscription's list it was chosen from under the PIN
+     * ([PlaybackController.backToMine]); and the window's channel from before the PIN, if nothing has
+     * been tuned since: [refreshCategories] reads about that one. Told again with nothing shown
+     * since, as every time Telly leaves the screen, it does nothing.
      */
     fun hiddenHid() {
         if (!revealOn) return
         revealOn = false
         val keep = beforeReveal
         beforeReveal = null
-        closeChannel(gone = { it.lineupId == null }, window = { it.lineupId == null && it.key != keep })
+        closeChannel(gone = { !inMine(it) }, window = { !inMine(it) && it.key != keep })
         player.backToMine()
     }
+
+    /**
+     * One of My channels as they are now. An entry the page took out while it played is a
+     * subscription's channel again, whatever id it still carries.
+     */
+    private fun inMine(ch: LiveChannel) = ch.lineupId != null && _state.value.mine.any { it.lineupId == ch.lineupId }
 
     /** The channel for the window as Full mode opens (Simple mode's last channel), by lineup id. */
     fun startOn(lineupId: String?) {

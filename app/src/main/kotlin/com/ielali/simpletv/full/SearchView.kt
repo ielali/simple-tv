@@ -84,12 +84,17 @@ fun SearchView(state: SearchState, active: Boolean, taps: SearchTaps = SearchTap
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
-            // OK plays a channel; a film opens its details.
-            val onLive = state.results.getOrNull(state.result)?.type == CatalogType.LIVE
-            KeyHint(
-                stringResource(R.string.hint_ok),
-                stringResource(if (state.area != SearchArea.RESULTS) R.string.hint_type else if (onLive) R.string.hint_watch else R.string.hint_open),
-            )
+            // OK plays a channel; a film opens its details. A series opens in a later update
+            // (M5 slice 4): until then OK only says so, and no hint promises more.
+            val ok = when {
+                state.area != SearchArea.RESULTS -> R.string.hint_type
+                else -> when (state.results.getOrNull(state.result)?.type) {
+                    CatalogType.LIVE -> R.string.hint_watch
+                    CatalogType.FILM -> R.string.hint_open
+                    else -> null
+                }
+            }
+            ok?.let { KeyHint(stringResource(R.string.hint_ok), stringResource(it)) }
             KeyHint(stringResource(R.string.hint_back), stringResource(R.string.hint_close))
             if (state.later) {
                 Spacer(Modifier.weight(1f))

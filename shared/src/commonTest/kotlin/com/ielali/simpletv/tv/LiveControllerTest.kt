@@ -610,6 +610,70 @@ class LiveControllerTest {
         assertEquals("mine:2", c.state.value.playing?.key)
     }
 
+    @Test fun `a channel taken out of My channels under the PIN closes when hidden categories hide`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        c.hiddenShown()
+        // One of My channels, chosen from a category the PIN showed.
+        val sport = Place(LiveSource("harbour", SourceKind.SUBSCRIPTION, "harbour", 705, 3), LiveCategory("Sport", "Sport", 482), "", 3, 482)
+        c.play(data.mineList()[4], sport); runCurrent()
+        // The page takes it out of My channels while it plays: it is a subscription's channel again.
+        data.mineCount = 4
+        c.refreshMine(); runCurrent()
+        assertEquals("mine:5", c.player.state.value?.channel?.key)
+        c.hiddenHid()
+        assertNull(c.player.state.value)
+        assertNull(c.state.value.playing)
+    }
+
+    @Test fun `a card taken out of My channels under the PIN closes when hidden categories hide`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        c.hiddenShown()
+        c.enter()
+        repeat(4) { c.press(RemoteKey.RIGHT) }
+        c.press(RemoteKey.OK); runCurrent()
+        assertEquals("mine:5", c.player.state.value?.channel?.key)
+        assertTrue(c.player.state.value!!.place.mine)
+        data.mineCount = 4
+        c.refreshMine(); runCurrent()
+        c.hiddenHid()
+        assertNull(c.player.state.value)
+        assertNull(c.state.value.playing)
+    }
+
+    @Test fun `the window lets go of a card taken out of My channels under the PIN`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        c.hiddenShown()
+        c.enter()
+        repeat(4) { c.press(RemoteKey.RIGHT) }
+        c.press(RemoteKey.OK); runCurrent()
+        data.mineCount = 4
+        c.refreshMine(); runCurrent()
+        // BACK from full screen leaves it in the window, though its card is gone.
+        c.press(RemoteKey.BACK); runCurrent()
+        assertNull(c.player.state.value)
+        assertEquals("mine:5", c.state.value.playing?.key)
+        c.hiddenHid()
+        assertNull(c.state.value.playing)
+    }
+
+    @Test fun `a list of My channels is kept when hidden categories hide`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        c.hiddenShown()
+        // My channels as a subscription lists them, filtered with the household's own words: nothing the PIN showed.
+        val place = Place(
+            LiveSource("harbour", SourceKind.SUBSCRIPTION, "harbour", 705, 3),
+            LiveCategory("mine", "My channels", 5, CategoryKind.MINE), "Mine", 1, 5,
+        )
+        c.play(data.mineList()[1], place); runCurrent()
+        c.hiddenHid()
+        assertEquals("mine:2", c.player.state.value?.channel?.key)
+        assertEquals(place, c.player.state.value?.place)
+    }
+
     @Test fun `Telly leaving the screen without the PIN closes no channel`() = runTest {
         val data = FakeData()
         val c = live(data)
