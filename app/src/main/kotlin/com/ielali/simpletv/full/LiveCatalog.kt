@@ -13,6 +13,7 @@ import com.ielali.simpletv.data.ProviderImport
 import com.ielali.simpletv.data.M3uParser
 import com.ielali.simpletv.data.ProviderRepository
 import com.ielali.simpletv.data.SourceType
+import com.ielali.simpletv.data.playsOnSimpleTv
 import com.ielali.simpletv.data.db.CategoryCount
 import com.ielali.simpletv.data.db.HiddenGroups
 import com.ielali.simpletv.tv.SearchData
@@ -121,6 +122,7 @@ class LiveCatalog(
             key = lineupKey(ch.id), name = parts.name, chips = parts.chips, number = ch.number.takeIf { numbered },
             logo = ch.logoUrl?.takeIf { it.isNotBlank() } ?: logo(ch), lineupId = ch.id, providerId = ch.providerId,
             itemId = ch.sourceId, youtube = ch.type == SourceType.YOUTUBE,
+            queue = ch.playlist != null && ch.playsOnSimpleTv,
         )
     }
 

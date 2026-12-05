@@ -274,10 +274,13 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 - Live TV's Sources-offline board: the bar that says when a subscription last updated and a
   **Try again** button that refreshes it from the remote. M3 marks the card "Cannot reach server"
   and still opens its cached categories (#6, slice 4 review).
-- Full mode's players for film and series channels (M5) and YouTube channels: full screen shows
-  "plays in Simple mode for now" until then (#6, slice 5).
+- Full mode's player for YouTube channels: full screen shows "plays in Simple mode for now" until
+  then (#6, slice 5). Film and series channels play in Full mode since M5 slice 5.
 - Full screen's Mini-list (left or OK over the video: the list it plays from) and Options (MENU),
-  boards Mini-list and Options; the keys are kept for them (#6, slice 5).
+  boards Mini-list and Options; the keys are kept for them (#6, slice 5). On a film or series
+  channel Left, Right and OK move within it (ADR-019, M5 Q9), so the Mini-list needs another key there.
+- The Trailer button on a film's details (M5 Q7): it needs YouTube's player in Full mode, which comes
+  with YouTube channels (ADR-036). Until then the details offer Resume and Start over only.
 - Provider numbering (F3): keep Xtream's `num` (today used only to sort) and show it on provider
   channels' rows and on the full-screen banner (#6, slice 5 review).
 - Xtream entries with no name or an unknown category get English stand-ins (`Channel 42`,

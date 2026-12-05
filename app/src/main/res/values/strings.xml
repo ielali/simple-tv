@@ -121,7 +121,9 @@
     <string name="player_no_signal">This channel isn\'t answering</string>
     <string name="player_no_signal_body">Still trying. Wait, or change channel.</string>
     <string name="player_elsewhere">This channel plays in Simple mode for now</string>
-    <string name="player_elsewhere_body">Film, series and YouTube channels come to Full mode later. Change channel, or press BACK.</string>
+    <string name="player_elsewhere_body">YouTube channels come to Full mode later. Change channel, or press BACK.</string>
+    <string name="hint_next_back">Next or back</string>
+    <string name="queue_empty_body">The TV looks again every minute. Change channel, or press BACK.</string>
     <string name="hint_up_down">UP DOWN</string>
     <string name="hint_channel">Channel</string>
     <string name="hint_cancel">Cancel</string>

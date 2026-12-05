@@ -48,10 +48,19 @@ fun FullPlayer(p: Player, digits: String, nowNext: NowNext?, video: @Composable 
         if (p.stage != PlayerStage.ELSEWHERE) video()
         when (p.stage) {
             PlayerStage.LOADING -> Loading(p.channel)
-            PlayerStage.PLAYING -> if (p.banner) Banner { PlayingBanner(p.channel, nowNext, backTo(p)) }
+            PlayerStage.PLAYING -> if (p.banner) Banner {
+                if (p.channel.queue) QueueBanner(p, backTo(p)) else PlayingBanner(p.channel, nowNext, backTo(p))
+            }
             PlayerStage.NO_SIGNAL -> {
                 Box(Modifier.fillMaxSize().background(TellyColors.Scrim))
                 Banner { Notice(p.channel, R.string.player_no_signal, R.string.player_no_signal_body, spinner = true, backTo(p)) }
+            }
+            PlayerStage.EMPTY -> {
+                // Nothing to play yet: the tile above the banner, and the TV looks again each minute (A2).
+                Box(Modifier.fillMaxSize().background(TellyColors.Ground).padding(bottom = 200.dp), contentAlignment = Alignment.Center) { LogoTile(p.channel, 160.dp) }
+                Banner {
+                    Notice(p.channel, if (p.checking) R.string.checking_films else R.string.no_films, R.string.queue_empty_body, spinner = p.checking, backTo(p))
+                }
             }
             PlayerStage.ELSEWHERE -> {
                 // The tile in the space above the banner.
@@ -122,6 +131,31 @@ private fun ChannelLine(ch: LiveChannel, live: Boolean, name: Boolean = true, en
             Spacer(Modifier.weight(1f))
         }
         end()
+    }
+}
+
+/**
+ * A film or series channel's banner (M5 Q9): the channel, the film or episode playing, Paused while
+ * OK holds it, and what Left, Right and OK do there (ADR-019).
+ */
+@Composable
+private fun QueueBanner(p: Player, back: Int) {
+    ChannelLine(p.channel, live = false, name = p.title != null) {
+        if (p.paused) Pill(stringResource(R.string.film_paused), TellyColors.Gold, TellyColors.Ground)
+        Text(
+            clock(System.currentTimeMillis()), color = TellyColors.Text, fontSize = TellyType.Section, fontWeight = FontWeight.SemiBold,
+            style = TextStyle(textDirection = TextDirection.Ltr),
+        )
+    }
+    Text(
+        p.title ?: p.channel.name, color = TellyColors.Text, fontSize = TellyType.Title, fontWeight = FontWeight.Bold,
+        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),
+    )
+    Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+        KeyHint(stringResource(R.string.hint_left_right), stringResource(R.string.hint_next_back))
+        KeyHint(stringResource(R.string.hint_ok), stringResource(if (p.paused) R.string.hint_carry_on else R.string.hint_pause))
+        KeyHint(stringResource(R.string.hint_up_down), stringResource(R.string.hint_channel))
+        KeyHint(stringResource(R.string.hint_back), stringResource(back))
     }
 }
 
