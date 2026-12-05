@@ -280,5 +280,7 @@ private fun ResultRow(hit: SearchHit, focused: Boolean, onTap: () -> Unit) {
             )
         }
         if (hit.type == CatalogType.LIVE) Pill(stringResource(R.string.live_badge), TellyColors.Mint, TellyColors.MintInk, small = true)
+        // How much of a film was watched (slice 3, board Search).
+        hit.percent?.let { Text(stringResource(R.string.film_watched_percent, it.toString()), color = muted, fontSize = captionSize(), maxLines = 1, style = Tight) }
     }
 }

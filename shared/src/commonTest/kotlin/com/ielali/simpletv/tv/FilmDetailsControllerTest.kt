@@ -1,6 +1,7 @@
 package com.ielali.simpletv.tv
 
 import com.ielali.simpletv.data.CatalogType
+import com.ielali.simpletv.data.WatchPlace
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -71,6 +72,9 @@ class FilmDetailsControllerTest {
             return fetched
         }
         override fun adultLocked() = adultLocked
+        /** Where the film stopped (slice 3). */
+        var place: WatchPlace? = null
+        override fun place(film: LibraryItem) = place
     }
 
     private fun TestScope.controller(data: Fake) = FilmDetailsController(backgroundScope, data)
@@ -741,5 +745,93 @@ class FilmDetailsControllerTest {
         c.open(film)
         runCurrent()
         assertEquals(film, c.tapPlay())
+    }
+
+    // Resume and Start over (slice 3, board Film-details).
+
+    private val stopped = WatchPlace("sub", CatalogType.FILM, "7", positionMs = 2_472_000, durationMs = 6_500_000)
+
+    @Test fun `a film that stopped part way lands on Resume with its place and percent`() = runTest {
+        val data = Fake().apply { place = stopped }
+        val c = controller(data)
+        c.open(film); runCurrent()
+        assertEquals(2_472_000L, c.s.resumeMs)
+        assertEquals(38, c.s.percent)
+        assertEquals(0, c.s.button)
+        val r = c.onKey(RemoteKey.OK)
+        assertEquals(film, r.play)
+        assertEquals(2_472_000L, r.fromMs)
+    }
+
+    @Test fun `Start over plays from the beginning and the arrows move between the two`() = runTest {
+        val data = Fake().apply { place = stopped }
+        val c = controller(data)
+        c.open(film); runCurrent()
+        c.onKey(RemoteKey.RIGHT)
+        assertEquals(1, c.s.button)
+        // No further: two buttons.
+        c.onKey(RemoteKey.RIGHT)
+        assertEquals(1, c.s.button)
+        val r = c.onKey(RemoteKey.OK)
+        assertEquals(film, r.play)
+        assertEquals(0L, r.fromMs)
+        c.onKey(RemoteKey.LEFT)
+        assertEquals(0, c.s.button)
+    }
+
+    @Test fun `in Arabic left goes to Start over`() = runTest {
+        val data = Fake().apply { place = stopped }
+        val c = controller(data)
+        c.open(film); runCurrent()
+        c.onKey(RemoteKey.LEFT, rtl = true)
+        assertEquals(1, c.s.button)
+        c.onKey(RemoteKey.RIGHT, rtl = true)
+        assertEquals(0, c.s.button)
+    }
+
+    @Test fun `with nothing to resume there is Play alone`() = runTest {
+        val data = Fake().apply { place = WatchPlace("sub", CatalogType.FILM, "7", watched = true, durationMs = 6_500_000) }
+        val c = controller(data)
+        c.open(film); runCurrent()
+        assertNull(c.s.resumeMs)
+        assertNull(c.s.percent)
+        c.onKey(RemoteKey.RIGHT)
+        assertEquals(0, c.s.button)
+        assertEquals(0L, c.onKey(RemoteKey.OK).fromMs)
+    }
+
+    @Test fun `the place read again after the film closes and focus back on the first button`() = runTest {
+        val data = Fake().apply { place = stopped }
+        val c = controller(data)
+        c.open(film); runCurrent()
+        c.onKey(RemoteKey.RIGHT)
+        data.place = stopped.copy(positionMs = 3_000_000)
+        c.placeChanged()
+        assertEquals(3_000_000L, c.s.resumeMs)
+        assertEquals(0, c.s.button)
+        // Watched to the end: Play alone.
+        data.place = null
+        c.placeChanged()
+        assertNull(c.s.resumeMs)
+        assertEquals(0, c.s.button)
+    }
+
+    @Test fun `a touch on either button plays from its place`() = runTest {
+        val data = Fake().apply { place = stopped }
+        val c = controller(data)
+        c.open(film); runCurrent()
+        assertEquals(2_472_000L, c.tapButton(0).fromMs)
+        assertEquals(0L, c.tapButton(1).fromMs)
+        assertEquals(film, c.tapButton(1).play)
+        assertNull(c.tapButton(2).play)
+    }
+
+    @Test fun `a locked film offers neither button`() = runTest {
+        val data = Fake().apply { place = stopped; held = FilmInfo(adult = true) }
+        val c = controller(data)
+        c.open(film); runCurrent()
+        assertTrue(c.s.locked)
+        assertNull(c.onKey(RemoteKey.OK).play)
+        assertNull(c.tapButton(1).play)
     }
 }

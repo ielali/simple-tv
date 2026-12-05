@@ -114,7 +114,7 @@ class ConfigServer(
     private val backup = BackupRoutes(
         files = listOf(
             app.channels.backup, app.providers.backup, app.settings.backup, app.queue.backup,
-            app.ytProgress.backup, app.secrets.backup, app.guide.overridesBackup,
+            app.watch.backup, app.ytProgress.backup, app.secrets.backup, app.guide.overridesBackup,
         ),
         pin = { app.secrets.current().pin },
         auth = auth,

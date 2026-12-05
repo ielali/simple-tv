@@ -126,7 +126,12 @@ shared/                   Kotlin Multiplatform core for Android, iOS and tvOS (A
                           the moment they hide again), tv/FilmPlayerController (the film player: Loading, Paused,
                           No signal, skips) and FilmReader (a film's details and, at Play only, its
                           address; hidden and adult titles left out),
-                          data/ChannelName (provider tags and quality out of names, as chips).
+                          data/ChannelName (provider tags and quality out of names, as chips),
+                          data/WatchProgress (Full mode's resume rules: where films stopped,
+                          Continue watching, the watched mark; watch_progress.json's model),
+                          tv/LibraryController, LibraryReader (Films' and Series' rows),
+                          tv/FilmDetailsController, FilmPlayerController, FilmReader (a film's
+                          details and the film player, M5).
                           data/db/ is the cache database (ADR-038, Room with the bundled SQLite):
                           TellyDatabase and its tables (schema in shared/schemas/, rebuilt not
                           migrated), CatalogDao, CatalogStore (the page's and film channels' catalog
@@ -162,6 +167,8 @@ app/src/main/kotlin/com/ielali/simpletv/
   player/PlaybackStats.kt Pure: first-picture time and freezes per channel, for the playback log (ADR-028)
   youtube/YouTubeEmbed.kt Parses YouTube links/ids (videos, live, playlists) and builds the player pages
   data/YouTubeProgress.kt Where each YouTube playlist channel stopped (ADR-023)
+  data/WatchStore.kt      watch_progress.json: where films stopped in Full mode (WatchProgress's rules),
+                          changed in memory at once and written after, in order; known subscriptions only
   data/Channel.kt         Channel model + ChannelList (JSON, kotlinx.serialization)
   data/ChannelRepository.kt JSON-file persistence, StateFlow of the list
   data/AppSettings.kt     App-wide settings (YouTube playback mode)

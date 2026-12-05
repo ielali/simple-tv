@@ -360,6 +360,7 @@ class ContentRoutes(private val app: SimpleTvApp) {
             providers.replaceAll(ProviderList(providers = providers.current().providers.filterNot { it.id == id }))
             app.catalog.forget(id)
             app.meta.forget(id)
+            app.watch.forget(id)
             app.settings.update { it.copy(categoryChoices = CategoryVisibility.forget(it.categoryChoices, id)) }
             call.respond(providersResponse())
         }

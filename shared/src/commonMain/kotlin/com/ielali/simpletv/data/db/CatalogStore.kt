@@ -93,6 +93,10 @@ class CatalogStore(private val dao: CatalogDao) {
     suspend fun listings(provider: String, type: CatalogType, id: String): List<CatalogItem> =
         dao.rows(provider, type, id).map { it.toItem(null) }
 
+    /** [listings] of several titles in one read, by id; a title not in the catalog has none. */
+    suspend fun listings(provider: String, type: CatalogType, ids: List<String>): Map<String, List<CatalogItem>> =
+        if (ids.isEmpty()) emptyMap() else dao.rowsOf(provider, type, ids).map { it.toItem(null) }.groupBy { it.id }
+
     /**
      * The headers [id]'s first listing is asked for with, without its address: what the provider's
      * details call needs of a title's source (the User-Agent the provider accepted).

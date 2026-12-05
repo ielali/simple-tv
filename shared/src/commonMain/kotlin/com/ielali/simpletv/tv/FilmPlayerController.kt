@@ -69,6 +69,7 @@ class FilmPlayerController(
     private val bannerMs: Long = BANNER_MS,
     private val noSignalMs: Long = NO_SIGNAL_AFTER_MS,
     private val skipSettleMs: Long = SKIP_SETTLE_MS,
+    private val saveEveryMs: Long = SAVE_EVERY_MS,
 ) {
     private val _state = MutableStateFlow<FilmPlayer?>(null)
     /** The film playing full screen, or null. */
@@ -83,6 +84,20 @@ class FilmPlayerController(
     /** The film ran to its end and closed. */
     var ended: (FilmClosed) -> Unit = {}
 
+    /**
+     * Where the film is, to keep (slice 3): every [saveEveryMs] while it plays, when it pauses, when it
+     * closes or ends, and at [screenGone]. Only once its picture has come: a film that never started
+     * has not moved from where it was opened.
+     */
+    var saved: (FilmClosed) -> Unit = {}
+
+    /**
+     * Where the engine is in the film playing under a key, and its length (0: unknown), read at the
+     * moment of a save; null when it is not playing that key. The reports the engine sends twice a
+     * second may be up to half a second old: a film paused or closed at 30 s must keep its place.
+     */
+    var reading: (key: String) -> Pair<Long, Long>? = { null }
+
     /** The viewer paused the film: coming back from standby does not start it again. */
     var paused = false
         private set
@@ -90,19 +105,51 @@ class FilmPlayerController(
     private var bannerJob: Job? = null
     private var stageJob: Job? = null
     private var settleJob: Job? = null
+    private var saveJob: Job? = null
+    /** The film's picture has come since it was opened: from then on its place is worth keeping. */
+    private var seen = false
+    /** Telly is off the screen (standby, another app): nothing plays, so nothing is kept every 15 s. */
+    private var away = false
     private var heldKey: RemoteKey? = null
     private var repeats = 0
     private var sessions = 0
 
-    /** Plays [film] from [startMs] (resume comes with slice 3). */
+    /** Plays [film] from [startMs]: 0, or where it stopped last time. */
     fun open(film: LibraryItem, startMs: Long = 0L) {
         stop()
         val from = startMs.coerceAtLeast(0L)
-        _state.value = FilmPlayer(film, positionMs = from, session = ++sessions, startMs = from)
+        val session = ++sessions
+        _state.value = FilmPlayer(film, positionMs = from, session = session, startMs = from)
         stageJob = scope.launch {
             delay(noSignalMs)
             _state.update { p -> if (p?.film?.key == film.key && p.stage == FilmStage.LOADING) p.copy(stage = FilmStage.NO_SIGNAL) else p }
         }
+        saveJob = scope.launch {
+            while (true) {
+                delay(saveEveryMs)
+                val p = _state.value ?: break
+                if (p.session != session) break
+                if (p.stage == FilmStage.PLAYING && !away) save(p)
+            }
+        }
+    }
+
+    /** Telly leaves the screen: where the film is now is kept, and nothing more until [screenBack]. It stays open. */
+    fun screenGone() {
+        _state.value?.let(::save)
+        away = true
+    }
+
+    /** Telly is on the screen again. */
+    fun screenBack() {
+        away = false
+    }
+
+    private fun save(p: FilmPlayer, ended: Boolean = false) {
+        if (!seen || p.stage == FilmStage.UNAVAILABLE) return
+        if (ended) return saved(FilmClosed(p.film, p.positionMs, p.durationMs, true))
+        val (at, length) = reading(p.film.playKey) ?: (p.positionMs to p.durationMs)
+        saved(FilmClosed(p.film, at.coerceAtLeast(0L), length.coerceAtLeast(0L), false))
     }
 
     /**
@@ -111,13 +158,15 @@ class FilmPlayerController(
      */
     fun close(): FilmClosed? {
         val p = _state.value
+        p?.let(::save)
         stop()
         _state.value = null
         return p?.let { FilmClosed(it.film, it.positionMs, it.durationMs, ended = false) }
     }
 
     private fun stop() {
-        bannerJob?.cancel(); stageJob?.cancel(); settleJob?.cancel()
+        bannerJob?.cancel(); stageJob?.cancel(); settleJob?.cancel(); saveJob?.cancel()
+        seen = false
         paused = false
         heldKey = null
         repeats = 0
@@ -152,6 +201,7 @@ class FilmPlayerController(
         if (to) {
             // Paused: the banner stays, saying so, for as long as the film is paused.
             _state.value = p.copy(stage = FilmStage.PAUSED, banner = true)
+            save(p)
         } else {
             _state.value = p.copy(stage = FilmStage.PLAYING)
             showBanner()
@@ -209,6 +259,7 @@ class FilmPlayerController(
         when (state) {
             PlaybackState.PLAYING, PlaybackState.REBUFFERING -> if (p.stage == FilmStage.LOADING || p.stage == FilmStage.NO_SIGNAL) {
                 stageJob?.cancel()
+                seen = true
                 if (paused) {
                     _state.value = p.copy(stage = FilmStage.PAUSED, banner = true)
                 } else {
@@ -236,9 +287,10 @@ class FilmPlayerController(
     fun onEnded(key: String?) {
         val p = _state.value ?: return
         if (key != p.film.playKey) return
+        val length = if (p.durationMs > 0) p.durationMs else p.positionMs
+        save(p.copy(positionMs = length), ended = true)
         stop()
         _state.value = null
-        val length = if (p.durationMs > 0) p.durationMs else p.positionMs
         ended(FilmClosed(p.film, length, p.durationMs, ended = true))
     }
 
@@ -265,6 +317,8 @@ class FilmPlayerController(
         const val NO_SIGNAL_AFTER_MS = 15_000L
         /** How long after the last skip the picture jumps. */
         const val SKIP_SETTLE_MS = 500L
+        /** How often a playing film's place is kept. */
+        const val SAVE_EVERY_MS = 15_000L
         const val SKIP_MS = 10_000L
         const val SKIP_MEDIUM_MS = 30_000L
         const val SKIP_FAST_MS = 120_000L

@@ -94,17 +94,17 @@ class ShellController(
         return true
     }
 
-    private fun playFilm(title: LibraryItem) {
+    private fun playFilm(title: LibraryItem, fromMs: Long) {
         if (film == null || film.state.value != null) return
         live?.player?.cancelDigits()
-        film.open(title)
+        film.open(title, fromMs)
     }
 
     /**
      * A film's details, or the film playing over them, have every key. A number closes both and tunes
      * My channels (F3), also when they were opened from Search, where a number would otherwise type.
      */
-    private fun onTitleKey(key: RemoteKey?, s: ShellState, repeat: Boolean): ShellResult {
+    private fun onTitleKey(key: RemoteKey?, s: ShellState, repeat: Boolean, rtl: Boolean): ShellResult {
         if (live != null && key?.digit != null) {
             if (repeat) return HANDLED
             film?.close(); details?.close()
@@ -112,8 +112,8 @@ class ShellController(
         }
         // BACK over the film closes it: its details are still open underneath.
         if (film != null && film.state.value != null) return ShellResult(film.onKey(key, repeat).handled)
-        val r = details?.onKey(key, repeat) ?: return NOT_HANDLED
-        r.play?.let(::playFilm)
+        val r = details?.onKey(key, repeat, rtl) ?: return NOT_HANDLED
+        r.play?.let { playFilm(it, r.fromMs) }
         return ShellResult(r.handled)
     }
 
@@ -152,7 +152,7 @@ class ShellController(
         var s = _state.value
         // The PIN pad has every key while it is open: number keys type, and tune nothing (ADR-036).
         if (pad != null && pad.isOpen) return ShellResult(pad.onKey(key, repeat))
-        if (covered) return onTitleKey(key, s, repeat)
+        if (covered) return onTitleKey(key, s, repeat, rtl)
         if (live?.player?.state?.value == null) fromSearch = false
         // Full screen from Search: up and down move through the live results; BACK returns to Search.
         if (live != null && fromSearch) {
@@ -366,8 +366,11 @@ class ShellController(
 
     // Touch and accessibility actions (ADR-035): what a tap, or TalkBack's activate, does.
 
-    /** A touch on Play in a film's details. */
-    fun tapPlay() { details?.tapPlay()?.let(::playFilm) }
+    /** A touch on a button in a film's details: 0 Resume (or Play), 1 Start over. */
+    fun tapPlay(button: Int = 0) {
+        val r = details?.tapButton(button) ?: return
+        r.play?.let { playFilm(it, r.fromMs) }
+    }
 
     /** A touch on Search's [i]-th result: a live one plays full screen, a film opens its details; BACK returns to Search. */
     fun tapSearchResult(i: Int) {

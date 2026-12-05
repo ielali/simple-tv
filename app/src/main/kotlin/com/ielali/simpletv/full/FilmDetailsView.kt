@@ -1,16 +1,20 @@
 package com.ielali.simpletv.full
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -52,13 +56,13 @@ import java.util.Locale
 
 /**
  * A film's details (M5 slice 2, board Film-details): where BACK goes and the clock, the poster, then
- * the title, its facts, the plot and Play. It only draws [FilmDetails]; keys go to
- * FilmDetailsController through the shell. [back]: the name of the screen BACK returns to (Films, or
- * Search). Resume, Start over and the watched bar come with slice 3; the board's Trailer is left out
- * of M5 (plan Q7).
+ * the title, its facts, the plot, how much was watched, and Resume and Start over, or Play. It only
+ * draws [FilmDetails]; keys go to FilmDetailsController through the shell. [back]: the name of the
+ * screen BACK returns to (Films, or Search). [play]: a touch on button 0 (Resume or Play) or 1 (Start
+ * over). The board's Trailer is left out of M5 (plan Q7).
  */
 @Composable
-fun FilmDetailsView(d: FilmDetails, back: Int, play: () -> Unit = {}) {
+fun FilmDetailsView(d: FilmDetails, back: Int, play: (Int) -> Unit = {}) {
     // The row's hero shows a title's wide picture only once this TV holds it (plan Q2): opening the
     // details is what fetches it. The board draws none here.
     val context = LocalContext.current
@@ -84,11 +88,20 @@ fun FilmDetailsView(d: FilmDetails, back: Int, play: () -> Unit = {}) {
                     Facts(d)
                     Plot(d)
                     People(d)
-                    if (d.locked) Locked() else PlayButton(play)
+                    // A locked title shows no place (Q8): it cannot be resumed now.
+                    if (!d.locked) Watched(d)
+                    if (d.locked) Locked() else Buttons(d, play)
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                if (!d.locked) KeyHint(stringResource(R.string.hint_ok), stringResource(R.string.film_play))
+                if (!d.locked) {
+                    val action = when {
+                        d.resumeMs == null -> R.string.film_play
+                        d.button == 0 -> R.string.film_resume
+                        else -> R.string.film_start_over
+                    }
+                    KeyHint(stringResource(R.string.hint_ok), stringResource(action))
+                }
                 KeyHint(stringResource(R.string.hint_back), stringResource(back))
             }
         }
@@ -156,18 +169,50 @@ private fun People(d: FilmDetails) {
     }
 }
 
-/** The one button until resume comes: always in focus (ADR-036: white fill, dark text, the lift). */
+/** How much was watched: a bar and "38% watched" (board Film-details). The bar fills from the start side. */
 @Composable
-private fun PlayButton(play: () -> Unit) {
-    val label = stringResource(R.string.film_play)
-    TellySurface(
-        focused = true,
-        modifier = Modifier.padding(top = 18.dp, start = 4.dp).heightIn(min = 48.dp).semantics { role = Role.Button; onClick(label) { play(); true } },
-    ) { ink ->
-        Row(Modifier.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = ink, modifier = Modifier.size(24.dp))
-            Text(label, color = ink, fontSize = TellyType.Body, fontWeight = FontWeight.SemiBold)
+private fun Watched(d: FilmDetails) {
+    val percent = d.percent ?: return
+    Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        WatchedBar(percent, Modifier.width(300.dp).height(6.dp).clip(RoundedCornerShape(50)))
+        Text(stringResource(R.string.film_watched_percent, percent.toString()), color = TellyColors.Muted, fontSize = captionSize(), maxLines = 1)
+    }
+}
+
+/**
+ * Resume and Start over when the film stopped part way, else Play (board Film-details). The one in
+ * focus has the white fill, dark text and lift (ADR-036); the other is outlined.
+ */
+@Composable
+private fun Buttons(d: FilmDetails, play: (Int) -> Unit) {
+    val labels = if (d.resumeMs != null) {
+        listOf(stringResource(R.string.film_resume_from, filmTime(d.resumeMs!!)), stringResource(R.string.film_start_over))
+    } else {
+        listOf(stringResource(R.string.film_play))
+    }
+    Row(Modifier.padding(top = 18.dp, start = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        labels.forEachIndexed { i, label ->
+            TellySurface(
+                focused = d.button == i,
+                // The board's second button: outlined while the first has focus.
+                modifier = Modifier.heightIn(min = 48.dp)
+                    .then(if (d.button != i) Modifier.border(2.dp, TellyColors.LineDashed, RoundedCornerShape(999.dp)) else Modifier)
+                    .semantics { role = Role.Button; onClick(label) { play(i); true } },
+            ) { ink ->
+                Row(Modifier.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (i == 0) Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = ink, modifier = Modifier.size(24.dp))
+                    Text(label, color = ink, fontSize = TellyType.Body, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+            }
         }
+    }
+}
+
+/** A watched bar: [percent] of it filled from the start side, which mirrors in Arabic. */
+@Composable
+internal fun WatchedBar(percent: Int, modifier: Modifier, track: Color = TellyColors.Line) {
+    Box(modifier.background(track)) {
+        Box(Modifier.fillMaxHeight().fillMaxWidth(percent.coerceIn(0, 100) / 100f).background(TellyColors.Text))
     }
 }
 

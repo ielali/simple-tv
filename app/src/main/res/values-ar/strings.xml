@@ -194,6 +194,12 @@
     <string name="library_hours_minutes">%1$s س %2$s د</string>
     <string name="library_minutes">%1$s د</string>
     <string name="film_play">تشغيل</string>
+    <string name="film_resume_from">استئناف من %1$s</string>
+    <string name="film_resume_at">استئناف عند %1$s</string>
+    <string name="film_start_over">البدء من جديد</string>
+    <string name="film_resume">استئناف</string>
+    <string name="film_watched_percent">شوهد %1$s%%</string>
+    <string name="library_continue">متابعة المشاهدة</string>
     <string name="film_score">التقييم %1$s</string>
     <string name="film_cast">بطولة %1$s</string>
     <string name="film_director">إخراج %1$s</string>

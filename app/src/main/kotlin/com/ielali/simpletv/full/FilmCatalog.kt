@@ -6,6 +6,10 @@ import com.ielali.simpletv.data.Channel
 import com.ielali.simpletv.data.MetadataService
 import com.ielali.simpletv.data.ProviderRepository
 import com.ielali.simpletv.data.SourceType
+import com.ielali.simpletv.data.CatalogType
+import com.ielali.simpletv.data.WatchFile
+import com.ielali.simpletv.data.WatchPlace
+import com.ielali.simpletv.data.WatchProgress
 import com.ielali.simpletv.tv.FilmDetailsData
 import com.ielali.simpletv.tv.FilmInfo
 import com.ielali.simpletv.tv.FilmReader
@@ -28,6 +32,8 @@ class FilmCatalog(
     private val choices: () -> CategoryChoices,
     private val revealed: () -> Boolean,
     private val hideAdult: () -> Boolean,
+    /** Where films stopped (slice 3). */
+    private val places: () -> WatchFile,
 ) : FilmDetailsData {
 
     private suspend fun reader() = FilmReader(
@@ -51,6 +57,8 @@ class FilmCatalog(
     }
 
     override fun adultLocked(): Boolean = hideAdult() && !revealed()
+
+    override fun place(film: LibraryItem): WatchPlace? = WatchProgress.place(places(), film.providerId, CatalogType.FILM, film.itemId)
 
     /**
      * The film as the engine plays it, its address built now that Play was pressed (only playback

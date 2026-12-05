@@ -22,8 +22,11 @@ data class LibrarySource(
     val hidden: Boolean = false,
 )
 
-/** What a row of posters holds: the titles the provider added last, or one of its categories. */
-enum class LibraryRowKind { RECENT, CATEGORY }
+/**
+ * What a row of posters holds: the titles stopped part way in every subscription (slice 3), the
+ * titles the provider added last, or one of its categories.
+ */
+enum class LibraryRowKind { CONTINUE, RECENT, CATEGORY }
 
 /** A row of posters. [id] is the category ("" is "No category"); [count] how many titles it holds. */
 data class LibraryRow(val kind: LibraryRowKind, val id: String, val count: Int) {
@@ -47,6 +50,10 @@ data class LibraryItem(
     val score: Double? = null,
     val genres: List<String> = emptyList(),
     val backdrop: String? = null,
+    /** Where it stopped last time (slice 3): the hero's Resume pill. */
+    val resumeMs: Long? = null,
+    /** How much of it was watched, 1 to 99: the bar on its poster. */
+    val percent: Int? = null,
 )
 
 /** One page of a row: the [total] it comes from and the titles from [offset]. */
@@ -60,7 +67,7 @@ interface LibraryData {
     /** Every subscription, with how many titles of [type] the TV shows from it. */
     suspend fun sources(type: CatalogType): List<LibrarySource>
 
-    /** Added recently, then each category in the provider's order; hidden categories left out. */
+    /** Continue watching, Added recently, then each category in the provider's order; hidden categories left out. */
     suspend fun rows(source: LibrarySource, type: CatalogType): LibraryRows
 
     suspend fun page(source: LibrarySource, type: CatalogType, row: LibraryRow, offset: Int, limit: Int): LibraryPage
@@ -199,6 +206,16 @@ class LibraryController(
     }
 
     /**
+     * A film played and stopped or ended (slice 3): Continue watching is read again in place. The film
+     * just watched is at its front now, so its focus goes back to the first poster; other rows keep
+     * theirs.
+     */
+    fun watchedChanged() {
+        places.values.forEach { it.at.remove(CONTINUE_KEY) }
+        refresh()
+    }
+
+    /**
      * What the TV may show has changed (F4): the PIN's reveal has ended, or the page has hidden or
      * shown a category. Unlike [refresh], nothing read under the old rule stays on screen while the
      * rows are read again; focus, if it is here, comes back on the same row and poster.
@@ -217,12 +234,14 @@ class LibraryController(
     /**
      * Catalogs have come, loaded again or gone for subscriptions [ids] (see [changed]). When the one
      * on screen is among them its titles leave the screen until the rows are read again, as in
-     * [visibilityChanged]: a refresh may have moved one into a category the TV hides (F4). Another
+     * [visibilityChanged]: a refresh may have moved one into a category the TV hides (F4). So it is
+     * while Continue watching is on screen, which holds every subscription's films. Otherwise another
      * subscription's catalog only reads the chips and rows again in place.
      */
     fun catalogChanged(ids: Set<String>) {
         val s = _state.value
-        if (s.sources.getOrNull(s.source)?.id in ids) visibilityChanged() else refresh()
+        val mine = s.sources.getOrNull(s.source)?.id in ids
+        if (mine || s.rows.any { it.kind == LibraryRowKind.CONTINUE }) visibilityChanged() else refresh()
     }
 
     /** Focus comes down from the tab row; false when there is nothing to focus. */
@@ -567,6 +586,7 @@ class LibraryController(
         fun changed(before: Map<String, Long>, after: Map<String, Long>): Set<String> =
             (before.keys + after.keys).filterTo(HashSet()) { before[it] != after[it] }
 
+        private val CONTINUE_KEY = LibraryRow(LibraryRowKind.CONTINUE, "", 0).key
         const val PAGE = 50
         const val KEPT_PAGES = 6
         const val PREFETCH = 10

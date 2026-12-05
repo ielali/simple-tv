@@ -1392,8 +1392,9 @@ copied and attacked offline, so the file is sealed with a passphrase typed at ex
 
 Decision:
 - **Contents**, by name relative to the app's files directory (`Backup.FILES`): `channels.json`,
-  `providers.json`, `settings.json`, `queue_progress.json`, `youtube_playlists.json`,
-  `secrets.json`, `guide/overrides.json`. Caches stay out: catalogs, guide listings, logos,
+  `providers.json`, `settings.json`, `queue_progress.json`, `watch_progress.json` (from M5: where
+  films stopped in Full mode; cleaned by `WatchProgress.clean` on import, counted in the page's
+  summary), `youtube_playlists.json`, `secrets.json`, `guide/overrides.json`. Caches stay out: catalogs, guide listings, logos,
   `youtube_account.json`, `preview_checks.json`, the guard's screen reference
   (`youtube_picker.json`, re-learned on the TV). A file the TV does not have is left out of the manifest; on import it
   is absent, not emptied. Names a reader does not know (from a newer Telly) are ignored, and only

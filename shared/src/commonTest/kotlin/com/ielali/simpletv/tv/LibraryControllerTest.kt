@@ -29,6 +29,8 @@ class LibraryControllerTest {
         var hiddenGroups: Set<String> = emptySet(),
         /** Subscriptions whose catalog has not come yet. */
         var unloaded: Set<String> = emptySet(),
+        /** Titles stopped part way (slice 3): Continue watching, first. */
+        var going: Int = 0,
     ) : LibraryData {
         /** Each page read: the subscription, the row's id ("recent" for Added recently) and the offset. */
         val requests = mutableListOf<Triple<String, String, Int>>()
@@ -61,16 +63,17 @@ class LibraryControllerTest {
 
         override suspend fun rows(source: LibrarySource, type: CatalogType): LibraryRows = wait().let {
             val recentRow = if (recent > 0 && shown().isNotEmpty()) listOf(LibraryRow(LibraryRowKind.RECENT, "", recent)) else emptyList()
-            LibraryRows(recentRow + shown().map { (k, v) -> LibraryRow(LibraryRowKind.CATEGORY, k, v) }, hidden = hiddenGroups.isNotEmpty())
+            val continueRow = if (going > 0) listOf(LibraryRow(LibraryRowKind.CONTINUE, "", going)) else emptyList()
+            LibraryRows(continueRow + recentRow + shown().map { (k, v) -> LibraryRow(LibraryRowKind.CATEGORY, k, v) }, hidden = hiddenGroups.isNotEmpty())
         }
 
         override suspend fun page(source: LibrarySource, type: CatalogType, row: LibraryRow, offset: Int, limit: Int): LibraryPage {
-            val name = if (row.kind == LibraryRowKind.RECENT) "recent" else row.id
+            val name = when (row.kind) { LibraryRowKind.RECENT -> "recent"; LibraryRowKind.CONTINUE -> "going"; else -> row.id }
             requests += Triple(source.id, name, offset)
             limits += limit
             // What a page holds is settled when it is asked for, as a database read's is.
             val stamp = tag
-            val total = if (row.kind == LibraryRowKind.RECENT) recent else shown()[row.id] ?: 0
+            val total = when (row.kind) { LibraryRowKind.RECENT -> recent; LibraryRowKind.CONTINUE -> going; else -> shown()[row.id] ?: 0 }
             wait()
             if (failPages) error("unreachable")
             val items = (offset until (offset + limit).coerceAtMost(total)).map {
@@ -898,5 +901,70 @@ class LibraryControllerTest {
         val c = library(type = CatalogType.SERIES)
         assertEquals(CatalogType.SERIES, c.s.type)
         assertEquals(CatalogType.SERIES, c.s.hero?.type)
+    }
+
+    // Continue watching (slice 3).
+
+    @Test fun `focus lands on the film watched last`() = runTest {
+        val c = library(FakeLibrary(going = 3))
+        assertTrue(c.enter())
+        assertEquals(LibraryRowKind.CONTINUE, c.s.rows[c.s.row].kind)
+        assertEquals("going 0", c.s.hero?.name)
+    }
+
+    @Test fun `after a film plays continue watching is read again with focus on its first poster`() = runTest {
+        val data = FakeLibrary(going = 3)
+        val c = library(data)
+        c.enter()
+        c.press(RemoteKey.RIGHT, RemoteKey.RIGHT)
+        assertEquals(2, c.top.focus)
+        // Another row keeps its place.
+        c.press(RemoteKey.DOWN, RemoteKey.RIGHT, RemoteKey.UP)
+        c.watchedChanged(); runCurrent()
+        assertEquals(LibraryRowKind.CONTINUE, c.s.rows[c.s.row].kind)
+        assertEquals(0, c.top.focus)
+        c.press(RemoteKey.DOWN)
+        assertEquals(1, c.top.focus)
+    }
+
+    @Test fun `the first film stopped brings the row and focus stays on its poster`() = runTest {
+        val data = FakeLibrary()
+        val c = library(data)
+        c.enter()
+        c.press(RemoteKey.DOWN, RemoteKey.RIGHT)
+        data.going = 1
+        c.watchedChanged(); runCurrent()
+        assertEquals(LibraryRowKind.CONTINUE, c.s.rows.first().kind)
+        assertEquals("Drama", c.s.rows[c.s.row].id)
+        assertEquals(1, c.top.focus)
+    }
+
+    @Test fun `the last film watched to its end takes the row away`() = runTest {
+        val data = FakeLibrary(going = 1)
+        val c = library(data)
+        c.enter()
+        data.going = 0
+        c.watchedChanged(); runCurrent()
+        assertEquals(LibraryRowKind.RECENT, c.s.rows[c.s.row].kind)
+        assertEquals(LibraryStatus.READY, c.s.status)
+    }
+
+    @Test fun `with continue watching on screen any catalog changing takes the titles off until read again`() = runTest {
+        val data = FakeLibrary(subs = listOf("harbour", "coast"), going = 2)
+        val c = library(data)
+        c.enter()
+        data.hold = true
+        // Coast's catalog: Continue watching may hold one of its films, now hidden (F4).
+        c.catalogChanged(setOf("coast"))
+        runCurrent()
+        assertEquals(LibraryStatus.LOADING, c.s.status)
+        assertTrue(c.s.rows.isEmpty())
+        assertEquals(null, c.s.hero)
+        data.hold = false
+        data.held.toList().forEach { it.resume(Unit) }
+        runCurrent()
+        assertEquals(LibraryStatus.READY, c.s.status)
+        assertEquals(LibraryRowKind.CONTINUE, c.s.rows[c.s.row].kind)
+        assertEquals("harbour", c.s.sources[c.s.source].id)
     }
 }

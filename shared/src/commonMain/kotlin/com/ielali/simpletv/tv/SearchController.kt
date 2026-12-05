@@ -25,6 +25,8 @@ data class SearchHit(
     /** A film's length and score, as its catalog has them. */
     val minutes: Int? = null,
     val score: Double? = null,
+    /** How much of a film was watched, 1 to 99 (slice 3; M4's Q8). */
+    val percent: Int? = null,
 )
 
 data class SearchPage(val total: Int, val items: List<SearchHit>)

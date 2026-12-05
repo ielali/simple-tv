@@ -1,6 +1,7 @@
 package com.ielali.simpletv.tv
 
 import com.ielali.simpletv.data.CatalogType
+import com.ielali.simpletv.data.WatchPlace
 import com.ielali.simpletv.player.PlaybackState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -70,6 +71,8 @@ class ShellFilmTest {
             return fetched
         }
         override fun adultLocked() = true
+        var place: WatchPlace? = null
+        override fun place(film: LibraryItem) = place
     }
 
     private class Rig(
@@ -462,5 +465,19 @@ class ShellFilmTest {
         r.shell.onOkDown()
         r.shell.onOkUp(rtl = false)
         assertNotNull(r.playing)
+    }
+
+    @Test fun `Resume plays the film from where it stopped and Start over from the beginning`() = runTest {
+        val r = onPoster()
+        r.data.place = WatchPlace("", CatalogType.FILM, "", positionMs = 600_000, durationMs = 3_600_000)
+        r.shell.press(RemoteKey.OK); runCurrent()
+        r.shell.press(RemoteKey.OK); runCurrent()
+        assertEquals(600_000L, r.playing?.startMs)
+        r.shell.press(RemoteKey.BACK); runCurrent()
+        r.shell.press(RemoteKey.RIGHT, RemoteKey.OK); runCurrent()
+        assertEquals(0L, r.playing?.startMs)
+        r.shell.press(RemoteKey.BACK); runCurrent()
+        r.shell.tapPlay(0)
+        assertEquals(600_000L, r.playing?.startMs)
     }
 }

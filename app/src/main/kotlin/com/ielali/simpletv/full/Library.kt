@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
@@ -41,6 +43,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
@@ -185,7 +188,13 @@ private fun Hero(item: LibraryItem?) {
                 item?.name.orEmpty(), color = TellyColors.Text, fontSize = TellyType.Title, lineHeight = 40.sp, fontWeight = FontWeight.Bold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
-            Text(item?.let { facts(it) }.orEmpty(), color = TellyColors.Muted, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    item?.let { facts(it) }.orEmpty(), color = TellyColors.Muted, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                item?.resumeMs?.let { ResumePill(it, item.percent) }
+            }
         }
         item?.backdrop?.let { address ->
             // Only a picture this TV already holds (its details screen showed it): resting on a poster
@@ -200,6 +209,22 @@ private fun Hero(item: LibraryItem?) {
     }
 }
 
+/**
+ * Where the title in focus stopped (slice 3, board Films): a gold "Resume at 41:12" and how much was
+ * watched. On the facts' line rather than one of its own, so the hero keeps its height.
+ */
+@Composable
+private fun ResumePill(at: Long, percent: Int?) {
+    Row(
+        Modifier.height(28.dp).background(TellyColors.Gold, RoundedCornerShape(50)).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = TellyColors.Ground, modifier = Modifier.size(16.dp))
+        Text(stringResource(R.string.film_resume_at, filmTime(at)), color = TellyColors.Ground, fontSize = captionSize(), fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+    percent?.let { Text(stringResource(R.string.film_watched_percent, it.toString()), color = TellyColors.Muted, fontSize = captionSize(), maxLines = 1) }
+}
+
 /** "2024 · Drama · 1h 52m", each part only when it is known. Numbers stay in ASCII digits (handover section 6). */
 @Composable
 private fun facts(item: LibraryItem): String {
@@ -212,6 +237,7 @@ private fun facts(item: LibraryItem): String {
 
 @Composable
 private fun rowName(row: LibraryRow): String = when {
+    row.kind == LibraryRowKind.CONTINUE -> stringResource(R.string.library_continue)
     row.kind == LibraryRowKind.RECENT -> stringResource(R.string.library_recent)
     row.id.isEmpty() -> stringResource(R.string.no_category)
     else -> row.id
@@ -268,6 +294,10 @@ private fun Poster(item: LibraryItem?, focused: Boolean, onClick: () -> Unit) {
                 )
                 if (!item.poster.isNullOrBlank()) {
                     AsyncImage(model = item.poster, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                }
+                // How much was watched, along the poster's foot (board Films).
+                item.percent?.let {
+                    WatchedBar(it, Modifier.align(Alignment.BottomStart).fillMaxWidth().height(5.dp), track = Color(0x730B1220))
                 }
             }
         }

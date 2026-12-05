@@ -40,6 +40,8 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         logo = { ch -> tv.logos.found.value[ch.id]?.takeIf { !it.off }?.url },
         choices = { tv.settings.current().categoryChoices },
         revealed = { tv.reveal.shown.value },
+        places = { tv.watch.current() },
+        adultLocked = { provider, type, id -> adultLocked() && tv.meta.cached(provider, type, id)?.adult == true },
     )
     val live = LiveController(viewModelScope, catalog)
 
@@ -64,6 +66,8 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         revealed = { tv.reveal.shown.value },
         // Only what the TV already holds: resting on a poster asks the provider for nothing (plan Q2).
         details = { provider, type, id -> tv.meta.cached(provider, type, id) },
+        places = { tv.watch.current() },
+        adultLocked = ::adultLocked,
     )
     /** The subscription each tab was last put on: this TV's own memory, in no backup. */
     private val memory = app.getSharedPreferences("full", Context.MODE_PRIVATE)
@@ -78,9 +82,14 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         choices = { tv.settings.current().categoryChoices },
         revealed = { tv.reveal.shown.value },
         hideAdult = { tv.settings.current().hideAdult },
+        places = { tv.watch.current() },
     )
     val details = FilmDetailsController(viewModelScope, filmCatalog)
-    val film = FilmPlayerController(viewModelScope)
+    val film = FilmPlayerController(viewModelScope).also { player ->
+        // Where the film is, kept every 15 s, at a pause, when it closes or ends, and when Telly leaves (slice 3).
+        // Kept in memory at once, written to the file after (WatchStore).
+        player.saved = { p -> tv.watch.record(p.film.providerId, p.film.type, p.film.itemId, p.positionMs, p.durationMs, p.ended) }
+    }
     val shell = ShellController(live, pad, tv.reveal, search, films, series, details, film)
 
     /** The key of a channel Live TV was asked to play but cannot (gone from the catalog, no address). */
@@ -88,6 +97,9 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Bumped when the guide changes, so now and next are read again. */
     val guideVersion: StateFlow<Int> = tv.guide.version
+
+    /** Places changed while a film played: Films and Search are read again when it closes. */
+    private var placesWaiting = false
 
     init {
         // Full mode starts on the channel Simple mode was on.
@@ -103,7 +115,10 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             // "Never play adult titles" or the rating country changed on the page: the open film follows.
-            tv.settings.settings.map { it.hideAdult to it.ratingCountry }.distinctUntilChanged().drop(1).collect { details.recheck() }
+            // Continue watching and Search's percent follow too: a locked title's place is not shown.
+            tv.settings.settings.map { it.hideAdult to it.ratingCountry }.distinctUntilChanged().drop(1).collect {
+                details.recheck(); recheckLibrary(); search.refresh()
+            }
         }
         viewModelScope.launch {
             // The PIN shows hidden categories, or they hide again: the lists follow at once.
@@ -116,6 +131,32 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
                 if (shown) refreshLibrary() else recheckLibrary()
                 // A film from a hidden category, or one marked adult, closes or loses Play with them.
                 details.recheck()
+            }
+        }
+        viewModelScope.launch {
+            // A film's place was kept: its details say so at once. Continue watching and Search's
+            // results are read again once, when no film plays: at once, or as the film closes. A film
+            // closed without a change of place leaves them, and their focus, as they were.
+            tv.watch.file.drop(1).collect {
+                details.placeChanged()
+                if (film.state.value == null) placesChanged() else placesWaiting = true
+            }
+        }
+        viewModelScope.launch {
+            // The film has closed: its last place is already in memory (WatchStore), so Continue
+            // watching and Search show it however long the file takes to write.
+            film.state.map { it != null }.distinctUntilChanged().drop(1).collect { open ->
+                if (!open && placesWaiting) placesChanged()
+            }
+        }
+        viewModelScope.launch {
+            // TMDB has marked a title adult, or taken the mark off (Q8): the film open locks (its player
+            // stops) or unlocks, and where titles stopped hides or shows. Nothing changes on screen while
+            // the PIN shows hidden categories: their end reads the lists again.
+            tv.meta.adultMarks.drop(1).collect {
+                if (!tv.settings.current().hideAdult) return@collect
+                details.recheck()
+                if (adultLocked()) { recheckLibrary(); search.refresh() }
             }
         }
         viewModelScope.launch {
@@ -152,6 +193,15 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun playable(film: LibraryItem): Channel? = filmCatalog.playable(film)
 
     private fun refreshLibrary() { films.refresh(); series.refresh() }
+
+    private fun placesChanged() {
+        placesWaiting = false
+        films.watchedChanged()
+        search.refresh()
+    }
+
+    /** Titles TMDB marks adult are not played now: "never play adult titles" is on and hidden ones are not shown (Q8). */
+    private fun adultLocked(): Boolean = tv.settings.current().hideAdult && !tv.reveal.shown.value
 
     /** What may be shown has changed (F4): nothing read under the old rule stays on screen. */
     private fun recheckLibrary() { films.visibilityChanged(); series.visibilityChanged() }

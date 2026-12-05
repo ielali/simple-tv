@@ -47,6 +47,10 @@ class LiveCatalog(
     private val logo: (Channel) -> String? = { null },
     private val choices: () -> CategoryChoices = { CategoryChoices() },
     private val revealed: () -> Boolean = { false },
+    /** Where films stopped (slice 3): a film result says how much of it was watched. */
+    private val places: () -> com.ielali.simpletv.data.WatchFile = { com.ielali.simpletv.data.WatchFile() },
+    /** A title TMDB marks adult while such titles are not played (Q8): its result shows no percent. */
+    private val adultLocked: (provider: String, type: CatalogType, id: String) -> Boolean = { _, _, _ -> false },
 ) : LiveData, SearchData {
 
     private fun visible(provider: String, cats: List<CategoryCount>) =
@@ -229,6 +233,7 @@ class LiveCatalog(
     override suspend fun find(query: String, type: CatalogType?, offset: Int, limit: Int): SearchPage = withContext(Dispatchers.IO) {
         val ids = providers.current().providers.map { it.id }
         val (total, found) = withHidden(ids) { catalogs.store().search(query, ids, type?.let(::listOf) ?: CatalogType.entries, it, offset, limit) }
+        val watched = places()
         SearchPage(
             total,
             found.map { (provider, item) ->
@@ -239,6 +244,9 @@ class LiveCatalog(
                     providerId = provider, itemId = item.id,
                     // A film's details show these at once, as they do opened from its poster.
                     minutes = item.minutes?.takeIf { it > 0 }, score = item.score,
+                    percent = com.ielali.simpletv.data.WatchProgress.percent(
+                        com.ielali.simpletv.data.WatchProgress.place(watched, provider, item.type, item.id),
+                    )?.takeUnless { adultLocked(provider, item.type, item.id) },
                 )
             },
         )
