@@ -32,6 +32,17 @@ object SeriesEpisodes {
     /** The seasons in the provider's order, each once. */
     fun seasons(episodes: List<Episode>): List<Int> = episodes.map { it.season }.distinct()
 
+    /**
+     * The stored episodes after a refresh brought [answer]: its episodes in its order, then the stored
+     * ones it no longer lists, in season and episode order, each id once. A Simple-mode series channel may
+     * rest on any stored episode (S8), so a shorter answer takes none away.
+     */
+    fun kept(stored: List<Episode>, answer: List<Episode>): List<Episode> {
+        val ids = answer.mapTo(HashSet()) { it.id }
+        return (answer + stored.filter { it.id !in ids }).distinctBy { it.id }
+            .sortedWith(compareBy<Episode>({ it.season }, { it.episode }))
+    }
+
     /** The episode after [id] in the provider's order, across seasons; null after the last. */
     fun next(episodes: List<Episode>, id: String): Episode? {
         val i = episodes.indexOfFirst { it.id == id }
@@ -214,6 +225,8 @@ class SeriesController(
      */
     private fun show(episodes: List<Episode>) {
         val s = _state.value ?: return
+        // The same id twice (the database allows it) would be one row twice: each episode shows once.
+        val episodes = episodes.distinctBy { it.id }
         val base = s.copy(status = SeriesStatus.READY, episodes = episodes, seasons = SeriesEpisodes.seasons(episodes), places = data.episodePlaces(s.series))
         if (s.status != SeriesStatus.READY) {
             _state.value = landing(base)

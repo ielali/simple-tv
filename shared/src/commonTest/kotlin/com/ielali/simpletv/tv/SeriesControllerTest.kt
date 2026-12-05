@@ -314,4 +314,23 @@ class SeriesControllerTest {
         assertTrue(c.onKey(RemoteKey.BACK).closed)
         assertNull(c.state.value)
     }
+
+    @Test fun `an episode listed twice shows once and Next does not play it again`() = runTest {
+        // The database allows the same id twice; the screen's list needs each once (its rows are keyed by id).
+        val twice = listOf(Episode("a1", 1, 1, "One"), Episode("a1", 1, 2, "Again"), Episode("a2", 1, 3, "Three"))
+        val c = opened(Fake(twice, twice))
+        assertEquals(listOf("a1", "a2"), c.s.shown.map { it.id })
+        assertEquals("a2", c.next(c.episodeItem(show, twice[0]))?.first?.episode?.id)
+    }
+
+    @Test fun `a refresh keeps the episodes it no longer lists`() {
+        // A Simple-mode series channel may rest on any stored episode (S8): a shorter answer takes none away.
+        val stored = listOf(Episode("a1", 1, 1), Episode("a2", 1, 2), Episode("b1", 2, 1))
+        val answer = listOf(Episode("a1", 1, 1, "Pilot"), Episode("b2", 2, 2))
+        assertEquals(
+            listOf(Episode("a1", 1, 1, "Pilot"), Episode("a2", 1, 2), Episode("b1", 2, 1), Episode("b2", 2, 2)),
+            SeriesEpisodes.kept(stored, answer),
+        )
+        assertEquals(listOf(Episode("a1", 1, 1)), SeriesEpisodes.kept(listOf(Episode("a1", 1, 1), Episode("a1", 1, 2)), emptyList()))
+    }
 }

@@ -226,7 +226,7 @@ object XtreamApi {
         }.sortedBy { it.first }.map { it.second }
     }
 
-    /** A film's length from its details: `duration_secs`, else `duration` as "01:52:10"; null when neither says. */
+    /** A film's or episode's length from its details: `duration_secs`, else `duration` as "01:52:10"; null when neither says. */
     private fun minutesOf(info: JsonObject): Int? {
         val seconds = info["duration_secs"].asInt()?.takeIf { it > 0 }
             ?: info["duration"].asString()?.trim()?.split(':')?.takeIf { it.size == 3 }
@@ -244,14 +244,13 @@ object XtreamApi {
                 val o = el as? JsonObject ?: return@mapNotNull null
                 val id = o["id"].asString() ?: return@mapNotNull null
                 val info = o["info"] as? JsonObject
-                val seconds = info?.get("duration_secs").asInt()
                 Episode(
                     id = id,
                     season = o["season"].asInt() ?: seasonKey.toIntOrNull() ?: 1,
                     episode = o["episode_num"].asInt() ?: 0,
                     title = o["title"].asString()?.trim().orEmpty(),
                     ext = o["container_extension"].asString(),
-                    minutes = seconds?.let { (it + 30) / 60 },
+                    minutes = info?.let(::minutesOf),
                 )
             }
         }.sortedWith(compareBy({ it.season }, { it.episode }))
