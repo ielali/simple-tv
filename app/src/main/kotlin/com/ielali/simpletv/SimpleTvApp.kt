@@ -293,7 +293,9 @@ class SimpleTvApp : Application() {
         queue = QueuePlayback(this, catalog, catalogs, providers, meta, settings)
         tv.skipWhenZapping = { ch -> catalog.recentlyFailed(ch.id) }
         ytProgress = com.ielali.simpletv.data.YouTubeProgress(this)
-        watch = com.ielali.simpletv.data.WatchStore(this)
+        watch = com.ielali.simpletv.data.WatchStore(
+            java.io.File(filesDir, "watch_progress.json"), appScope, known = { providers.find(it) != null }, prune = !restarter.blocked,
+        )
         meta.start()
         guide = GuideService(this, appScope, providers, channels, catalogs, settings, HttpFetcher(readTimeoutMs = 15_000), db)
         guide.start()

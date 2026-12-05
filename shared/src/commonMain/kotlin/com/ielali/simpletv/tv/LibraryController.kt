@@ -234,12 +234,14 @@ class LibraryController(
     /**
      * Catalogs have come, loaded again or gone for subscriptions [ids] (see [changed]). When the one
      * on screen is among them its titles leave the screen until the rows are read again, as in
-     * [visibilityChanged]: a refresh may have moved one into a category the TV hides (F4). Another
+     * [visibilityChanged]: a refresh may have moved one into a category the TV hides (F4). So it is
+     * while Continue watching is on screen, which holds every subscription's films. Otherwise another
      * subscription's catalog only reads the chips and rows again in place.
      */
     fun catalogChanged(ids: Set<String>) {
         val s = _state.value
-        if (s.sources.getOrNull(s.source)?.id in ids) visibilityChanged() else refresh()
+        val mine = s.sources.getOrNull(s.source)?.id in ids
+        if (mine || s.rows.any { it.kind == LibraryRowKind.CONTINUE }) visibilityChanged() else refresh()
     }
 
     /** Focus comes down from the tab row; false when there is nothing to focus. */

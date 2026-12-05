@@ -86,10 +86,17 @@ class FilmPlayerController(
 
     /**
      * Where the film is, to keep (slice 3): every [saveEveryMs] while it plays, when it pauses, when it
-     * closes or ends, and at [saveNow]. Only once its picture has come: a film that never started
+     * closes or ends, and at [screenGone]. Only once its picture has come: a film that never started
      * has not moved from where it was opened.
      */
     var saved: (FilmClosed) -> Unit = {}
+
+    /**
+     * Where the engine is in the film playing under a key, and its length (0: unknown), read at the
+     * moment of a save; null when it is not playing that key. The reports the engine sends twice a
+     * second may be up to half a second old: a film paused or closed at 30 s must keep its place.
+     */
+    var reading: (key: String) -> Pair<Long, Long>? = { null }
 
     /** The viewer paused the film: coming back from standby does not start it again. */
     var paused = false
@@ -101,6 +108,8 @@ class FilmPlayerController(
     private var saveJob: Job? = null
     /** The film's picture has come since it was opened: from then on its place is worth keeping. */
     private var seen = false
+    /** Telly is off the screen (standby, another app): nothing plays, so nothing is kept every 15 s. */
+    private var away = false
     private var heldKey: RemoteKey? = null
     private var repeats = 0
     private var sessions = 0
@@ -120,19 +129,27 @@ class FilmPlayerController(
                 delay(saveEveryMs)
                 val p = _state.value ?: break
                 if (p.session != session) break
-                if (p.stage == FilmStage.PLAYING) save(p)
+                if (p.stage == FilmStage.PLAYING && !away) save(p)
             }
         }
     }
 
-    /** Hands on where the film is now (Telly leaves the screen); it stays open. */
-    fun saveNow() {
+    /** Telly leaves the screen: where the film is now is kept, and nothing more until [screenBack]. It stays open. */
+    fun screenGone() {
         _state.value?.let(::save)
+        away = true
+    }
+
+    /** Telly is on the screen again. */
+    fun screenBack() {
+        away = false
     }
 
     private fun save(p: FilmPlayer, ended: Boolean = false) {
         if (!seen || p.stage == FilmStage.UNAVAILABLE) return
-        saved(FilmClosed(p.film, p.positionMs, p.durationMs, ended))
+        if (ended) return saved(FilmClosed(p.film, p.positionMs, p.durationMs, true))
+        val (at, length) = reading(p.film.playKey) ?: (p.positionMs to p.durationMs)
+        saved(FilmClosed(p.film, at.coerceAtLeast(0L), length.coerceAtLeast(0L), false))
     }
 
     /**

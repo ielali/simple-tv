@@ -88,7 +88,8 @@ fun FilmDetailsView(d: FilmDetails, back: Int, play: (Int) -> Unit = {}) {
                     Facts(d)
                     Plot(d)
                     People(d)
-                    Watched(d)
+                    // A locked title shows no place (Q8): it cannot be resumed now.
+                    if (!d.locked) Watched(d)
                     if (d.locked) Locked() else Buttons(d, play)
                 }
             }

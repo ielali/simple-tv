@@ -167,7 +167,8 @@ app/src/main/kotlin/com/ielali/simpletv/
   player/PlaybackStats.kt Pure: first-picture time and freezes per channel, for the playback log (ADR-028)
   youtube/YouTubeEmbed.kt Parses YouTube links/ids (videos, live, playlists) and builds the player pages
   data/YouTubeProgress.kt Where each YouTube playlist channel stopped (ADR-023)
-  data/WatchStore.kt      watch_progress.json: where films stopped in Full mode (WatchProgress's rules)
+  data/WatchStore.kt      watch_progress.json: where films stopped in Full mode (WatchProgress's rules),
+                          changed in memory at once and written after, in order; known subscriptions only
   data/Channel.kt         Channel model + ChannelList (JSON, kotlinx.serialization)
   data/ChannelRepository.kt JSON-file persistence, StateFlow of the list
   data/AppSettings.kt     App-wide settings (YouTube playback mode)

@@ -1,0 +1,87 @@
+package com.ielali.simpletv.data
+
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+
+/** Where films stopped, kept in memory at once and written after (M5 slice 3). */
+@OptIn(ExperimentalCoroutinesApi::class)
+class WatchStoreTest {
+    private val dir = Files.createTempDirectory("watch").toFile()
+    private val path = File(dir, "watch_progress.json")
+    private val providers = mutableSetOf("p1", "p2")
+    private val hour = 3_600_000L
+
+    @After fun clean() { dir.deleteRecursively() }
+
+    private fun TestScope.store(prune: Boolean = true) =
+        WatchStore(path, backgroundScope, known = { it in providers }, clock = { 7L }, prune = prune, io = StandardTestDispatcher(testScheduler))
+
+    /** The file is written through JsonStore, on a real IO thread: wait for it a little. */
+    private fun TestScope.settle(done: () -> Boolean) {
+        repeat(400) {
+            runCurrent()
+            if (done()) return
+            Thread.sleep(5)
+        }
+    }
+
+    private fun onDisk(): WatchFile = Json { ignoreUnknownKeys = true }.decodeFromString(WatchFile.serializer(), path.readText())
+
+    @Test fun `a place shows at once and reaches the file after`() = runTest {
+        val s = store()
+        s.record("p1", CatalogType.FILM, "7", 600_000, hour, ended = false)
+        // Before any write has run: the screens already read it.
+        assertEquals(600_000L, WatchProgress.place(s.file.value, "p1", CatalogType.FILM, "7")?.positionMs)
+        assertFalse(path.exists())
+        settle { path.exists() }
+        assertEquals(s.current(), onDisk())
+    }
+
+    @Test fun `many saves in a row are written as the last of them`() = runTest {
+        val s = store()
+        for (i in 1..50) s.record("p1", CatalogType.FILM, "7", 60_000L * i, hour, ended = false)
+        settle { path.exists() && onDisk() == s.current() }
+        assertEquals(3_000_000L, WatchProgress.place(onDisk(), "p1", CatalogType.FILM, "7")?.positionMs)
+    }
+
+    @Test fun `a subscription removed keeps no place though its film saves after`() = runTest {
+        val s = store()
+        s.record("p1", CatalogType.FILM, "7", 600_000, hour, ended = false)
+        providers -= "p1"
+        s.forget("p1")
+        // The film still playing as its subscription went: its last save comes after.
+        s.record("p1", CatalogType.FILM, "7", 660_000, hour, ended = false)
+        settle { path.exists() && onDisk().places.isEmpty() }
+        assertTrue(s.current().places.isEmpty())
+        assertTrue(onDisk().places.isEmpty())
+    }
+
+    @Test fun `places of subscriptions no longer on the TV go at the start`() = runTest {
+        val f = WatchProgress.record(WatchProgress.record(WatchFile(), "p1", CatalogType.FILM, "7", 600_000, hour, 1), "gone", CatalogType.FILM, "8", 600_000, hour, 2)
+        path.writeText(Json.encodeToString(WatchFile.serializer(), f))
+        val s = store()
+        assertEquals(listOf("7"), s.current().places.map { it.id })
+        settle { onDisk().places.size == 1 }
+        assertEquals(listOf("7"), onDisk().places.map { it.id })
+    }
+
+    @Test fun `while a restore waits half done nothing is pruned`() = runTest {
+        val f = WatchProgress.record(WatchFile(), "gone", CatalogType.FILM, "8", 600_000, hour, 2)
+        path.writeText(Json.encodeToString(WatchFile.serializer(), f))
+        val s = store(prune = false)
+        assertEquals(listOf("8"), s.current().places.map { it.id })
+        assertNull(WatchProgress.place(s.current(), "p1", CatalogType.FILM, "8"))
+    }
+}

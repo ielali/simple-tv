@@ -220,9 +220,9 @@ private fun ResumePill(at: Long, percent: Int?) {
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = TellyColors.Ground, modifier = Modifier.size(16.dp))
-        Text(stringResource(R.string.film_resume_at, filmTime(at)), color = TellyColors.Ground, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(stringResource(R.string.film_resume_at, filmTime(at)), color = TellyColors.Ground, fontSize = captionSize(), fontWeight = FontWeight.Bold, maxLines = 1)
     }
-    percent?.let { Text(stringResource(R.string.film_watched_percent, it.toString()), color = TellyColors.Muted, fontSize = 16.sp, maxLines = 1) }
+    percent?.let { Text(stringResource(R.string.film_watched_percent, it.toString()), color = TellyColors.Muted, fontSize = captionSize(), maxLines = 1) }
 }
 
 /** "2024 · Drama · 1h 52m", each part only when it is known. Numbers stay in ASCII digits (handover section 6). */

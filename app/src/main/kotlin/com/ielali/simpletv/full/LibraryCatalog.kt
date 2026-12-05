@@ -28,10 +28,12 @@ class LibraryCatalog(
     private val details: (provider: String, type: CatalogType, id: String) -> FilmMeta?,
     /** Where films stopped (slice 3): Continue watching and the posters' bars. */
     private val places: () -> WatchFile,
+    /** Titles TMDB marks adult are not played now (Q8): their places are not shown. */
+    private val adultLocked: () -> Boolean,
 ) : LibraryData {
 
     private suspend fun reader() =
-        LibraryReader(catalogs.store(), { providers.current().providers.map { it.id to it.name } }, choices, revealed, details, places)
+        LibraryReader(catalogs.store(), { providers.current().providers.map { it.id to it.name } }, choices, revealed, details, places, adultLocked)
 
     override suspend fun sources(type: CatalogType): List<LibrarySource> = withContext(Dispatchers.IO) { reader().sources(type) }
 

@@ -295,6 +295,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        // A film's place is read from the engine at the moment it is kept (slice 3).
+        shellVm.film.reading = { key ->
+            if (vm.fullPlaying.value == key) {
+                val length = vm.engine.player.duration
+                vm.engine.positionMs() to (if (length == C.TIME_UNSET) 0L else length)
+            } else {
+                null
+            }
+        }
         // The film ran to its end: its player closes, and its details show again.
         lifecycleScope.launch { vm.engine.ended.collect { shellVm.film.onEnded(vm.fullPlaying.value) } }
         // Language changed on the config page: rebuild the screen in the new language. The view model,
@@ -415,18 +424,16 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         vm.controller.onAppVisible(app().settings.current().mode == TvMode.SIMPLE)
+        shellVm.film.screenBack()
     }
 
     override fun onStop() {
         vm.controller.onAppVisible(false)
         // A number typed just before HOME must not start a stream behind another app.
         shellVm.live.player.cancelDigits()
-        // The film playing keeps its place (slice 3), read from the engine before it lets go.
-        shellVm.film.state.value?.film?.playKey?.takeIf { it == vm.fullPlaying.value }?.let { key ->
-            val length = vm.engine.player.duration
-            shellVm.film.onProgress(key, vm.engine.positionMs(), if (length == C.TIME_UNSET) 0L else length)
-        }
-        shellVm.film.saveNow()
+        // The film playing keeps its place (slice 3), read from the engine before it lets go; nothing
+        // more is kept until Telly is back.
+        shellVm.film.screenGone()
         // Standby, or another app in front: a live channel gives up its stream until Telly is back.
         vm.engine.onScreenGone()
         // Counted before anything below asks for what to play again: that read is made with Telly gone.

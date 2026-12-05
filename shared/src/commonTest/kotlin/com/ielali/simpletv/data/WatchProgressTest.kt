@@ -26,10 +26,13 @@ class WatchProgressTest {
     }
 
     @Test
-    fun `stopping early again forgets the place`() {
+    fun `stopping before 30 seconds changes nothing`() {
         val f = WatchProgress.record(WatchFile(), "p1", film, "7", 600_000, hour, now = 1)
-        val g = WatchProgress.record(f, "p1", film, "7", 5_000, hour, now = 2)
-        assertNull(g.at("7"))
+        val g = WatchProgress.record(WatchProgress.record(f, "p1", film, "8", 60_000, hour, now = 2), "p1", film, "7", 5_000, hour, now = 3)
+        assertEquals(600_000L, g.at("7")?.positionMs)
+        // It keeps its place in the list too.
+        assertEquals(listOf("8", "7"), g.places.map { it.id })
+        assertEquals(f, WatchProgress.record(f, "p1", film, "7", 0, 0, now = 4))
     }
 
     @Test
@@ -39,7 +42,7 @@ class WatchProgressTest {
         assertTrue(p!!.watched)
         assertEquals(0L, p.positionMs)
         assertNull(WatchProgress.resumeAt(p))
-        assertTrue(WatchProgress.recent(f, film).isEmpty())
+        assertTrue(WatchProgress.resumable(f, film).none())
         val under = WatchProgress.record(WatchFile(), "p1", film, "7", 3_419_999, hour, now = 1)
         assertFalse(under.at("7")!!.watched)
     }
@@ -74,14 +77,13 @@ class WatchProgressTest {
     }
 
     @Test
-    fun `the row holds the 20 most recent places newest first`() {
+    fun `places to resume come newest first and only of the type asked`() {
         var f = WatchFile()
         for (i in 1..25) f = WatchProgress.record(f, "p${i % 2}", film, "$i", 60_000, hour, now = i.toLong())
         f = WatchProgress.record(f, "p1", film, "w", hour, hour, now = 100)
         f = WatchProgress.record(f, "p1", CatalogType.SERIES, "s", 60_000, hour, now = 101)
-        val row = WatchProgress.recent(f, film)
-        assertEquals(20, row.size)
-        assertEquals((25 downTo 6).map { "$it" }, row.map { it.id })
+        val row = WatchProgress.resumable(f, film).toList()
+        assertEquals((25 downTo 1).map { "$it" }, row.map { it.id })
     }
 
     @Test
@@ -89,7 +91,7 @@ class WatchProgressTest {
         var f = WatchProgress.record(WatchFile(), "p1", film, "a", 60_000, hour, now = 1)
         f = WatchProgress.record(f, "p1", film, "b", 60_000, hour, now = 2)
         f = WatchProgress.record(f, "p1", film, "a", 90_000, hour, now = 3)
-        assertEquals(listOf("a", "b"), WatchProgress.recent(f, film).map { it.id })
+        assertEquals(listOf("a", "b"), WatchProgress.resumable(f, film).map { it.id }.toList())
         assertEquals(2, f.places.size)
     }
 
@@ -122,8 +124,8 @@ class WatchProgressTest {
     fun `a file from elsewhere is cleaned as it is read`() {
         val f = WatchFile(
             places = listOf(
-                WatchPlace("p1", film, "a", positionMs = 60_000, durationMs = hour, updatedAt = 5),
                 WatchPlace("p1", film, "a", positionMs = 90_000, durationMs = hour, updatedAt = 9),
+                WatchPlace("p1", film, "a", positionMs = 60_000, durationMs = hour, updatedAt = 50),
                 WatchPlace("p1", film, "neg", positionMs = -5, durationMs = -1, updatedAt = 3),
                 WatchPlace("p1", CatalogType.LIVE, "live", positionMs = 60_000, updatedAt = 4),
                 WatchPlace("", film, "blank", positionMs = 60_000, updatedAt = 4),
@@ -132,7 +134,7 @@ class WatchProgressTest {
                 WatchPlace("p1", film, "w", positionMs = 70_000, durationMs = hour, watched = true, updatedAt = 1),
             ),
         )
-        val c = WatchProgress.clean(f)
+        val c = WatchProgress.clean(f, now = 100)
         assertEquals(listOf("a", "past", "w"), c.places.map { it.id })
         assertEquals(90_000L, c.at("a")?.positionMs)
         // Past the film's end: watched. Watched: no place.
@@ -147,5 +149,51 @@ class WatchProgressTest {
         assertEquals(f, Json { ignoreUnknownKeys = true }.decodeFromString(WatchFile.serializer(), json.encodeToString(WatchFile.serializer(), f)))
         val newer = """{"version":2,"places":[{"provider":"p1","type":"FILM","id":"7","positionMs":60000,"durationMs":1,"lang":"x"}],"other":1}"""
         assertEquals("7", Json { ignoreUnknownKeys = true }.decodeFromString(WatchFile.serializer(), newer).places.single().id)
+    }
+
+    @Test
+    fun `huge numbers neither overflow nor outrank what is watched later`() {
+        val f = WatchFile(
+            places = listOf(
+                WatchPlace("p1", film, "far", positionMs = Long.MAX_VALUE / 100 + 1, durationMs = 3_600_000_000, updatedAt = Long.MAX_VALUE),
+                WatchPlace("p1", film, "long", positionMs = 60_000, durationMs = 97_088_126_703_734_483),
+                WatchPlace("p1", film, "nolength", positionMs = Long.MAX_VALUE, durationMs = 0),
+            ),
+        )
+        val c = WatchProgress.clean(f, now = 1_000)
+        // Held to 48 hours: past the 48-hour length, so watched; never a negative product.
+        assertTrue(c.at("far")!!.watched)
+        assertEquals(1_000L, c.at("far")!!.updatedAt)
+        assertFalse(c.at("long")!!.watched)
+        assertEquals(WatchProgress.MAX_TIME_MS, c.at("long")!!.durationMs)
+        assertEquals(1, WatchProgress.percent(c.at("long")))
+        assertEquals(WatchProgress.MAX_TIME_MS, c.at("nolength")!!.positionMs)
+        assertEquals(99, WatchProgress.percent(WatchPlace("p1", film, "x", positionMs = Long.MAX_VALUE, durationMs = Long.MAX_VALUE / 2)))
+        val r = WatchProgress.record(WatchFile(), "p1", film, "7", Long.MAX_VALUE, Long.MAX_VALUE, now = 1)
+        assertTrue(r.at("7")!!.watched)
+        assertEquals(WatchProgress.MAX_TIME_MS, r.at("7")!!.durationMs)
+    }
+
+    @Test
+    fun `names that are not ids are never kept`() {
+        val bad = listOf("http://host/x", "a b", "a\nb", "x".repeat(WatchProgress.MAX_NAME + 1), "")
+        for (name in bad) {
+            assertTrue(WatchProgress.record(WatchFile(), name, film, "7", 60_000, hour, now = 1).places.isEmpty(), name)
+            assertTrue(WatchProgress.record(WatchFile(), "p1", film, name, 60_000, hour, now = 1).places.isEmpty(), name)
+        }
+        assertTrue(WatchProgress.record(WatchFile(), "p1", CatalogType.LIVE, "7", 60_000, hour, now = 1).places.isEmpty())
+        val ok = "x".repeat(WatchProgress.MAX_NAME)
+        assertEquals(1, WatchProgress.record(WatchFile(), ok, film, "u0123456789abcdef", 60_000, hour, now = 1).places.size)
+        val c = WatchProgress.clean(WatchFile(places = bad.map { WatchPlace("p1", film, it, positionMs = 60_000) }), now = 1)
+        assertTrue(c.places.isEmpty())
+    }
+
+    @Test
+    fun `a file of many places is cleaned to the first 500`() {
+        val f = WatchFile(places = (1..20_000).map { WatchPlace("p1", film, "$it", positionMs = 60_000, updatedAt = it.toLong()) })
+        val c = WatchProgress.clean(f, now = 100_000)
+        assertEquals(WatchProgress.MAX, c.places.size)
+        assertEquals("1", c.places.first().id)
+        assertEquals("500", c.places.last().id)
     }
 }

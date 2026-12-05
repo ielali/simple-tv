@@ -32,7 +32,8 @@ class LibraryReaderTest {
     private var subscriptions = listOf("p1" to "Harbour", "p2" to "Coast")
     private val meta = HashMap<String, FilmMeta>()
     private var watch = WatchFile()
-    private val reader = LibraryReader(store, { subscriptions }, { choices }, { revealed }, { _, type, id -> meta[FilmMeta.key(type, id)] }, { watch })
+    private var adultLocked = false
+    private val reader = LibraryReader(store, { subscriptions }, { choices }, { revealed }, { _, type, id -> meta[FilmMeta.key(type, id)] }, { watch }, { adultLocked })
 
     private val day = 86_400_000L
 
@@ -261,8 +262,8 @@ class LibraryReaderTest {
     @Test fun `continue watching covers every subscription`() = runTest {
         load()
         db.catalog().replace(Catalog("p2", 1, "xtream", listOf(CatalogItem(id = "c1", name = "Coast film", type = CatalogType.FILM, group = "Drama"))))
-        stopped("p2", "c1", 600_000, now = 2)
         stopped("p1", "f2", 600_000, now = 1)
+        stopped("p2", "c1", 600_000, now = 2)
         val row = reader.rows(harbour, CatalogType.FILM).rows.first()
         val items = reader.page(harbour, CatalogType.FILM, row, 0, 50).items
         assertEquals(listOf("p2" to "c1", "p1" to "f2"), items.map { it.providerId to it.itemId })
@@ -277,5 +278,36 @@ class LibraryReaderTest {
         assertEquals(50, f2.percent)
         assertEquals(3_000_000L, f2.resumeMs)
         assertNull(reader.page(harbour, CatalogType.FILM, drama, 0, 50).items.first { it.itemId == "f0" }.percent)
+    }
+
+    @Test fun `titles left out of continue watching do not take its seats`() = runTest {
+        load()
+        db.catalog().replace(Catalog("p2", 1, "xtream", (1..25).map { CatalogItem(id = "c$it", name = "Coast $it", type = CatalogType.FILM, group = "Drama") }))
+        for (i in 1..25) stopped("p2", "c$i", 600_000, now = i.toLong())
+        // The newest places: hidden, gone, of a subscription no longer on the TV.
+        stopped("p1", "f3", 600_000, now = 30)
+        stopped("p1", "f7", 600_000, now = 31)
+        stopped("p1", "gone", 600_000, now = 32)
+        stopped("p9", "c1", 600_000, now = 33)
+        val row = reader.rows(harbour, CatalogType.FILM).rows.first()
+        assertEquals(LibraryRowKind.CONTINUE to WatchProgress.ROW, row.kind to row.count)
+        val items = reader.page(harbour, CatalogType.FILM, row, 0, 50).items
+        assertEquals((25 downTo 6).map { "c$it" }, items.map { it.itemId })
+    }
+
+    @Test fun `a title locked as adult shows no place`() = runTest {
+        load()
+        meta[FilmMeta.key(CatalogType.FILM, "f2")] = FilmMeta("f2", CatalogType.FILM, adult = true)
+        stopped("p1", "f5", 600_000, now = 1)
+        stopped("p1", "f2", 600_000, now = 2)
+        adultLocked = true
+        val rows = reader.rows(harbour, CatalogType.FILM)
+        assertEquals(listOf("f5"), reader.page(harbour, CatalogType.FILM, rows.rows.first(), 0, 50).items.map { it.itemId })
+        val drama = rows.rows.first { it.id == "Drama" }
+        val f2 = reader.page(harbour, CatalogType.FILM, drama, 0, 50).items.first { it.itemId == "f2" }
+        assertNull(f2.percent)
+        assertNull(f2.resumeMs)
+        adultLocked = false
+        assertEquals(listOf("f2", "f5"), reader.page(harbour, CatalogType.FILM, reader.rows(harbour, CatalogType.FILM).rows.first(), 0, 50).items.map { it.itemId })
     }
 }

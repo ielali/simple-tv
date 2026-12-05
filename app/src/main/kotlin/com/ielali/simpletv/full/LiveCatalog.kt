@@ -49,6 +49,8 @@ class LiveCatalog(
     private val revealed: () -> Boolean = { false },
     /** Where films stopped (slice 3): a film result says how much of it was watched. */
     private val places: () -> com.ielali.simpletv.data.WatchFile = { com.ielali.simpletv.data.WatchFile() },
+    /** A title TMDB marks adult while such titles are not played (Q8): its result shows no percent. */
+    private val adultLocked: (provider: String, type: CatalogType, id: String) -> Boolean = { _, _, _ -> false },
 ) : LiveData, SearchData {
 
     private fun visible(provider: String, cats: List<CategoryCount>) =
@@ -244,7 +246,7 @@ class LiveCatalog(
                     minutes = item.minutes?.takeIf { it > 0 }, score = item.score,
                     percent = com.ielali.simpletv.data.WatchProgress.percent(
                         com.ielali.simpletv.data.WatchProgress.place(watched, provider, item.type, item.id),
-                    ),
+                    )?.takeUnless { adultLocked(provider, item.type, item.id) },
                 )
             },
         )

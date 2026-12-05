@@ -41,6 +41,7 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         choices = { tv.settings.current().categoryChoices },
         revealed = { tv.reveal.shown.value },
         places = { tv.watch.current() },
+        adultLocked = { provider, type, id -> adultLocked() && tv.meta.cached(provider, type, id)?.adult == true },
     )
     val live = LiveController(viewModelScope, catalog)
 
@@ -66,6 +67,7 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         // Only what the TV already holds: resting on a poster asks the provider for nothing (plan Q2).
         details = { provider, type, id -> tv.meta.cached(provider, type, id) },
         places = { tv.watch.current() },
+        adultLocked = ::adultLocked,
     )
     /** The subscription each tab was last put on: this TV's own memory, in no backup. */
     private val memory = app.getSharedPreferences("full", Context.MODE_PRIVATE)
@@ -85,11 +87,8 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
     val details = FilmDetailsController(viewModelScope, filmCatalog)
     val film = FilmPlayerController(viewModelScope).also { player ->
         // Where the film is, kept every 15 s, at a pause, when it closes or ends, and when Telly leaves (slice 3).
-        player.saved = { p ->
-            viewModelScope.launch {
-                runCatching { tv.watch.record(p.film.providerId, p.film.type, p.film.itemId, p.positionMs, p.durationMs, p.ended) }
-            }
-        }
+        // Kept in memory at once, written to the file after (WatchStore).
+        player.saved = { p -> tv.watch.record(p.film.providerId, p.film.type, p.film.itemId, p.positionMs, p.durationMs, p.ended) }
     }
     val shell = ShellController(live, pad, tv.reveal, search, films, series, details, film)
 
@@ -113,7 +112,10 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             // "Never play adult titles" or the rating country changed on the page: the open film follows.
-            tv.settings.settings.map { it.hideAdult to it.ratingCountry }.distinctUntilChanged().drop(1).collect { details.recheck() }
+            // Continue watching and Search's percent follow too: a locked title's place is not shown.
+            tv.settings.settings.map { it.hideAdult to it.ratingCountry }.distinctUntilChanged().drop(1).collect {
+                details.recheck(); recheckLibrary(); search.refresh()
+            }
         }
         viewModelScope.launch {
             // The PIN shows hidden categories, or they hide again: the lists follow at once.
@@ -133,11 +135,13 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
             // watching and Search's results are read again.
             tv.watch.file.drop(1).collect {
                 details.placeChanged()
-                if (film.state.value == null) {
-                    films.watchedChanged()
-                    search.refresh()
-                }
+                if (film.state.value == null) placesChanged()
             }
+        }
+        viewModelScope.launch {
+            // The film has closed: its last place is already in memory (WatchStore), so Continue
+            // watching and Search show it however long the file takes to write.
+            film.state.map { it != null }.distinctUntilChanged().drop(1).collect { open -> if (!open) placesChanged() }
         }
         viewModelScope.launch {
             // A catalog has come, or a subscription has gone: Films and Series read their rows again.
@@ -173,6 +177,14 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun playable(film: LibraryItem): Channel? = filmCatalog.playable(film)
 
     private fun refreshLibrary() { films.refresh(); series.refresh() }
+
+    private fun placesChanged() {
+        films.watchedChanged()
+        search.refresh()
+    }
+
+    /** Titles TMDB marks adult are not played now: "never play adult titles" is on and hidden ones are not shown (Q8). */
+    private fun adultLocked(): Boolean = tv.settings.current().hideAdult && !tv.reveal.shown.value
 
     /** What may be shown has changed (F4): nothing read under the old rule stays on screen. */
     private fun recheckLibrary() { films.visibilityChanged(); series.visibilityChanged() }

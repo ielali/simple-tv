@@ -259,11 +259,12 @@ class BackupRoutesTest {
             "providers.json" to json.encodeToString(ProviderList.serializer(), ProviderList(providers = listOf(provider, provider.copy(id = "p2", name = "Other")))),
             "settings.json" to """{"guardEnabled":true}""",
             "queue_progress.json" to """{"byChannel":{"c3":{"itemId":"9","positionMs":1000},"c4":{"itemId":"e2"}}}""",
-            // Two films to resume and one watched to its end.
+            // Two films to resume, one watched to its end and an episode (not counted as a film).
             "watch_progress.json" to """{"version":1,"places":[""" +
                 """{"provider":"p1","type":"FILM","id":"9","positionMs":600000,"durationMs":6000000,"watched":false,"updatedAt":30},""" +
                 """{"provider":"p2","type":"FILM","id":"4","positionMs":0,"durationMs":5000000,"watched":true,"updatedAt":20},""" +
-                """{"provider":"p1","type":"FILM","id":"5","positionMs":90000,"durationMs":0,"watched":false,"updatedAt":10}]}""",
+                """{"provider":"p1","type":"FILM","id":"5","positionMs":90000,"durationMs":0,"watched":false,"updatedAt":10},""" +
+                """{"provider":"p1","type":"SERIES","id":"s1","positionMs":90000,"durationMs":0,"watched":false,"updatedAt":5}]}""",
             "youtube_playlists.json" to """{"c2":{"index":3,"videoId":"abc","seconds":40}}""",
             "secrets.json" to """{"pin":"4321","tmdbKey":"tmdb-key-123","ytRefreshToken":"refresh-tok-456"}""",
             "guide/overrides.json" to """{"c1":"bbc.uk|BBC","c2":"","c3":"x|Y"}""",
@@ -417,10 +418,12 @@ class BackupRoutesTest {
             "channels.json" to """{"channels":[{"id":"","number":0,"name":"Tom &amp; Jerry","url":" http://x "},{"id":"b","number":0,"name":"","url":"u"}]}""",
             "providers.json" to """{"providers":[{"id":"p","name":"  ","url":" http://h ","password":"pw"}]}""",
             "secrets.json" to """{"pin":""}""",
-            // The same film twice, a live channel, a place past the end, a time below zero.
+            // The same film twice (the first listed is the newest), a live channel, a place past the end,
+            // a time below zero, an address for an id.
             "watch_progress.json" to """{"places":[""" +
-                """{"provider":"p1","type":"FILM","id":"9","positionMs":60000,"updatedAt":1},""" +
                 """{"provider":"p1","type":"FILM","id":"9","positionMs":120000,"updatedAt":5},""" +
+                """{"provider":"p1","type":"FILM","id":"9","positionMs":60000,"updatedAt":1},""" +
+                """{"provider":"p1","type":"FILM","id":"http://h/x","positionMs":60000,"updatedAt":1},""" +
                 """{"provider":"p1","type":"LIVE","id":"c","positionMs":60000,"updatedAt":4},""" +
                 """{"provider":"p1","type":"FILM","id":"past","positionMs":7000000,"durationMs":6000000,"updatedAt":3},""" +
                 """{"provider":"p1","type":"FILM","id":"neg","positionMs":-1,"updatedAt":2}]}""",

@@ -948,4 +948,23 @@ class LibraryControllerTest {
         assertEquals(LibraryRowKind.RECENT, c.s.rows[c.s.row].kind)
         assertEquals(LibraryStatus.READY, c.s.status)
     }
+
+    @Test fun `with continue watching on screen any catalog changing takes the titles off until read again`() = runTest {
+        val data = FakeLibrary(subs = listOf("harbour", "coast"), going = 2)
+        val c = library(data)
+        c.enter()
+        data.hold = true
+        // Coast's catalog: Continue watching may hold one of its films, now hidden (F4).
+        c.catalogChanged(setOf("coast"))
+        runCurrent()
+        assertEquals(LibraryStatus.LOADING, c.s.status)
+        assertTrue(c.s.rows.isEmpty())
+        assertEquals(null, c.s.hero)
+        data.hold = false
+        data.held.toList().forEach { it.resume(Unit) }
+        runCurrent()
+        assertEquals(LibraryStatus.READY, c.s.status)
+        assertEquals(LibraryRowKind.CONTINUE, c.s.rows[c.s.row].kind)
+        assertEquals("harbour", c.s.sources[c.s.source].id)
+    }
 }

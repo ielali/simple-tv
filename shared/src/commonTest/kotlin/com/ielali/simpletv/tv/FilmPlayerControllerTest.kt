@@ -436,7 +436,7 @@ class FilmPlayerControllerTest {
         assertTrue(r.saved.isEmpty())
         r.c.open(film)
         r.c.cannotPlay(key)
-        r.c.saveNow()
+        r.c.screenGone()
         r.c.close()
         assertTrue(r.saved.isEmpty())
     }
@@ -453,9 +453,38 @@ class FilmPlayerControllerTest {
 
     @Test fun `leaving the screen saves the place and the film stays open`() = runTest {
         val r = playing(at = 300_000)
-        r.c.saveNow()
+        r.c.screenGone()
         assertEquals(listOf(300_000L), r.saved.map { it.positionMs })
         assertNotNull(r.c.state.value)
+    }
+
+    @Test fun `nothing is saved every 15 seconds while Telly is off the screen`() = runTest {
+        val r = playing(at = 300_000)
+        r.c.screenGone()
+        advanceTimeBy(5 * FilmPlayerController.SAVE_EVERY_MS); runCurrent()
+        assertEquals(1, r.saved.size)
+        r.c.screenBack()
+        advanceTimeBy(FilmPlayerController.SAVE_EVERY_MS); runCurrent()
+        assertEquals(2, r.saved.size)
+    }
+
+    @Test fun `a pause or a close keeps the engines position at that moment`() = runTest {
+        val r = playing(at = 29_600)
+        // The last report said 29.6 s; the engine has gone on to 30.1 s since.
+        r.c.reading = { k -> if (k == key) 30_100L to 2 * hour else null }
+        r.c.onKey(RemoteKey.OK)
+        assertEquals(30_100L, r.saved.last().positionMs)
+        assertEquals(2 * hour, r.saved.last().durationMs)
+        r.c.reading = { k -> if (k == key) 30_400L to 2 * hour else null }
+        r.c.onKey(RemoteKey.BACK)
+        assertEquals(30_400L, r.saved.last().positionMs)
+    }
+
+    @Test fun `without a reading from the engine the last report is kept`() = runTest {
+        val r = playing(at = 300_000)
+        r.c.reading = { null }
+        r.c.close()
+        assertEquals(300_000L, r.saved.single().positionMs)
     }
 
     @Test fun `a film opened again saves under its new session only`() = runTest {
