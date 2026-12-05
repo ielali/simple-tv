@@ -12,8 +12,9 @@ import androidx.media3.ui.PlayerView
 import com.ielali.simpletv.tv.styleSubtitles
 
 /**
- * The player's picture for Full mode: no controls, letterboxed on black. [subtitles]: full screen
- * shows them, at Simple mode's sofa size (ADR-017); Live TV's small window never does.
+ * The player's picture for Full mode: no controls, letterboxed on black. [subtitles]: films, episodes
+ * and film channels full screen show them, at Simple mode's sofa size (ADR-017); live channels and
+ * Live TV's small window never do.
  */
 @UnstableApi
 @Composable

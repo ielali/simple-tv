@@ -44,12 +44,26 @@ class TrackChoiceTest {
         }
     }
 
-    @Test fun `film channels keep their own choice apart`() {
-        // Setting the household's choice never touches what a film channel asked for: that lives in
-        // its PlaylistSpec, and the settings carry only Full mode's films and series.
-        val merged = SettingsMerge.merge(AppSettings(), patch("""{"filmSubtitles": "en"}"""))
-        assertEquals("en", merged.filmSubtitles)
-        assertNull(merged.filmAudio)
+    @Test fun `a film without the households language shows no subtitles and plays its own sound`() {
+        val subs = listOf(Track(2, 0, "fre"), Track(3, 0, "spa", isDefault = true))
+        val audio = listOf(Track(1, 0, "spa", isDefault = true))
+        val wish = AppSettings(filmSubtitles = "en", filmAudio = "en").filmTracks
+        assertEquals(TrackPicker.Choice.Off, TrackPicker.subtitles(subs, wish.subtitles))
+        assertEquals(TrackPicker.Choice.Keep, TrackPicker.audio(audio, wish.audio))
+        val r = TrackPicker.report(subs, audio, wish)
+        assertNull(r.subtitlesShown)
+        assertTrue(r.subtitlesMissing)
+        assertTrue(r.audioMissing)
+    }
+
+    @Test fun `with the players selection the report says what it really plays`() {
+        // Neither soundtrack is the file's default: the player chose English (the TV's language), not the first.
+        val audio = listOf(Track(1, 0, "spa"), Track(1, 1, "eng", selected = true))
+        val subs = listOf(Track(2, 0, null, selected = true), Track(3, 0, "eng", isDefault = true))
+        val r = TrackPicker.report(subs, audio, TrackPicker.Wish(TrackPicker.ANY, null), selection = true)
+        assertEquals("en", r.audioShown)
+        assertEquals("", r.subtitlesShown, "the subtitles shown name no language")
+        assertNull(TrackPicker.report(subs.map { it.copy(selected = false) }, audio, TrackPicker.Wish(null, null), selection = true).subtitlesShown)
     }
 
     @Test fun `the report says which soundtrack plays`() {

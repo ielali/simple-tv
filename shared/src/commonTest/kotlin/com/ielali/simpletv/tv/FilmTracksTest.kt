@@ -225,4 +225,11 @@ class FilmTracksTest {
         r.c.tapTrack(9)
         assertEquals(1, r.chosen.size)
     }
+
+    @Test fun `languages the choice cannot keep are not offered`() = runTest {
+        val r = playing()
+        r.c.onTracks(key, report.copy(subtitleLanguages = listOf("french (france)", "en"), audioLanguages = listOf("x-y z", "ar")))
+        r.c.openTracks()
+        assertEquals(listOf(null, "en", "ar"), r.panel!!.rows.map { it.language })
+    }
 }

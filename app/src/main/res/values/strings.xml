@@ -245,7 +245,7 @@
     <string name="tracks_subtitles">Subtitles</string>
     <string name="tracks_soundtrack">Soundtrack</string>
     <string name="tracks_off">Off</string>
-    <string name="tracks_on">On</string>
+    <string name="tracks_on">Any language</string>
     <string name="tracks_one_sound">The sound plays as it comes.</string>
     <string name="hint_details">Details</string>
 </resources>

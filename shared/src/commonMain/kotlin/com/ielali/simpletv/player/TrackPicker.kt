@@ -14,7 +14,11 @@ object TrackPicker {
     /** Subtitles off; [ANY] shows the file's own choice of subtitles in whatever language. */
     const val ANY = "any"
 
-    data class Track(val group: Int, val index: Int, val language: String?, val isDefault: Boolean = false, val isForced: Boolean = false)
+    /** [selected]: the player plays this track now (known only once it has chosen; see [report]). */
+    data class Track(
+        val group: Int, val index: Int, val language: String?, val isDefault: Boolean = false, val isForced: Boolean = false,
+        val selected: Boolean = false,
+    )
 
     sealed interface Choice {
         /** Leave the player's own choice alone. */
@@ -101,11 +105,17 @@ object TrackPicker {
         val subtitlesUnlabelled: Boolean = false,
     )
 
-    fun report(text: List<Track>, audioTracks: List<Track>, wish: Wish): Report {
+    /**
+     * [selection]: the tracks carry what the player actually plays ([Track.selected]), which then
+     * says what is shown and heard; else both are worked out from the wishes, as the player will apply them.
+     */
+    fun report(text: List<Track>, audioTracks: List<Track>, wish: Wish, selection: Boolean = false): Report {
         val sub = subtitles(text, wish.subtitles)
         val aud = audio(audioTracks, wish.audio)
-        val shown = (sub as? Choice.Pick)?.let { p -> text.first { it.group == p.group && it.index == p.index } }
-        val playing = (aud as? Choice.Pick)?.let { p -> audioTracks.first { it.group == p.group && it.index == p.index } }
+        val shown = if (selection) text.firstOrNull { it.selected }
+        else (sub as? Choice.Pick)?.let { p -> text.first { it.group == p.group && it.index == p.index } }
+        val playing = if (selection) audioTracks.firstOrNull { it.selected }
+        else (aud as? Choice.Pick)?.let { p -> audioTracks.first { it.group == p.group && it.index == p.index } }
             ?: audioTracks.firstOrNull { it.isDefault } ?: audioTracks.firstOrNull()
         return Report(
             subtitleLanguages = languages(text),

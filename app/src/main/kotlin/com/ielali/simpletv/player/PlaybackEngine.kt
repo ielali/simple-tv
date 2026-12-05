@@ -51,7 +51,8 @@ class PlaybackEngine(context: Context) {
     val tracks: StateFlow<TrackPicker.Report?> = _tracks
 
     private var wish: TrackPicker.Wish? = null
-    private var appliedGroups = -1
+    /** The track groups the wishes were last applied to: a new set (another period, more tracks) applies them again. */
+    private var appliedGroups: List<androidx.media3.common.TrackGroup>? = null
 
     /** The id of the channel, film or episode on the engine (a film's is its play key, never an address). */
     val playingId: String? get() = currentChannel?.id
@@ -158,7 +159,8 @@ class PlaybackEngine(context: Context) {
      */
     private fun applyWish(tracks: Tracks) {
         val w = wish ?: return
-        if (tracks.groups.isEmpty() || tracks.groups.size == appliedGroups) return
+        if (tracks.groups.isEmpty()) return
+        val groups = tracks.groups.map { it.mediaTrackGroup }
         val text = ArrayList<TrackPicker.Track>()
         val audio = ArrayList<TrackPicker.Track>()
         tracks.groups.forEachIndexed { gi, g ->
@@ -169,6 +171,7 @@ class PlaybackEngine(context: Context) {
                     gi, i, f.language,
                     isDefault = f.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0,
                     isForced = f.selectionFlags and C.SELECTION_FLAG_FORCED != 0,
+                    selected = g.isTrackSelected(i),
                 )
                 when (g.type) {
                     C.TRACK_TYPE_TEXT -> text += t
@@ -176,7 +179,12 @@ class PlaybackEngine(context: Context) {
                 }
             }
         }
-        appliedGroups = tracks.groups.size
+        // Our own choice comes back as the same groups with another selection: report it, apply nothing.
+        if (groups == appliedGroups) {
+            _tracks.value = TrackPicker.report(text, audio, w, selection = true)
+            return
+        }
+        appliedGroups = groups
         // A choice made again (retrack) replaces the last one: a soundtrack no longer wished for goes.
         val params = player.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -192,6 +200,7 @@ class PlaybackEngine(context: Context) {
             params.setOverrideForType(TrackSelectionOverride(tracks.groups[a.group].mediaTrackGroup, a.index))
         }
         player.trackSelectionParameters = params.build()
+        // What the player will show until its own selection comes back in the next onTracksChanged.
         _tracks.value = TrackPicker.report(text, audio, w)
     }
 
@@ -207,7 +216,7 @@ class PlaybackEngine(context: Context) {
         letGo = false
         // Each item starts from the player's own track choice; a film's wishes apply once its tracks load.
         wish = tracks
-        appliedGroups = -1
+        appliedGroups = null
         _tracks.value = null
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .clearOverrides()
@@ -238,7 +247,7 @@ class PlaybackEngine(context: Context) {
     fun retrack(tracks: TrackPicker.Wish) {
         if (wish == null || currentChannel == null) return
         wish = tracks
-        appliedGroups = -1
+        appliedGroups = null
         applyWish(player.currentTracks)
     }
 

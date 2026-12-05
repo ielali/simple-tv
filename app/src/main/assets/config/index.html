@@ -3034,13 +3034,17 @@ screens.settings = (() => {
    * one more choice.
    */
   function filmTracksFields(s) {
-    const seg = (choices, now, attr, label) => {
-      const list = choices.some(([k]) => k === now) ? choices : choices.concat([[now, langName(now)]]);
-      return `<div class="field"><span>${label}</span><div class="seg full" role="radiogroup" aria-label="${label} for films and series">${list.map(([k, l]) => `<button data-${attr}="${esc(k)}" class="${now === k ? 'on' : ''}" role="radio" aria-checked="${now === k}" ${k === 'ar' ? 'lang="ar"' : ''}>${esc(l)}</button>`).join('')}</div></div>`;
+    const field = (choices, now, attr, label) => {
+      const named = choices.some(([k]) => k === now);
+      // Every language the TV knows by name, and the one chosen there if the page does not.
+      const others = Object.keys(LANG_NAME).filter((k) => !choices.some(([c]) => c === k));
+      if (now && !named && !others.includes(now)) others.push(now);
+      return `<div class="field"><span>${label}</span><div class="seg full" role="radiogroup" aria-label="${label} for films and series">${choices.map(([k, l]) => `<button data-${attr}="${esc(k)}" class="${now === k ? 'on' : ''}" role="radio" aria-checked="${now === k}" ${k === 'ar' ? 'lang="ar"' : ''}>${esc(l)}</button>`).join('')}</div>
+        <span class="inp" style="max-width:340px;margin-top:6px"><select data-${attr}-other aria-label="Another language for ${label.toLowerCase()}"><option value="" ${named ? 'selected' : ''}>Another language…</option>${others.map((k) => `<option value="${esc(k)}" ${now === k ? 'selected' : ''}>${esc(langName(k))}</option>`).join('')}</select></span></div>`;
     };
     return `<div class="col g8"><div style="font-weight:600">Films and series in Full mode</div>
-      ${seg(SUB_CHOICES, s.filmSubtitles || '', 'fsub', 'Subtitles')}
-      ${seg(AUDIO_CHOICES, s.filmAudio || '', 'faudio', 'Soundtrack')}
+      ${field(SUB_CHOICES, s.filmSubtitles || '', 'fsub', 'Subtitles')}
+      ${field(AUDIO_CHOICES, s.filmAudio || '', 'faudio', 'Soundtrack')}
       <p class="hint">Also chosen on the TV while one plays: hold OK. A film without that language plays without subtitles, or with its own sound. Film channels keep their own choice.</p></div>`;
   }
   /** The play build has no home guard (ADR-033): /api/guard says available: false. */
@@ -3450,6 +3454,8 @@ screens.settings = (() => {
     $('#adSw', el).onclick = () => setSetting({ hideAdult: !S().hideAdult });
     $$('[data-fsub]', el).forEach((b) => b.onclick = () => setSetting({ filmSubtitles: b.dataset.fsub || null }, 'Saved. Films and series in Full mode follow it.'));
     $$('[data-faudio]', el).forEach((b) => b.onclick = () => setSetting({ filmAudio: b.dataset.faudio || null }, 'Saved. Films and series in Full mode follow it.'));
+    const fso = $('[data-fsub-other]', el); if (fso) fso.onchange = () => { if (fso.value) setSetting({ filmSubtitles: fso.value }, 'Saved. Films and series in Full mode follow it.'); };
+    const fao = $('[data-faudio-other]', el); if (fao) fao.onchange = () => { if (fao.value) setSetting({ filmAudio: fao.value }, 'Saved. Films and series in Full mode follow it.'); };
     $$('[data-yt]', el).forEach((b) => b.onclick = () => setSetting({ youtubePlayback: b.dataset.yt }));
     $('#keySave', el).onclick = async () => { const v = $('#ytKey').value.trim(); if (!v) return; try { await saving(() => PUT('/api/youtube/key', { key: v }), 'Saved. @ links work now.'); state.status = await GET('/api/status'); paint(); } catch (e) { /* toast */ } };
     const kr = $('#keyRemove', el); if (kr) kr.onclick = async () => { try { await saving(() => PUT('/api/youtube/key', { key: '' }), 'Removed.'); state.status = await GET('/api/status'); paint(); } catch (e) { /* toast */ } };

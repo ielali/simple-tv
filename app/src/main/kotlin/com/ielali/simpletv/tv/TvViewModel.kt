@@ -543,8 +543,19 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun fullChooseTrack(kind: TrackKind, language: String?) {
         viewModelScope.launch {
-            simpleTv.settings.update { s ->
-                SettingsMerge.sanitize(if (kind == TrackKind.SUBTITLES) s.copy(filmSubtitles = language) else s.copy(filmAudio = language))
+            try {
+                simpleTv.settings.update { s ->
+                    SettingsMerge.sanitize(if (kind == TrackKind.SUBTITLES) s.copy(filmSubtitles = language) else s.copy(filmAudio = language))
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // settings.json could not be written (a full disk): the film playing still takes the
+                // choice, which lasts until it closes, and playback never stops for it (A2).
+                android.util.Log.w("SimpleTvPlayback", "film tracks not saved: ${e.javaClass.simpleName}")
+                val now = simpleTv.settings.current()
+                val wish = if (kind == TrackKind.SUBTITLES) now.filmTracks.copy(subtitles = language) else now.filmTracks.copy(audio = language)
+                if (!simpleMode() && fullFilmId != null && engine.playingId == fullFilmId) engine.retrack(wish)
             }
         }
     }

@@ -6,7 +6,7 @@ enum class TrackKind { SUBTITLES, SOUNDTRACK }
 
 /**
  * One line of the subtitles and soundtrack panel. [language]: a language code; for subtitles null is
- * Off and [TrackPicker.ANY] the file's subtitles that name no language ("On"). [chosen]: what plays now.
+ * Off and [TrackPicker.ANY] "Any language", offered where some of the file's subtitles name no language. [chosen]: what plays now.
  */
 data class TrackRow(val kind: TrackKind, val language: String?, val chosen: Boolean)
 
@@ -31,22 +31,25 @@ data class TrackPanel(val rows: List<TrackRow>, val focus: Int = 0) {
             return TrackPanel(rows, if (at >= 0) at else focus.coerceIn(0, rows.lastIndex))
         }
 
+        private fun keepable(language: String) = TrackPicker.cleanWish(language, allowAny = false) == language
+
         private fun rows(report: TrackPicker.Report?): List<TrackRow> {
             val shown = report?.subtitlesShown
             val subtitles = buildList {
                 add(null)
                 if (report?.subtitlesUnlabelled == true) add(TrackPicker.ANY)
-                report?.subtitleLanguages?.let(::addAll)
+                // Only languages the household's choice can keep (a tag such as "French (France)" cannot).
+                report?.subtitleLanguages?.filter(::keepable)?.let(::addAll)
             }.map { lang ->
                 val chosen = when (lang) {
                     null -> shown == null
-                    // Subtitles shown that name no language are the "On" line's.
+                    // Subtitles shown that name no language are the "Any language" line's.
                     TrackPicker.ANY -> shown == ""
                     else -> shown == lang
                 }
                 TrackRow(TrackKind.SUBTITLES, lang, chosen)
             }
-            val sound = report?.audioLanguages.orEmpty().map { TrackRow(TrackKind.SOUNDTRACK, it, it == report?.audioShown) }
+            val sound = report?.audioLanguages.orEmpty().filter(::keepable).map { TrackRow(TrackKind.SOUNDTRACK, it, it == report?.audioShown) }
             return subtitles + sound
         }
     }
