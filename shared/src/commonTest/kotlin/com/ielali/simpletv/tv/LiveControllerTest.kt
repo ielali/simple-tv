@@ -484,6 +484,120 @@ class LiveControllerTest {
         assertNull(c.state.value.playing)
     }
 
+    @Test fun `the channel from before the PIN closes when it was tuned again under it`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        c.press(RemoteKey.BACK); runCurrent()
+        c.hiddenShown()
+        c.press(RemoteKey.OK); runCurrent()
+        assertEquals("harbour:Sport:0", c.player.state.value?.channel?.key)
+        c.hiddenHid()
+        assertNull(c.player.state.value)
+        assertNull(c.state.value.playing)
+    }
+
+    @Test fun `the channel from before the PIN leaves the window when it was tuned again under it`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        c.press(RemoteKey.BACK); runCurrent()
+        c.hiddenShown()
+        c.press(RemoteKey.OK); runCurrent()
+        c.press(RemoteKey.BACK); runCurrent()
+        assertEquals("harbour:Sport:0", c.state.value.playing?.key)
+        c.hiddenHid()
+        assertNull(c.state.value.playing)
+    }
+
+    @Test fun `the channel from before the PIN found again in Search under it closes`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        val before = c.player.state.value!!
+        c.press(RemoteKey.BACK); runCurrent()
+        c.hiddenShown()
+        c.play(before.channel, before.place); runCurrent()
+        c.player.onKey(RemoteKey.BACK); runCurrent()
+        assertEquals("harbour:Sport:0", c.state.value.playing?.key)
+        c.hiddenHid()
+        assertNull(c.state.value.playing)
+    }
+
+    @Test fun `options opened under the PIN on the channel from before it close`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        c.press(RemoteKey.BACK); runCurrent()
+        c.hiddenShown()
+        c.press(RemoteKey.MENU)
+        assertEquals("harbour:Sport:0", c.editor.state.value.options?.channel?.key)
+        c.hiddenHid()
+        assertNull(c.editor.state.value.options)
+        // Nothing was tuned: the window keeps the channel it had before the PIN.
+        assertEquals("harbour:Sport:0", c.state.value.playing?.key)
+    }
+
+    @Test fun `a step still being read when hidden categories hide lands nowhere`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        c.hiddenShown()
+        // One of My channels, chosen from a category the PIN showed: up and down move through that list.
+        val sport = Place(LiveSource("harbour", SourceKind.SUBSCRIPTION, "harbour", 705, 3), LiveCategory("Sport", "Sport", 482), "", 3, 482)
+        c.play(data.mineList()[1], sport); runCurrent()
+        data.hold = true
+        c.player.onKey(RemoteKey.UP); runCurrent()
+        assertEquals(1, data.held.size)
+        c.hiddenHid()
+        data.hold = false
+        data.held.single().complete(Unit); runCurrent()
+        val p = c.player.state.value!!
+        assertEquals("mine:2", p.channel.key)
+        // Up and down are My channels' from here on, and BACK returns to its card.
+        assertTrue(p.place.mine)
+        assertEquals(1, p.place.index)
+        c.player.onKey(RemoteKey.UP); runCurrent()
+        assertEquals("mine:3", c.player.state.value?.channel?.key)
+    }
+
+    @Test fun `a number being typed outlives the channel that closes under it`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.hiddenShown()
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        c.press(RemoteKey.DIGIT_2)
+        c.hiddenHid()
+        assertNull(c.player.state.value)
+        assertEquals("2", c.player.digits.value)
+        advanceTimeBy(PlaybackController.DIGIT_TIMEOUT_MS + 1); runCurrent()
+        assertEquals("mine:2", c.player.state.value?.channel?.key)
+    }
+
+    @Test fun `a number being typed outlives a channel whose category was just hidden`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.OK); runCurrent()
+        c.press(RemoteKey.DIGIT_2)
+        data.hiddenGroups = setOf("Sport")
+        c.refreshCategories(); runCurrent()
+        assertNull(c.player.state.value)
+        assertEquals("2", c.player.digits.value)
+        advanceTimeBy(PlaybackController.DIGIT_TIMEOUT_MS + 1); runCurrent()
+        assertEquals("mine:2", c.player.state.value?.channel?.key)
+    }
+
     @Test fun `My channels stay on when hidden categories hide again`() = runTest {
         val data = FakeData()
         val c = live(data)
@@ -762,6 +876,16 @@ class LiveControllerTest {
         c.press(RemoteKey.BACK)
         assertEquals(LiveScreen.HOME, c.state.value.screen, "a My channels number returns to its card")
         assertEquals(3, c.state.value.homeFocus)
+    }
+
+    @Test fun `Full mode opening again drops a number being typed`() = runTest {
+        val c = live()
+        toBrowse(c)
+        c.press(RemoteKey.DIGIT_4)
+        c.reset()
+        assertEquals("", c.player.digits.value)
+        advanceTimeBy(PlaybackController.DIGIT_TIMEOUT_MS + 1); runCurrent()
+        assertNull(c.player.state.value)
     }
 
     @Test fun `BACK drops typed numbers before it steps back`() = runTest {

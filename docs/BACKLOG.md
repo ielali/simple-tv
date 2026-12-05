@@ -233,6 +233,10 @@ the handover's open questions for it (section 8) and records them in ADR-036.
   hide again (the PIN's session ends, the page hides one), so a hidden category's channels can stay
   on screen for a moment. Films, Series and Search clear at once; Live TV should too (found in the
   M5 slice 1 review).
+- Search at the TV's largest text size (1.3): with five-digit counts the last filter ("Series")
+  runs off the row, and in Arabic a result's second line ("Film · 1974") is cut off at the bottom.
+  Let the filters shrink their counts or scroll, and give the rows room for the taller Arabic line
+  (seen on the Kogan with a 75,000-film search in the M5 slice 2 check; older than M5).
 - A title's kept details are read from one file per subscription that the TV holds whole in memory
   (MetadataService, used by the page's lists, film channels and now Films and Series). Move them
   into the cache database so a large subscription's details are read a title at a time (found in the

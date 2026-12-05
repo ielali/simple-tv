@@ -104,9 +104,32 @@ class PlaybackController(
     }
 
     fun close() {
-        stepJob?.cancel(); bannerJob?.cancel(); stageJob?.cancel(); target = null
         tuner.onCancel()
+        dismiss()
+    }
+
+    /**
+     * The channel leaves full screen without a key from the viewer: its category was hidden, or
+     * hidden categories hid again over it. A number being typed is left to tune: it is for My channels.
+     */
+    fun dismiss() {
+        stepJob?.cancel(); bannerJob?.cancel(); stageJob?.cancel(); target = null
         _state.value = null
+    }
+
+    /**
+     * Hidden categories have hidden again over one of My channels playing full screen. A step still
+     * being read is called off: it was asked while the PIN showed them, and may land on a channel
+     * only the PIN showed. Up and down move through My channels from here on, not the list the
+     * channel was chosen from while they were shown; BACK returns to its card.
+     */
+    fun backToMine() {
+        val p = _state.value ?: return
+        if (p.place.mine) return
+        stepJob?.cancel(); target = null
+        val list = mine()
+        val i = list.indexOfFirst { it.lineupId != null && it.lineupId == p.channel.lineupId }
+        _state.value = p.copy(place = Place.mine(i.coerceAtLeast(0), list.size))
     }
 
     fun onKey(key: RemoteKey?, repeat: Boolean = false): PlayerResult {

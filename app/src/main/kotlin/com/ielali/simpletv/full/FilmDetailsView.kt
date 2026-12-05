@@ -43,6 +43,7 @@ import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
 import com.ielali.simpletv.R
+import com.ielali.simpletv.data.TextClean
 import com.ielali.simpletv.full.theme.TellyColors
 import com.ielali.simpletv.full.theme.TellyDimens
 import com.ielali.simpletv.full.theme.TellyType
@@ -120,7 +121,7 @@ private fun Facts(d: FilmDetails) {
     }
     // Numbers stay in ASCII digits in every language (handover section 6).
     val score = d.score?.takeIf { it > 0 }?.let { stringResource(R.string.film_score, String.format(Locale.ROOT, "%.1f", it)) }
-    val line = listOfNotNull(d.year?.toString(), d.genres.firstOrNull(), length, score).joinToString(" · ")
+    val line = TextClean.facts(listOfNotNull(d.year?.toString(), d.genres.firstOrNull(), length, score))
     Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (line.isNotEmpty()) {
             Text(line, color = Color(0xFFD9DFEB), fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
@@ -149,7 +150,7 @@ private fun Plot(d: FilmDetails) {
 private fun People(d: FilmDetails) {
     val cast = d.cast.take(4).takeIf { it.isNotEmpty() }?.let { stringResource(R.string.film_cast, it.joinToString(stringResource(R.string.list_comma))) }
     val director = d.director?.let { stringResource(R.string.film_director, it) }
-    val line = listOfNotNull(cast, director).joinToString(" · ")
+    val line = TextClean.facts(listOfNotNull(cast, director))
     if (line.isNotEmpty()) {
         Text(line, color = TellyColors.Muted, fontSize = captionSize(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
     }
