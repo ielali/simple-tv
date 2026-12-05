@@ -8,6 +8,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
@@ -51,6 +54,13 @@ class CatalogRepository(
             .onFailure { Log.w(TAG, "Catalog move failed: ${FetchErrors.redact(it.toString())}") }
         Log.i(TAG, "Catalogs ready in ${System.currentTimeMillis() - start} ms")
     }
+
+    /**
+     * When each subscription's catalog last loaded. It changes as one lands and as a subscription
+     * goes, so Full mode's Films and Series read their rows again.
+     */
+    val loadedAt: Flow<Map<String, Long>> =
+        meta.value.map { m -> m.statuses.mapValues { it.value.lastGood } }.distinctUntilChanged()
 
     /** The catalog queries, once the database is ready. */
     suspend fun store(): CatalogStore = store.also { ready.await() }

@@ -46,6 +46,9 @@ class ShellController(
     private val reveal: HiddenReveal? = null,
     /** Search (M4); without it the tab says "later". */
     private val search: SearchController? = null,
+    /** Films and Series (M5); without them the tabs say "later". */
+    private val films: LibraryController? = null,
+    private val series: LibraryController? = null,
 ) {
     /** Settings' rows, top to bottom. */
     val settingsItems: List<SettingsItem> =
@@ -56,6 +59,27 @@ class ShellController(
 
     /** Full screen was opened from Search: its BACK returns to Search, not to Live TV. */
     private var fromSearch = false
+
+    init {
+        // Films or Series lost everything it could focus (its categories hidden from the page while
+        // focus was in its rows): the tab row has focus again.
+        films?.lost = { contentLost(Tab.FILMS) }
+        series?.lost = { contentLost(Tab.SERIES) }
+    }
+
+    private fun library(tab: Tab): LibraryController? = when (tab) {
+        Tab.FILMS -> films
+        Tab.SERIES -> series
+        else -> null
+    }
+
+    private fun contentLost(tab: Tab) {
+        val s = _state.value
+        if (s.tab == tab && s.focus == ShellFocus.CONTENT) _state.value = s.copy(focus = ShellFocus.TABS)
+    }
+
+    /** Focus is going somewhere other than Films' or Series' rows. */
+    private fun leaveLibraries() { films?.leave(); series?.leave() }
 
     /**
      * [rtl]: the TV reads right to left, so the arrows mirror. [repeat]: the key is held and this is
@@ -83,6 +107,7 @@ class ShellController(
         // took focus to the tab row tunes a moment later): BACK must close it, never leave Telly.
         if (live != null && live.player.state.value != null) {
             if (s.tab != Tab.LIVE || s.focus != ShellFocus.CONTENT || s.modeDialog != null) {
+                leaveLibraries()
                 s = s.copy(tab = Tab.LIVE, focus = ShellFocus.CONTENT, modeDialog = null)
                 _state.value = s
             }
@@ -113,9 +138,16 @@ class ShellController(
         // dialog has no typing, so a number closes it too.
         if (live != null && key?.digit != null) {
             if (repeat) return HANDLED
+            leaveLibraries()
             live.enter()
             _state.value = s.copy(tab = Tab.LIVE, focus = ShellFocus.CONTENT, modeDialog = null)
             return ShellResult(live.onKey(key, rtl = false).handled)
+        }
+        // Films' and Series' rows take every other key, repeats included: a held arrow speeds up there.
+        library(s.tab)?.takeIf { s.modeDialog == null && s.focus == ShellFocus.CONTENT }?.let { lib ->
+            val r = lib.onKey(key, rtl, repeat)
+            if (r.toTabs) _state.value = s.copy(focus = ShellFocus.TABS)
+            return ShellResult(r.handled)
         }
         if (repeat && key !in ARROWS) return if (key == null) NOT_HANDLED else ShellResult(onKeyDryRun(key, s))
         s.modeDialog?.let { return onDialogKey(key, it, rtl) }
@@ -133,7 +165,11 @@ class ShellController(
             next -> { move(tabs[(s.tab.ordinal + 1).coerceAtMost(tabs.lastIndex)]); HANDLED }
             previous -> { move(tabs[(s.tab.ordinal - 1).coerceAtLeast(0)]); HANDLED }
             RemoteKey.DOWN, RemoteKey.OK -> {
-                if (hasContent(s.tab)) {
+                val lib = library(s.tab)
+                if (lib != null) {
+                    // Nothing to focus while it loads, or with no films: focus stays on the tab row.
+                    if (lib.enter()) _state.value = s.copy(focus = ShellFocus.CONTENT)
+                } else if (hasContent(s.tab)) {
                     if (s.tab == Tab.LIVE) live?.enter()
                     if (s.tab == Tab.SEARCH) search?.enter(rtl)
                     _state.value = s.copy(focus = ShellFocus.CONTENT)
@@ -260,7 +296,10 @@ class ShellController(
         s.modeDialog != null || key in setOf(RemoteKey.OK, RemoteKey.BACK, RemoteKey.ESCAPE)
 
     /** Full mode opens again (after Simple mode): on Live TV, the tab row focused, no dialog. */
-    fun reset() { _state.value = ShellState(); fromSearch = false; okDown = false; pad?.close(); live?.reset(); search?.reset() }
+    fun reset() {
+        _state.value = ShellState(); fromSearch = false; okDown = false
+        pad?.close(); live?.reset(); search?.reset(); films?.reset(); series?.reset()
+    }
 
     /** The switch to Simple did not save: the dialog comes back on Simple, saying so. */
     fun switchFailed() {
@@ -285,11 +324,24 @@ class ShellController(
 
     fun selectTab(tab: Tab) { if (_state.value.modeDialog == null && pad?.isOpen != true) move(tab) }
 
+    /**
+     * A touch in Films or Series, while it is the open tab: [act] is what was touched (a poster, a
+     * subscription's chip, Try again), and focus follows it into the rows.
+     */
+    fun touchLibrary(tab: Tab, act: LibraryController.() -> Unit) {
+        val lib = library(tab) ?: return
+        val s = _state.value
+        if (s.tab != tab || s.modeDialog != null || pad?.isOpen == true || live?.player?.state?.value != null) return
+        lib.act()
+        if (lib.state.value.active) _state.value = _state.value.copy(focus = ShellFocus.CONTENT)
+    }
+
     /** A tap or TalkBack's activate in Live TV's content puts focus there. */
     fun focusLive() {
         val s = _state.value
         if (live == null || s.modeDialog != null || pad?.isOpen == true) return
         if (s.tab != Tab.LIVE || s.focus != ShellFocus.CONTENT) live.enter()
+        leaveLibraries()
         _state.value = s.copy(tab = Tab.LIVE, focus = ShellFocus.CONTENT)
     }
 
@@ -297,6 +349,7 @@ class ShellController(
     fun openSettingsItem(item: SettingsItem) {
         if (item !in settingsItems || _state.value.modeDialog != null || pad?.isOpen == true) return
         val s = ShellState(tab = Tab.SETTINGS, focus = ShellFocus.CONTENT, settingsItem = item)
+        leaveLibraries()
         _state.value = s
         openItem(item, s)
     }
@@ -309,10 +362,13 @@ class ShellController(
     }
 
     private fun move(tab: Tab) {
+        leaveLibraries()
         _state.value = _state.value.copy(tab = tab, focus = ShellFocus.TABS)
+        // Films and Series read their rows as the tab is chosen, and again each time it is.
+        library(tab)?.open()
     }
 
-    /** Tabs with something to focus: Settings, Live TV and Search; the rest in their milestones. */
+    /** Tabs with something to focus besides Films and Series: Settings, Live TV and Search; the Guide in M6. */
     private fun hasContent(tab: Tab) = tab == Tab.SETTINGS || (tab == Tab.LIVE && live != null) || (tab == Tab.SEARCH && search != null)
 
     private companion object {

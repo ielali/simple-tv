@@ -1,0 +1,487 @@
+package com.ielali.simpletv.tv
+
+import com.ielali.simpletv.data.CatalogType
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/**
+ * A subscription as Films or Series offers it: how many titles of the tab's kind the TV shows from it.
+ * [loaded] false before its catalog first comes; [hidden]: some of its categories are hidden (F4).
+ */
+data class LibrarySource(
+    val id: String,
+    val name: String,
+    val count: Int,
+    val loaded: Boolean = true,
+    val hidden: Boolean = false,
+)
+
+/** What a row of posters holds: the titles the provider added last, or one of its categories. */
+enum class LibraryRowKind { RECENT, CATEGORY }
+
+/** A row of posters. [id] is the category ("" is "No category"); [count] how many titles it holds. */
+data class LibraryRow(val kind: LibraryRowKind, val id: String, val count: Int) {
+    val key: String get() = "${kind.name}:$id"
+}
+
+/**
+ * A film or a series as its poster and the hero show it. Lists carry no address: a title is found by
+ * [providerId] and [itemId] when it plays. [genres] and [backdrop] only when its details are already
+ * on the TV: resting on a poster asks the provider for nothing (plan Q2).
+ */
+data class LibraryItem(
+    val key: String,
+    val type: CatalogType,
+    val providerId: String,
+    val itemId: String,
+    val name: String,
+    val poster: String? = null,
+    val year: Int? = null,
+    val minutes: Int? = null,
+    val score: Double? = null,
+    val genres: List<String> = emptyList(),
+    val backdrop: String? = null,
+)
+
+/** One page of a row: the [total] it comes from and the titles from [offset]. */
+data class LibraryPage(val total: Int, val offset: Int, val items: List<LibraryItem>)
+
+/** A subscription's rows, top to bottom; [hidden]: some categories were left out (F4). */
+data class LibraryRows(val rows: List<LibraryRow>, val hidden: Boolean)
+
+/** What Films and Series read; the app answers from the cache database (ADR-038). */
+interface LibraryData {
+    /** Every subscription, with how many titles of [type] the TV shows from it. */
+    suspend fun sources(type: CatalogType): List<LibrarySource>
+
+    /** Added recently, then each category in the provider's order; hidden categories left out. */
+    suspend fun rows(source: LibrarySource, type: CatalogType): LibraryRows
+
+    suspend fun page(source: LibrarySource, type: CatalogType, row: LibraryRow, offset: Int, limit: Int): LibraryPage
+}
+
+/**
+ * [WAITING]: a subscription is there but its catalog has not come yet. [EMPTY]: no subscription has a
+ * title of this kind the TV shows. [FAILED]: the list could not be read; OK tries again.
+ */
+enum class LibraryStatus { LOADING, READY, EMPTY, WAITING, FAILED }
+
+/** Where focus is: the subscriptions' chips (only with two or more), or the rows of posters. */
+enum class LibraryArea { SOURCES, ROWS }
+
+/**
+ * A row as it is drawn: [focus] is the poster its focus rests on, [first] the first poster drawn and
+ * [items] the posters from there (null while their page loads), one more than fits so the next peeks in.
+ */
+data class ShownRow(val row: LibraryRow, val focus: Int, val first: Int, val total: Int, val items: List<LibraryItem?>)
+
+data class LibraryState(
+    val type: CatalogType,
+    val status: LibraryStatus = LibraryStatus.LOADING,
+    /** Whether focus is in the tab's content at all (false while the tab row has it). */
+    val active: Boolean = false,
+    val area: LibraryArea = LibraryArea.ROWS,
+    /** Subscriptions with titles to show; chips are drawn for two or more. */
+    val sources: List<LibrarySource> = emptyList(),
+    val source: Int = 0,
+    val sourceFocus: Int = 0,
+    val rows: List<LibraryRow> = emptyList(),
+    /** The row in focus, drawn first; the rows under it follow in [shown]. */
+    val row: Int = 0,
+    val shown: List<ShownRow> = emptyList(),
+    /** Some categories are hidden (F4): the screen says so, never which. */
+    val hidden: Boolean = false,
+    /** OK on a poster before details and series screens exist: the screen says they come later. */
+    val later: Boolean = false,
+) {
+    val chips: Boolean get() = sources.size >= 2
+
+    /** The title the hero describes: the poster in focus, or the one focus will land on. */
+    val hero: LibraryItem? get() = shown.firstOrNull()?.let { it.items.getOrNull(it.focus - it.first) }
+}
+
+/** [toTabs]: focus leaves the content for the tab row (UP at the top, BACK). */
+data class LibraryResult(val handled: Boolean, val toTabs: Boolean = false)
+
+/**
+ * Films and Series (M5, board Films): one subscription at a time, as rows of posters read [PAGE] at a
+ * time from the database. Pure: the screen draws [state] and the shell hands it the remote keys while
+ * focus is in the tab's content.
+ *
+ * - Focus lands on the first poster of the first row. Left and right move along a row, up and down
+ *   between rows; each row keeps its place, and so does each subscription.
+ * - The row in focus is drawn first, the next ones under it. Only posters on screen are kept, with a
+ *   few pages around them.
+ * - With two or more subscriptions, chips above the rows pick one; the one used last opens next time.
+ * - Held arrows speed up; channel and page up/down move a screenful of rows. BACK goes to the tab row.
+ */
+class LibraryController(
+    private val scope: CoroutineScope,
+    private val data: LibraryData,
+    val type: CatalogType,
+) {
+    private val _state = MutableStateFlow(LibraryState(type))
+    val state: StateFlow<LibraryState> = _state.asStateFlow()
+
+    /** A refresh left nothing to focus while focus was here: the shell takes it back to the tab row. */
+    var lost: () -> Unit = {}
+
+    /** A subscription's row in focus, and each row's focus and first poster drawn. */
+    private class Places {
+        var row: String? = null
+        val at = HashMap<String, Pair<Int, Int>>()
+    }
+
+    private val places = HashMap<String, Places>()
+    private var lastSource: String? = null
+    private var opened = false
+
+    /** Counts the reads of subscriptions and rows: one overtaken by a later one is dropped when it lands. */
+    private var loadGen = 0
+    private var loadJob: Job? = null
+
+    /**
+     * Loaded pages by row and page number, most recently used last. [pageGen] counts the lists shown:
+     * a page read for an earlier one, even of the same row, is dropped when it lands.
+     */
+    private var pageGen = 0
+    private val pages = LinkedHashMap<Pair<String, Int>, List<LibraryItem>>()
+    private val loading = HashSet<Pair<String, Int>>()
+    private val pageJobs = mutableListOf<Job>()
+
+    private var laterJob: Job? = null
+    private var repeats = 0
+    private var repeatKey: RemoteKey? = null
+
+    /** The tab is selected: reads its subscriptions and rows, or reads them again in place. */
+    fun open() {
+        opened = true
+        reload()
+    }
+
+    /**
+     * Reads everything again in place: the page has shown or hidden categories (F4), the PIN has shown
+     * hidden ones for the session, or a catalog has come. Nothing to do before the tab was first opened.
+     */
+    fun refresh() {
+        if (opened) reload()
+    }
+
+    /** Focus comes down from the tab row; false when there is nothing to focus. */
+    fun enter(): Boolean {
+        val s = _state.value
+        if (s.status != LibraryStatus.READY && s.status != LibraryStatus.FAILED) return false
+        _state.value = s.copy(active = true)
+        return true
+    }
+
+    /** Focus goes elsewhere (the tab row, another tab); the screen stays as it is drawn. */
+    fun leave() {
+        laterJob?.cancel()
+        _state.update { it.copy(active = false, area = LibraryArea.ROWS, later = false) }
+    }
+
+    /** Full mode opens again: nothing remembered, read again when the tab is next opened. */
+    fun reset() {
+        loadGen++
+        loadJob?.cancel()
+        dropPages()
+        laterJob?.cancel()
+        places.clear()
+        lastSource = null
+        opened = false
+        repeats = 0
+        repeatKey = null
+        _state.value = LibraryState(type)
+    }
+
+    fun onKey(key: RemoteKey?, rtl: Boolean, repeat: Boolean = false): LibraryResult {
+        if (key == null) return NOT_HANDLED
+        val s = _state.value
+        if (!s.active) return NOT_HANDLED
+        // Only arrows and paging keys act on a held key's repeats.
+        if (repeat && key !in MOVES) return LibraryResult(key in KEPT)
+        if (s.status != LibraryStatus.READY) return when (key) {
+            RemoteKey.UP, RemoteKey.BACK, RemoteKey.ESCAPE -> toTabs()
+            RemoteKey.OK -> { if (s.status == LibraryStatus.FAILED && !repeat) reload(); HANDLED }
+            else -> LibraryResult(key in KEPT || key in MOVES)
+        }
+        val step = step(key, repeat)
+        val forward = if (rtl) RemoteKey.LEFT else RemoteKey.RIGHT
+        val backward = if (rtl) RemoteKey.RIGHT else RemoteKey.LEFT
+        val dir = when (key) { forward -> 1; backward -> -1; else -> 0 }
+        return when (s.area) {
+            LibraryArea.SOURCES -> sourcesKey(key, dir, s)
+            LibraryArea.ROWS -> rowsKey(key, dir, step, s)
+        }
+    }
+
+    /** Holding an arrow moves 1, then 3, then 10 at a time, as Live TV's lists do. */
+    private fun step(key: RemoteKey, repeat: Boolean): Int {
+        if (!repeat || key != repeatKey) { repeatKey = key; repeats = 0; return 1 }
+        repeats++
+        return when {
+            repeats < LiveController.ACCEL_AFTER -> 1
+            repeats < LiveController.FAST_AFTER -> 3
+            else -> 10
+        }
+    }
+
+    private fun toTabs(): LibraryResult {
+        leave()
+        return LibraryResult(true, toTabs = true)
+    }
+
+    private fun sourcesKey(key: RemoteKey, dir: Int, s: LibraryState): LibraryResult = when {
+        dir != 0 -> { _state.value = s.copy(sourceFocus = (s.sourceFocus + dir).coerceIn(0, s.sources.lastIndex)); HANDLED }
+        key == RemoteKey.OK -> { pick(s.sourceFocus); HANDLED }
+        key == RemoteKey.DOWN -> { _state.value = s.copy(area = LibraryArea.ROWS); HANDLED }
+        key == RemoteKey.UP || key == RemoteKey.BACK || key == RemoteKey.ESCAPE -> toTabs()
+        else -> LibraryResult(key in KEPT || key in MOVES)
+    }
+
+    private fun rowsKey(key: RemoteKey, dir: Int, step: Int, s: LibraryState): LibraryResult = when {
+        dir != 0 -> { s.shown.firstOrNull()?.let { focusItem(it, it.focus + dir * step) }; HANDLED }
+        key == RemoteKey.DOWN -> { focusRow(s.row + step); HANDLED }
+        // Up from the first row: the chips when there is a choice of subscription, else the tab row.
+        key == RemoteKey.UP -> when {
+            s.row > 0 -> { focusRow(s.row - step); HANDLED }
+            s.chips -> { _state.value = s.copy(area = LibraryArea.SOURCES, sourceFocus = s.source); HANDLED }
+            else -> toTabs()
+        }
+        key in PAGE_DOWN_KEYS -> { focusRow(s.row + VISIBLE_ROWS); HANDLED }
+        key in PAGE_UP_KEYS -> { focusRow(s.row - VISIBLE_ROWS); HANDLED }
+        key == RemoteKey.OK -> { openFocused(); HANDLED }
+        key == RemoteKey.BACK || key == RemoteKey.ESCAPE -> toTabs()
+        key == RemoteKey.MENU -> HANDLED
+        else -> NOT_HANDLED
+    }
+
+    /** OK on a poster. Details (slice 2) and series (slice 4) open here; until then the screen says so. */
+    private fun openFocused() {
+        if (_state.value.hero == null) return
+        laterJob?.cancel()
+        _state.update { it.copy(later = true) }
+        laterJob = scope.launch {
+            delay(LATER_MS)
+            _state.update { it.copy(later = false) }
+        }
+    }
+
+    /** OK on a chip: that subscription's rows, focus on them. */
+    private fun pick(i: Int) {
+        val s = _state.value
+        val source = s.sources.getOrNull(i) ?: return
+        if (i == s.source) { _state.value = s.copy(area = LibraryArea.ROWS); return }
+        reload(chosen = source.id)
+    }
+
+    private fun place(): Places? {
+        val s = _state.value
+        return s.sources.getOrNull(s.source)?.let { places.getOrPut(it.id) { Places() } }
+    }
+
+    private fun focusRow(i: Int) {
+        val s = _state.value
+        val r = i.coerceIn(0, s.rows.lastIndex.coerceAtLeast(0))
+        if (r == s.row) return
+        _state.value = s.copy(row = r)
+        show()
+    }
+
+    private fun focusItem(row: ShownRow, i: Int) {
+        val f = i.coerceIn(0, (row.total - 1).coerceAtLeast(0))
+        place()?.at?.put(row.row.key, f to LiveController.window(f, row.first, row.total, VISIBLE_ITEMS))
+        show()
+    }
+
+    /**
+     * Reads the subscriptions and one's rows: [chosen] when a chip was picked, else the one on screen,
+     * else the one used last. What is on screen stays until the read lands, and keys pressed
+     * meanwhile are kept: the rows come back with focus on the same row and poster.
+     */
+    private fun reload(chosen: String? = null) {
+        val token = ++loadGen
+        loadJob?.cancel()
+        loadJob = scope.launch {
+            val all = runCatching { data.sources(type) }.getOrNull()
+            if (token != loadGen) return@launch
+            if (all == null) return@launch failed()
+            // Subscriptions with nothing to show are not offered: one still loading, one without films.
+            val offered = all.filter { it.count > 0 }
+            if (offered.isEmpty()) {
+                return@launch nothing(if (all.any { !it.loaded }) LibraryStatus.WAITING else LibraryStatus.EMPTY, all.any { it.hidden })
+            }
+            val before = _state.value
+            val onScreen = before.sources.getOrNull(before.source)?.id?.takeIf { before.status == LibraryStatus.READY }
+            val wanted = chosen ?: onScreen ?: lastSource
+            val at = offered.indexOfFirst { it.id == wanted }.coerceAtLeast(0)
+            val read = runCatching { data.rows(offered[at], type) }.getOrNull()
+            if (token != loadGen) return@launch
+            if (read == null) return@launch failed()
+            if (read.rows.isEmpty()) return@launch nothing(LibraryStatus.EMPTY, read.hidden)
+            land(offered, at, read, picked = chosen != null)
+        }
+    }
+
+    private fun land(offered: List<LibrarySource>, at: Int, read: LibraryRows, picked: Boolean) {
+        val s = _state.value
+        val source = offered[at]
+        val same = s.status == LibraryStatus.READY && s.sources.getOrNull(s.source)?.id == source.id
+        val place = places.getOrPut(source.id) { Places() }
+        val row = if (same) {
+            // The row in focus by name; when it has gone (hidden from the page), the row that took its place.
+            val key = s.rows.getOrNull(s.row)?.key
+            read.rows.indexOfFirst { it.key == key }.takeIf { it >= 0 } ?: s.row.coerceAtMost(read.rows.lastIndex)
+        } else {
+            read.rows.indexOfFirst { it.key == place.row }.coerceAtLeast(0)
+        }
+        val onChips = !picked && s.area == LibraryArea.SOURCES && offered.size >= 2
+        val chip = if (onChips) offered.indexOfFirst { it.id == s.sources.getOrNull(s.sourceFocus)?.id }.takeIf { it >= 0 } ?: at else at
+        lastSource = source.id
+        dropPages()
+        _state.value = s.copy(
+            status = LibraryStatus.READY, area = if (onChips) LibraryArea.SOURCES else LibraryArea.ROWS,
+            sources = offered, source = at, sourceFocus = chip, rows = read.rows, row = row, hidden = read.hidden,
+        )
+        show()
+    }
+
+    /** Nothing to draw or to focus: the tab row has focus again if it was here. */
+    private fun nothing(status: LibraryStatus, hidden: Boolean) {
+        val was = _state.value.active
+        dropPages()
+        laterJob?.cancel()
+        _state.value = LibraryState(type, status = status, hidden = hidden)
+        if (was) lost()
+    }
+
+    /** Not read: focus, if it is here, stays for "Try again". */
+    private fun failed() {
+        dropPages()
+        laterJob?.cancel()
+        _state.update { LibraryState(type, status = LibraryStatus.FAILED, active = it.active) }
+    }
+
+    /** Forgets the loaded pages; reads still on their way are dropped when they land. */
+    private fun dropPages() {
+        pageGen++
+        pageJobs.forEach { it.cancel() }
+        pageJobs.clear()
+        pages.clear()
+        loading.clear()
+    }
+
+    /**
+     * Draws the row in focus and the rows under it from what is loaded, keeps each row's focus on
+     * screen, and reads the pages the screen needs. A row's size is known from the start, so focus
+     * moves at once and keys pressed before a page lands are not undone by it.
+     */
+    private fun show() {
+        val s = _state.value
+        if (s.status != LibraryStatus.READY) return
+        val source = s.sources.getOrNull(s.source) ?: return
+        val place = places.getOrPut(source.id) { Places() }
+        place.row = s.rows.getOrNull(s.row)?.key
+        val wanted = LinkedHashSet<Pair<LibraryRow, Int>>()
+        val shown = (s.row until (s.row + VISIBLE_ROWS).coerceAtMost(s.rows.size)).map { r ->
+            val row = s.rows[r]
+            val (keptFocus, keptFirst) = place.at[row.key] ?: (0 to 0)
+            val focus = keptFocus.coerceIn(0, (row.count - 1).coerceAtLeast(0))
+            val first = LiveController.window(focus, keptFirst, row.count, VISIBLE_ITEMS)
+            // One more than fits: the next poster peeks in at the screen's edge.
+            val last = (first + VISIBLE_ITEMS + 1).coerceAtMost(row.count)
+            for (i in first until last) wanted += row to i / PAGE
+            // The next page early, so a held arrow rarely meets a poster still loading.
+            if (last < row.count && (last + PREFETCH) / PAGE != (last - 1) / PAGE) {
+                wanted += row to (last + PREFETCH).coerceAtMost(row.count - 1) / PAGE
+            }
+            ShownRow(row, focus, first, row.count, (first until last).map { cached(row, it) })
+        }
+        _state.value = s.copy(shown = shown)
+        wanted.filter { (row, page) -> (row.key to page).let { it !in pages && it !in loading } }
+            .forEach { (row, page) -> loadPage(source, row, page) }
+    }
+
+    private fun cached(row: LibraryRow, i: Int): LibraryItem? {
+        val k = row.key to i / PAGE
+        val page = pages[k] ?: return null
+        // Touch: most recently used last, so the oldest page is the one dropped.
+        pages.remove(k)
+        pages[k] = page
+        return page.getOrNull(i % PAGE)
+    }
+
+    private fun loadPage(source: LibrarySource, row: LibraryRow, page: Int) {
+        val gen = pageGen
+        val k = row.key to page
+        loading += k
+        pageJobs.removeAll { !it.isActive }
+        pageJobs += scope.launch {
+            val got = runCatching { data.page(source, type, row, page * PAGE, PAGE) }.getOrNull()
+            if (gen != pageGen) return@launch
+            loading -= k
+            // Not read: the places stay empty and the next move asks again.
+            if (got == null) return@launch
+            pages[k] = got.items
+            while (pages.size > KEPT_PAGES) pages.remove(pages.keys.first())
+            // The row has changed size since its rows were read (a refresh on its way will read them again).
+            if (got.total != row.count) {
+                _state.update { s -> s.copy(rows = s.rows.map { if (it.key == row.key) it.copy(count = got.total) else it }) }
+            }
+            show()
+        }
+    }
+
+    // Touch and accessibility actions (ADR-035).
+
+    /** A touch on a poster: [rowOnScreen] counts from the row in focus, [index] along its row. */
+    fun choose(rowOnScreen: Int, index: Int) {
+        val s = _state.value
+        if (s.status != LibraryStatus.READY) return
+        val row = s.shown.getOrNull(rowOnScreen) ?: return
+        _state.value = s.copy(active = true, area = LibraryArea.ROWS, row = s.row + rowOnScreen)
+        focusItem(row, index)
+        openFocused()
+    }
+
+    /** A touch on a subscription's chip. */
+    fun chooseSource(i: Int) {
+        val s = _state.value
+        if (s.status != LibraryStatus.READY || i !in s.sources.indices) return
+        _state.value = s.copy(active = true, area = LibraryArea.SOURCES, sourceFocus = i)
+        pick(i)
+    }
+
+    /** A touch on "Try again". */
+    fun retry() {
+        val s = _state.value
+        if (s.status != LibraryStatus.FAILED) return
+        _state.value = s.copy(active = true)
+        reload()
+    }
+
+    companion object {
+        const val PAGE = 50
+        const val KEPT_PAGES = 6
+        const val PREFETCH = 10
+        /** Rows of posters on screen under the hero. */
+        const val VISIBLE_ROWS = 2
+        /** Whole posters across a row; one more is drawn, cut by the screen's edge. */
+        const val VISIBLE_ITEMS = 7
+        const val LATER_MS = 4_000L
+        private val PAGE_DOWN_KEYS = setOf(RemoteKey.CHANNEL_DOWN, RemoteKey.PAGE_DOWN)
+        private val PAGE_UP_KEYS = setOf(RemoteKey.CHANNEL_UP, RemoteKey.PAGE_UP)
+        private val MOVES = setOf(RemoteKey.UP, RemoteKey.DOWN, RemoteKey.LEFT, RemoteKey.RIGHT) + PAGE_DOWN_KEYS + PAGE_UP_KEYS
+        /** Keys the tab takes, so their repeats are swallowed rather than passed on. */
+        private val KEPT = setOf(RemoteKey.OK, RemoteKey.BACK, RemoteKey.ESCAPE, RemoteKey.MENU)
+        private val HANDLED = LibraryResult(true)
+        private val NOT_HANDLED = LibraryResult(false)
+    }
+}

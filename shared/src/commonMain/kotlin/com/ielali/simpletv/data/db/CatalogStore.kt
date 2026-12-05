@@ -120,6 +120,26 @@ class CatalogStore(private val dao: CatalogDao) {
         return dao.searchCounts(SearchFilter(words, providers, CatalogType.entries, hidden)).associate { it.type to it.count }
     }
 
+    /**
+     * Films' and Series' rows (M5): one page of a category ([group] "" is "No category") in the
+     * provider's order and the total it comes from, without addresses.
+     */
+    suspend fun categoryPage(provider: String, type: CatalogType, group: String, offset: Int, limit: Int): Pair<Int, List<CatalogItem>> {
+        val (total, page) = dao.page(provider, CatalogFilter(type, group = group), offset, limit, CatalogOrder.PROVIDER)
+        return total to page.second
+    }
+
+    /**
+     * "Added recently": the [limit] items of [type] the provider added last, newest first, leaving out
+     * the categories in [without] and items it gave no date. Without addresses.
+     */
+    suspend fun recent(provider: String, type: CatalogType, without: Collection<String>, limit: Int): List<CatalogItem> =
+        dao.find(provider, CatalogFilter(type, without = without, dated = true), 0, limit, CatalogOrder.ADDED)
+
+    /** How many items [recent] chooses from. */
+    suspend fun recentCount(provider: String, type: CatalogType, without: Collection<String>): Int =
+        dao.count(provider, CatalogFilter(type, without = without, dated = true))
+
     /** Every category of [provider]'s catalog of [type], with its count; "" is "No category". */
     suspend fun categoryCounts(provider: String, type: CatalogType): List<CategoryCount> = dao.categories(provider, type)
 

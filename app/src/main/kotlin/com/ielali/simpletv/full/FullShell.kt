@@ -91,6 +91,9 @@ fun FullShell(
     live: (@Composable () -> Unit)? = null,
     /** Search's content (M4); null shows the "later" message. */
     search: (@Composable () -> Unit)? = null,
+    /** Films' and Series' content (M5); null shows the "later" message. */
+    films: (@Composable () -> Unit)? = null,
+    series: (@Composable () -> Unit)? = null,
     /** Drawn over everything: My channels' options and reorder list (M4). */
     overlay: (@Composable () -> Unit)? = null,
 ) {
@@ -99,11 +102,14 @@ fun FullShell(
             Column(Modifier.fillMaxSize().padding(vertical = TellyDimens.SafeSideV).padding(start = TellyDimens.SafeSideH)) {
                 TabRow(state, onTab)
                 Spacer(Modifier.height(14.dp))
-                Box(Modifier.weight(1f).fillMaxWidth().padding(end = TellyDimens.SafeSideH)) {
+                // Films' and Series' rows run to the screen's edge; every other tab keeps the safe side.
+                val library = when (state.tab) { Tab.FILMS -> films; Tab.SERIES -> series; else -> null }
+                Box(Modifier.weight(1f).fillMaxWidth().padding(end = if (library != null) 0.dp else TellyDimens.SafeSideH)) {
                     when (state.tab) {
                         Tab.SETTINGS -> SettingsContent(state, settingsItems, hiddenShown, onSettingsItem)
                         Tab.LIVE -> live?.invoke() ?: Soon()
                         Tab.SEARCH -> search?.invoke() ?: Soon()
+                        Tab.FILMS, Tab.SERIES -> library?.invoke() ?: Soon()
                         else -> Soon()
                     }
                 }
