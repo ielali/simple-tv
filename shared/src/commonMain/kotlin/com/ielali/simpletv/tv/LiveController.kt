@@ -192,6 +192,10 @@ class LiveController(
     private val pageJobs = mutableListOf<Job>()
     /** What the filter's field holds, typed but not yet applied with Done. */
     private var filterDraft: String? = null
+    /** The PIN is showing hidden categories, as far as Live TV has been told ([hiddenShown], [hiddenHid]). */
+    private var revealOn = false
+    /** The subscription's channel that was on screen when the PIN began to show them, by key. */
+    private var beforeReveal: String? = null
 
     private var repeats = 0
     private var repeatKey: RemoteKey? = null
@@ -230,16 +234,13 @@ class LiveController(
      */
     fun refreshCategories(): Job = scope.launch {
         // A subscription's channel from a category just hidden stops: full screen, the window, its options.
+        // Each read takes a moment: what closes is what it was about, not a channel tuned since, a
+        // number being typed or the options opened on another channel.
         val p = player.state.value?.channel ?: _state.value.playing
-        if (p != null && p.lineupId == null && !shown(p)) {
-            // The read took a moment: the channel it was about closes, not one tuned since.
-            if (player.state.value?.channel?.let { it.key == p.key } != false) {
-                player.close()
-                editor.close()
-            }
-            _state.update { if (it.playing?.key == p.key) it.copy(playing = null, heroFocus = null) else it }
+        if (p != null && p.lineupId == null && !shown(p)) closeChannel { it.key == p.key }
+        editor.state.value.options?.channel?.let { ch ->
+            if (ch.lineupId == null && !shown(ch) && editor.state.value.options?.channel?.key == ch.key) editor.close()
         }
-        editor.state.value.options?.channel?.let { ch -> if (ch.lineupId == null && !shown(ch)) editor.close() }
         when (_state.value.screen) {
             LiveScreen.SOURCES -> {
                 val all = runCatching { data.sources() }.getOrNull() ?: return@launch
@@ -258,6 +259,44 @@ class LiveController(
     }
 
     private suspend fun shown(ch: LiveChannel) = runCatching { data.shown(ch) }.getOrDefault(true)
+
+    /**
+     * The channels [gone] picks leave the screen: full screen, the window, the options. Nothing else
+     * is touched: not a number being typed, nor what is on another channel.
+     */
+    private fun closeChannel(gone: (LiveChannel) -> Boolean) {
+        if (player.state.value?.channel?.let(gone) == true) player.close()
+        if (editor.state.value.options?.channel?.let(gone) == true) editor.close()
+        _state.update { if (it.playing?.let(gone) == true) it.copy(playing = null, heroFocus = null) else it }
+    }
+
+    /**
+     * The PIN shows hidden categories from now on (F4). Told by the Settings item as it shows them and
+     * again as word of it gets round: the first telling counts. The subscription's channel on screen
+     * now was put there without the PIN; any other that is there when they hide came with it.
+     */
+    fun hiddenShown() {
+        if (revealOn) return
+        revealOn = true
+        beforeReveal = (player.state.value?.channel ?: _state.value.playing)?.takeIf { it.lineupId == null }?.key
+    }
+
+    /**
+     * Hidden categories have hidden again (ADR-036): Telly left the screen, the TV's screen turned
+     * off, the page changed the PIN, or the household hid them. A subscription's channel tuned, or
+     * whose options were opened, while the PIN showed them leaves the screen here and now, whatever
+     * category it is in and with no read of the database: its name is not left on the banner, the
+     * hero or the options while one answers. My channels stay (they are the household's own list),
+     * and so does the channel that was on before the PIN: [refreshCategories] reads about that one.
+     * Told again with nothing shown since, as every time Telly leaves the screen, it does nothing.
+     */
+    fun hiddenHid() {
+        if (!revealOn) return
+        revealOn = false
+        val keep = beforeReveal
+        beforeReveal = null
+        closeChannel { it.lineupId == null && it.key != keep }
+    }
 
     /** The channel for the window as Full mode opens (Simple mode's last channel), by lineup id. */
     fun startOn(lineupId: String?) {

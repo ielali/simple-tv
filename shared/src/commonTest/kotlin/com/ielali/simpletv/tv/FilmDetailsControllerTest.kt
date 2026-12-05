@@ -381,6 +381,21 @@ class FilmDetailsControllerTest {
         assertEquals(1, data.shownReads)
     }
 
+    @Test fun `a film asked for under the PIN does not open when they hide before its check starts`() = runTest {
+        // Nothing holds the reads: only the moment the film was asked for says it was under the reveal.
+        val data = Fake().apply { hiddenShown = true; fetched = full }
+        val c = controller(data)
+        var told = 0
+        c.gone = { told++ }
+        c.open(film)
+        data.hiddenShown = false
+        runCurrent()
+        assertNull(c.state.value)
+        assertFalse(c.opening)
+        assertEquals(1, told)
+        assertEquals(0, data.fetches)
+    }
+
     @Test fun `word that hidden categories hid calls off a film asked for under them`() = runTest {
         val data = Fake().apply { hiddenShown = true; holdShown = true; fetched = full }
         val c = controller(data)

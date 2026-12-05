@@ -166,6 +166,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             combine(controller.current, simpleTv.settings.settings.map { it.mode }.distinctUntilChanged()) { ch, mode ->
                 ch to (mode == com.ielali.simpletv.data.TvMode.SIMPLE)
             }.collectLatest { (ch, simple) ->
+                // Simple mode takes the engine: Full mode's item goes before anything is read here.
+                if (simple) fullHandsOver()
                 saveQueueProgress()
                 if (!simple) { leaveQueueItem(); return@collectLatest }
                 ch?.let { c -> viewModelScope.launch { runCatching { simpleTv.guide.touch(c) } } }
@@ -390,17 +392,34 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
      * now, of a channel or film it was given while the PIN showed them, so it does not carry on with
      * it for a moment, or when Telly is back (F4), whatever a read of the database says later. The
      * screen then reads what to play again, under the rules as they are ([fullRereads]). Called as
-     * the reveal ends wherever that happens (init), and by the screen as it leaves. Never touches
-     * Simple mode's channel.
+     * the reveal ends wherever that happens (init), and by the screen as it leaves.
+     *
+     * It ends too when the page switches the TV to Simple mode, and word of that may get here before
+     * Simple mode has taken the engine: the engine lets go all the same, since Simple mode's own
+     * channel may come only after a read (a film channel's place). Simple mode's channel is never
+     * touched: [fullRevealed] is true only while Full mode's item has the engine ([fullHandsOver]).
      */
     fun fullRevealEnded() {
         if (!fullRevealed) return
         fullRevealed = false
-        if (simpleMode()) return
         playing.value = null
         engine.stop()
         _fullPlaying.value = null
         _fullRereads.value++
+    }
+
+    /**
+     * Simple mode takes the engine (the page switched the mode): what Full mode's engine had is no
+     * longer Full mode's. One given while the PIN showed hidden categories stops here, not when
+     * Simple mode's channel has been read, and not when word that they hid gets round.
+     */
+    private fun fullHandsOver() {
+        if (fullRevealed) {
+            playing.value = null
+            engine.stop()
+        }
+        fullRevealed = false
+        _fullPlaying.value = null
     }
 
     private val _fullRereads = MutableStateFlow(0)
@@ -409,7 +428,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * What Full mode's engine has was read while the PIN showed hidden categories. Kept here with the
-     * engine: the screen may be built again while it plays.
+     * engine: the screen may be built again while it plays. Never true once Simple mode has the engine.
      */
     private var fullRevealed = false
 

@@ -50,7 +50,8 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         pinSet = { !tv.secrets.current().pin.isNullOrEmpty() },
         lockedUntil = tv.pinAuth::lockedUntil,
         verify = tv::checkPin,
-        onUnlock = tv.reveal::show,
+        // Live TV hears first: the channel on screen as they show was put there without the PIN.
+        onUnlock = { live.hiddenShown(); tv.reveal.show() },
     )
     /** Search (M4): every subscription's names, hidden categories left out unless shown. */
     val search = SearchController(viewModelScope, catalog)
@@ -107,6 +108,8 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             // The PIN shows hidden categories, or they hide again: the lists follow at once.
             tv.reveal.shown.drop(1).collect { shown ->
+                // A channel tuned while they were shown leaves the screen now; the lists are read again.
+                if (shown) live.hiddenShown() else live.hiddenHid()
                 live.refreshCategories()
                 search.refresh()
                 // More to show: the rows fill in place. Less: what was shown leaves the screen first.

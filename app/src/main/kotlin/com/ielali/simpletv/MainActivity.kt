@@ -429,9 +429,11 @@ class MainActivity : ComponentActivity() {
         if (!isChangingConfigurations) {
             app().reveal.hide(); shellVm.pad.close()
             // What the PIN's reveal allowed ends here, not when word of it gets round: Telly may be
-            // back in front before a read of the database answers (F4). A film's details opened under
-            // it close, the film with them, and an adult title loses Play; the engine lets go of
-            // whatever it was given under it, and what to play is read again when Telly is back.
+            // back in front before a read of the database answers (F4). A channel tuned under it
+            // leaves Live TV's screens; a film's details opened under it close, the film with them,
+            // and an adult title loses Play; the engine lets go of whatever it was given under it,
+            // and what to play is read again when Telly is back.
+            shellVm.live.hiddenHid()
             shellVm.details.recheck()
             vm.fullRevealEnded()
         }
