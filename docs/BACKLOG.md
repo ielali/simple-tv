@@ -181,10 +181,55 @@ the handover's open questions for it (section 8) and records them in ADR-036.
     mode keeps only the read-only MENU overlay, S1): language, mode, PIN, the web server on or off,
     the page's address and QR code, subscriptions, about. Turning the server off is refused while
     the TV is in Simple mode, and switching to Simple turns it back on.
-25. **M8 Ready for Google Play (#11).** Trademark check on the name, store listing and screenshots, privacy
+    **The page's side** follows the November update in `design-web/` (HANDOVER.md §5e), which
+    no item built in full:
+    - Settings becomes the board's hub (`Main.dc.html`, SETTINGS): TV language, this page's
+      appearance, the daily update, how YouTube plays, the PIN ("It can be changed but not removed,
+      and the TV never shows it"), then a **More for this TV** list of rows that each open their
+      own screen, with the current value on the row: Mode (Simple or Full), Categories on the TV
+      ("112 of 118 shown"), Back up and restore ("Last backup 12 November", which needs the TV to
+      record when a backup was last downloaded) and This setup page (On or Off). Home guard,
+      Remote buttons and the about card (address, "Telly version") stay below. The nav keeps
+      Settings lit on every one of those screens.
+    - Mode (`Mode-*`) and Back up and restore (`Backup-*`) move out of the Settings card onto
+      their own screens, as Categories on the TV already is. Backup gets the board's copy: the
+      "This file contains your subscription passwords" warning on export, and on restore the file's
+      date and a Now / Backup comparison before "Replace and restore". The board's "from Living room
+      TV" needs a TV name Telly does not have: leave it out unless one comes with M7's Settings.
+      Mode's board says "holding MENU for 5 seconds"; ADR-039 made it OK or MENU for 4, as the page
+      already says.
+    - This setup page (`Page-*`): the switch for the web server above, with its confirm dialog
+      ("Turn this page off?") and the Simple-mode note that it cannot be turned off.
+    - Set a PIN (`SetPin-*`): the screen a TV updated without a PIN shows on the next visit,
+      before anything else. (The one-time code's screen, `Forgot-*`, came with M3.)
+    - The page still says **Your lineup**: the nav, the lineup's title ("My channels: The numbered
+      channels on this TV. Simple mode plays only these."), the sign-in screen ("This keeps the
+      TV's channels and settings to the people who should change them.") and every other mention.
+25. **M7b Handover boards left unbuilt (#61).** Designs in `design/` that no milestone builds,
+    some left for later by M3 to M5, gathered so they land before M8:
+    - Live TV's `Sources-offline`: the bar saying when the subscription last updated and a
+      **Try again** button that refreshes it from the remote. Today the card says "Cannot reach
+      server" and still opens its cached categories (#6, slice 4 review).
+    - `State-expired`: a subscription the provider has ended ("Your subscription ended on 12 March",
+      Try again, Subscriptions; other sources still play). Telly shows nothing for it today.
+    - `State-empty`: an empty category says when it may fill again ("after tonight's update at
+      21:00") and offers Back to categories; today it says only "No channels here".
+    - Full screen's `Mini-list` (left or OK over the video: the list it plays from) and `Options`
+      (MENU); the keys are kept for them (#6, slice 5). On a film or series channel Left, Right and
+      OK move within it (ADR-019, M5 Q9), so the Mini-list needs another key there.
+    - YouTube channels in Full mode's player: full screen shows "plays in Simple mode for now"
+      (#6, slice 5). With it, the **Trailer** button on a film's details (M5 Q7), which offers
+      Resume and Start over only until then.
+    - Provider numbering (F3, a product rule): keep Xtream's `num` (today used only to sort) and
+      show it on provider channels' rows and on the full-screen banner (#6, slice 5 review).
+26. **M8 Ready for Google Play (#11).** Trademark check on the name, store listing and screenshots, privacy
     policy (nothing leaves the house), content rating, the banner bitmap, target SDK as Play requires,
     a review of the `play` build for anything Play's policies reject, and a check on a second device
-    (Chromecast with Google TV or Google TV Streamer) and the Android TV emulator.
+    (Chromecast with Google TV or Google TV Streamer) and the Android TV emulator. The design
+    review's checks that no milestone owns (HANDOVER.md §5a): every Full mode screen at font scale
+    1.3 (secondary text may truncate, primary text may not), and TalkBack: a description on every
+    icon-only control, and a sensible reading order with row and column semantics for the Guide
+    grid and the key grids.
 
 ## Later
 
@@ -264,18 +309,6 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 - The page's address on the TV shows the placeholder `<tv-ip-address>` untranslated when the TV has
   no network (Simple mode's screens and Full mode's PIN panels share the helper). Say "No network"
   in the TV's language instead (found in the M4 slice 3 review).
-- Live TV's Sources-offline board: the bar that says when a subscription last updated and a
-  **Try again** button that refreshes it from the remote. M3 marks the card "Cannot reach server"
-  and still opens its cached categories (#6, slice 4 review).
-- Full mode's player for YouTube channels: full screen shows "plays in Simple mode for now" until
-  then (#6, slice 5). Film and series channels play in Full mode since M5 slice 5.
-- Full screen's Mini-list (left or OK over the video: the list it plays from) and Options (MENU),
-  boards Mini-list and Options; the keys are kept for them (#6, slice 5). On a film or series
-  channel Left, Right and OK move within it (ADR-019, M5 Q9), so the Mini-list needs another key there.
-- The Trailer button on a film's details (M5 Q7): it needs YouTube's player in Full mode, which comes
-  with YouTube channels (ADR-036). Until then the details offer Resume and Start over only.
-- Provider numbering (F3): keep Xtream's `num` (today used only to sort) and show it on provider
-  channels' rows and on the full-screen banner (#6, slice 5 review).
 - Xtream entries with no name or an unknown category get English stand-ins (`Channel 42`,
   `Category 7`) from `XtreamApi`; show them in the TV's language instead (A3).
 
