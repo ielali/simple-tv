@@ -84,4 +84,35 @@ class WatchStoreTest {
         assertEquals(listOf("8"), s.current().places.map { it.id })
         assertNull(WatchProgress.place(s.current(), "p1", CatalogType.FILM, "8"))
     }
+
+    @Test fun `a subscription removed while a save is under way keeps no place`() = runTest {
+        val asked = java.util.concurrent.CountDownLatch(1)
+        var first = true
+        val s = WatchStore(path, backgroundScope, known = { p ->
+            val on = p in providers
+            // The save has looked: the subscription is removed now, from the page's thread.
+            if (first) { first = false; asked.countDown(); Thread.sleep(200) }
+            on
+        }, clock = { 7L }, prune = false, io = StandardTestDispatcher(testScheduler))
+        val page = Thread {
+            asked.await()
+            providers -= "p1"
+            s.forget("p1")
+        }
+        page.start()
+        s.record("p1", CatalogType.FILM, "7", 600_000, hour, ended = false)
+        page.join()
+        assertTrue(s.current().places.isEmpty())
+    }
+
+    @Test fun `a backup holds the places as the TV shows them though the file is not written yet`() = runTest {
+        // The writer never runs here: nothing reaches the file.
+        val s = WatchStore(path, backgroundScope, known = { it in providers }, clock = { 7L }, io = StandardTestDispatcher(testScheduler))
+        assertNull(s.backup.snapshot())
+        s.record("p1", CatalogType.FILM, "7", 600_000, hour, ended = false)
+        assertFalse(path.exists())
+        val bytes = s.backup.snapshot()!!
+        assertEquals("watch_progress.json", s.backup.name)
+        assertEquals(s.current(), Json { ignoreUnknownKeys = true }.decodeFromString(WatchFile.serializer(), bytes.decodeToString()))
+    }
 }

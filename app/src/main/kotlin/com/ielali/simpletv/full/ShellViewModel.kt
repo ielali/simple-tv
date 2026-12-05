@@ -98,6 +98,9 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
     /** Bumped when the guide changes, so now and next are read again. */
     val guideVersion: StateFlow<Int> = tv.guide.version
 
+    /** Places changed while a film played: Films and Search are read again when it closes. */
+    private var placesWaiting = false
+
     init {
         // Full mode starts on the channel Simple mode was on.
         live.startOn(tv.tv.current.value?.id)
@@ -131,17 +134,24 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
-            // A film's place was kept: its details say so at once; once the film has closed, Continue
-            // watching and Search's results are read again.
+            // A film's place was kept: its details say so at once. Continue watching and Search's
+            // results are read again once, when no film plays: at once, or as the film closes. A film
+            // closed without a change of place leaves them, and their focus, as they were.
             tv.watch.file.drop(1).collect {
                 details.placeChanged()
-                if (film.state.value == null) placesChanged()
+                if (film.state.value == null) placesChanged() else placesWaiting = true
             }
         }
         viewModelScope.launch {
             // The film has closed: its last place is already in memory (WatchStore), so Continue
             // watching and Search show it however long the file takes to write.
-            film.state.map { it != null }.distinctUntilChanged().drop(1).collect { open -> if (!open) placesChanged() }
+            film.state.map { it != null }.distinctUntilChanged().drop(1).collect { open ->
+                if (!open && placesWaiting) placesChanged()
+            }
+        }
+        viewModelScope.launch {
+            // TMDB has marked a title adult, or taken the mark off (Q8): where it stopped hides or shows.
+            tv.meta.adultMarks.drop(1).collect { if (tv.settings.current().hideAdult) { recheckLibrary(); search.refresh() } }
         }
         viewModelScope.launch {
             // A catalog has come, or a subscription has gone: Films and Series read their rows again.
@@ -179,6 +189,7 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
     private fun refreshLibrary() { films.refresh(); series.refresh() }
 
     private fun placesChanged() {
+        placesWaiting = false
         films.watchedChanged()
         search.refresh()
     }

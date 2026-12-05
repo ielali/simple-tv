@@ -190,7 +190,15 @@ class WatchProgressTest {
 
     @Test
     fun `a file of many places is cleaned to the first 500`() {
-        val f = WatchFile(places = (1..20_000).map { WatchPlace("p1", film, "$it", positionMs = 60_000, updatedAt = it.toLong()) })
+        // Read no further than it needs: a place past the 600th is never looked at.
+        val many = object : AbstractList<WatchPlace>() {
+            override val size = 20_000
+            override fun get(index: Int): WatchPlace {
+                check(index < 600) { "read place $index" }
+                return WatchPlace("p1", film, "${index + 1}", positionMs = 60_000, updatedAt = index.toLong())
+            }
+        }
+        val f = WatchFile(places = many)
         val c = WatchProgress.clean(f, now = 100_000)
         assertEquals(WatchProgress.MAX, c.places.size)
         assertEquals("1", c.places.first().id)

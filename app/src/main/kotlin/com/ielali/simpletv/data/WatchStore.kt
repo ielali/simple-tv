@@ -7,6 +7,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import java.io.File
 
 /**
@@ -20,13 +22,13 @@ import java.io.File
  * left from before (a restore without this file) go at the start.
  */
 class WatchStore(
-    path: File,
+    private val path: File,
     scope: CoroutineScope,
     private val known: (String) -> Boolean,
     private val clock: () -> Long = System::currentTimeMillis,
     /** False while a restore waits half done (RestoreJournal): its subscriptions may not be in place yet. */
     prune: Boolean = true,
-    io: CoroutineDispatcher = Dispatchers.IO,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val store = JsonStore(path, WatchFile.serializer()) { WatchFile() }
     private val _file = MutableStateFlow(store.current())
@@ -48,8 +50,9 @@ class WatchStore(
     fun current(): WatchFile = _file.value
 
     fun record(provider: String, type: CatalogType, id: String, positionMs: Long, durationMs: Long, ended: Boolean) {
-        if (!known(provider)) return
-        change { WatchProgress.record(it, provider, type, id, positionMs, durationMs, clock(), ended) }
+        // Asked under the lock [forget] takes: a subscription removed while this save runs is
+        // either forgotten after it or not on the TV when it looks.
+        change { if (known(provider)) WatchProgress.record(it, provider, type, id, positionMs, durationMs, clock(), ended) else it }
     }
 
     /** A subscription was removed: where its films stopped goes with it. */
@@ -65,6 +68,18 @@ class WatchStore(
         if (changed) dirty.trySend(Unit)
     }
 
-    /** watch_progress.json in a backup (ADR-037): as last written. */
-    val backup: BackedUpFile = store.backup("watch_progress.json")
+    /**
+     * watch_progress.json in a backup (ADR-037): the places as the TV shows them now, though the last
+     * of them may not be on disk yet; none when the TV has never kept one.
+     */
+    val backup: BackedUpFile = object : BackedUpFile {
+        override val name = "watch_progress.json"
+        override suspend fun snapshot(): ByteArray? {
+            val now = _file.value
+            if (now.places.isEmpty() && !path.isFile) return null
+            return withContext(io) { json.encodeToString(WatchFile.serializer(), now).toByteArray() }
+        }
+    }
+
+    private val json = Json { prettyPrint = true; encodeDefaults = true }
 }

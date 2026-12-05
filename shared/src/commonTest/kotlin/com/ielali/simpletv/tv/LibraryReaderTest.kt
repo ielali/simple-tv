@@ -310,4 +310,15 @@ class LibraryReaderTest {
         adultLocked = false
         assertEquals(listOf("f2", "f5"), reader.page(harbour, CatalogType.FILM, reader.rows(harbour, CatalogType.FILM).rows.first(), 0, 50).items.map { it.itemId })
     }
+
+    @Test fun `continue watching reads past many places it may not show`() = runTest {
+        load()
+        db.catalog().replace(Catalog("p2", 1, "xtream", (1..25).map { CatalogItem(id = "c$it", name = "Coast $it", type = CatalogType.FILM, group = "Drama") }))
+        for (i in 1..25) stopped("p2", "c$i", 600_000, now = i.toLong())
+        // Newer than all of them: 90 places gone from the catalogs, in both subscriptions.
+        for (i in 1..90) stopped(if (i % 2 == 0) "p1" else "p2", "gone$i", 600_000, now = 100L + i)
+        val row = reader.rows(harbour, CatalogType.FILM).rows.first()
+        assertEquals(LibraryRowKind.CONTINUE to WatchProgress.ROW, row.kind to row.count)
+        assertEquals((25 downTo 6).map { "c$it" }, reader.page(harbour, CatalogType.FILM, row, 0, 50).items.map { it.itemId })
+    }
 }

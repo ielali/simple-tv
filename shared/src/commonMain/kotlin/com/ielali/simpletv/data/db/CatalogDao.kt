@@ -85,6 +85,10 @@ abstract class CatalogDao {
     @Query("SELECT * FROM catalog_item WHERE provider = :provider AND type = :type AND id = :id ORDER BY position")
     abstract suspend fun rows(provider: String, type: CatalogType, id: String): List<CatalogItemRow>
 
+    /** Every listing of each of [ids] (a few dozen at most), in the provider's order. Rows carry no address. */
+    @Query("SELECT * FROM catalog_item WHERE provider = :provider AND type = :type AND id IN (:ids) ORDER BY position")
+    abstract suspend fun rowsOf(provider: String, type: CatalogType, ids: List<String>): List<CatalogItemRow>
+
     /**
      * Every listing of [id] with its address, for playback; read in one transaction, so each address is
      * its own listing's and not that of whatever a refresh has put at its position since.

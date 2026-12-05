@@ -5,6 +5,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel as Queue
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -39,6 +42,13 @@ class MetadataService(
     private val mapSer = MapSerializer(String.serializer(), FilmMeta.serializer())
     private val cache = ConcurrentHashMap<String, ConcurrentHashMap<String, FilmMeta>>()
     private val writeLock = Mutex()
+    private val _adultMarks = MutableStateFlow(0)
+
+    /**
+     * Bumped when a title's adult mark (plan Q8) is set or taken off: Full mode's lists hide or show
+     * where such a title stopped (slice 3).
+     */
+    val adultMarks: StateFlow<Int> = _adultMarks
     private val fetchLock = Mutex()
     /**
      * The provider's own answers whose TMDB call has not come back: a second look at the title (BACK
@@ -114,6 +124,7 @@ class MetadataService(
         }
         answered.remove(waiting)
         all(pid)[result.key] = result
+        if (result.adult != (have?.adult == true)) _adultMarks.update { it + 1 }
         if (save) persist(pid)
         result
     }

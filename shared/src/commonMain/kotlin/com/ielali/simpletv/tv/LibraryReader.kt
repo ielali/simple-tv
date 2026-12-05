@@ -81,11 +81,17 @@ class LibraryReader(
     private suspend fun continuing(type: CatalogType): List<LibraryItem> {
         val subscriptions = subscriptions().map { it.first }.toSet()
         val out = ArrayList<LibraryItem>()
-        for (p in WatchProgress.resumable(places(), type)) {
+        val candidates = WatchProgress.resumable(places(), type)
+            .filter { it.provider in subscriptions && !locked(it.provider, type, it.id) }
+        // Read a batch at a time, one read per subscription in it, the order kept.
+        for (batch in candidates.chunked(BATCH)) {
+            val listed = batch.groupBy { it.provider }.mapValues { (provider, ps) -> store.listings(provider, type, ps.map { it.id }) }
+            for (p in batch) {
+                if (out.size >= WatchProgress.ROW) return out
+                val item = listed[p.provider]?.get(p.id)?.firstOrNull { !concealed(p.provider, type, it.group.orEmpty()) } ?: continue
+                out += view(p.provider, item)
+            }
             if (out.size >= WatchProgress.ROW) break
-            if (p.provider !in subscriptions || locked(p.provider, type, p.id)) continue
-            val item = store.listings(p.provider, type, p.id).firstOrNull { !concealed(p.provider, type, it.group.orEmpty()) } ?: continue
-            out += view(p.provider, item)
         }
         return out
     }
@@ -121,5 +127,8 @@ class LibraryReader(
     companion object {
         /** How many titles "Added recently" holds. */
         const val RECENT = 50
+
+        /** How many places Continue watching reads at a time. */
+        private const val BATCH = 40
     }
 }
