@@ -36,9 +36,10 @@ object TmdbApi {
     fun checkUrl(key: String) = url("/configuration", key)
     fun movieUrl(id: Long, key: String) = url("/movie/$id", key, mapOf("append_to_response" to "release_dates,videos,credits", "language" to "en-US"))
     fun tvUrl(id: Long, key: String) = url("/tv/$id", key, mapOf("append_to_response" to "content_ratings,videos,credits,external_ids", "language" to "en-US"))
+    /** A title search; adult entries included, as TMDB leaves them out unless asked, so their mark is seen (Q8). */
     fun searchUrl(type: CatalogType, title: String, year: String?, key: String): String =
-        if (type == CatalogType.SERIES) url("/search/tv", key, mapOf("query" to title) + (year?.let { mapOf("first_air_date_year" to it) } ?: emptyMap()))
-        else url("/search/movie", key, mapOf("query" to title) + (year?.let { mapOf("year" to it) } ?: emptyMap()))
+        if (type == CatalogType.SERIES) url("/search/tv", key, mapOf("query" to title, "include_adult" to "true") + (year?.let { mapOf("first_air_date_year" to it) } ?: emptyMap()))
+        else url("/search/movie", key, mapOf("query" to title, "include_adult" to "true") + (year?.let { mapOf("year" to it) } ?: emptyMap()))
     fun certListUrl(type: CatalogType, key: String) = url(if (type == CatalogType.SERIES) "/certification/tv/list" else "/certification/movie/list", key)
 
     fun image(path: String?, size: String = "w342"): String? = path?.takeIf { it.startsWith("/") }?.let { IMAGES + size + it }

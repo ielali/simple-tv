@@ -171,4 +171,11 @@ class FilmDetailsTest {
         assertEquals(listOf("G", "M"), l["AU"]!!.map { it.certification })
         assertFalse("XX" in l)
     }
+
+    @Test
+    fun `an episode length comes from duration when duration_secs is missing`() {
+        val body = """{"episodes":{"1":[{"id":"7","episode_num":1,"title":"Pilot","info":{"duration":"00:49:00"}},
+            {"id":"8","episode_num":2,"title":"Two","info":{"duration_secs":3000,"duration":"00:10:00"}},{"id":"9","episode_num":3}]}}"""
+        assertEquals(listOf(49, 50, null), XtreamApi.parseSeriesEpisodes(body).map { it.minutes })
+    }
 }

@@ -195,6 +195,17 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Later
 
+- Series in Continue watching: a series stays in the row while the episode it is on stopped part
+  way, and leaves it when that episode is watched to its end, though the next one waits ("Play S2
+  E4" on its screen). Keep it in the row with its next episode, which needs its episode list read
+  for every series in the row (found while building M5 slice 4).
+- The Series screen draws every season chip in one row, and episodes without the provider's plot
+  or picture: a still and a line of plot per episode come with the provider's `get_series_info`,
+  which the episode fetch already reads (M5 slice 4 left them out).
+- Films and Series: once, on the emulator, BACK from a series opened from Continue watching put
+  focus on the same title in the row below (Drama), not on the Continue watching poster. It was the
+  first open after a restart (the series' episodes and details were fetched); a second try came
+  back right. Find what reads the rows again meanwhile (M5 slice 4 device check, 5 Dec 2026).
 - Categories in the provider's own order: Live TV, Films and Series list categories by where each
   one's first title sits in the catalog, not by the panel's category list. Keeping the panel's order
   means storing it with the catalog (a table and a schema version) for all three kinds (found in the

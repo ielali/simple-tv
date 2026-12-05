@@ -47,6 +47,23 @@ class TmdbClientTest {
         assertTrue(tmdb.check("eyJkey") is TmdbClient.Check.Problem)
     }
 
+    @Test
+    fun `a title search asks for adult entries too so the adult mark is found`() = runTest {
+        // TMDB leaves adult entries out of a search unless asked: without them the mark is never seen (Q8).
+        val tmdb = TmdbClient(TextFetcher { url, _ ->
+            when {
+                url.contains("/search/tv") && url.contains("include_adult=true") ->
+                    HttpResult(200, """{"results":[{"id":88,"name":"Night Desk","first_air_date":"2021-01-01","adult":true}]}""")
+                url.contains("/search/tv") -> HttpResult(200, """{"results":[]}""")
+                url.contains("/tv/88") -> HttpResult(200, """{"id":88,"name":"Night Desk","adult":true,"first_air_date":"2021-01-01"}""")
+                else -> HttpResult(404, "{}")
+            }
+        })
+        val m = tmdb.enrich(FilmMeta("41", CatalogType.SERIES, year = "2021"), "Night Desk", "eyJkey", 3L)
+        assertEquals(88L, m.tmdbId)
+        assertTrue(m.adult)
+    }
+
     /** TMDB marked the film adult a month ago; the provider's details, fetched again now, know nothing of that. */
     private val marked = FilmMeta("77", CatalogType.FILM, tmdbId = 1234, matched = "title", adult = true, fetchedAt = 1L, tmdbAt = 1L)
     private val again = FilmMeta("77", CatalogType.FILM, year = "1950", plot = "The provider's plot.", fetchedAt = 90L)

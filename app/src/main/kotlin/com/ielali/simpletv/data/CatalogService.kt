@@ -1,5 +1,6 @@
 package com.ielali.simpletv.data
 
+import com.ielali.simpletv.tv.SeriesEpisodes
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -92,6 +93,23 @@ class CatalogService(
         val list = withContext(Dispatchers.IO) { loader.loadEpisodes(provider, seriesId, ua) } ?: return emptyList()
         if (list.isNotEmpty()) repo.saveEpisodes(providerId, seriesId, list)
         return list
+    }
+
+    /**
+     * Asks the provider for a series' episodes now and keeps them (Full mode's series screen, M5 slice
+     * 4): null when it could not be asked or did not answer, none for a subscription without series
+     * episodes (a playlist's). Episodes it no longer lists stay (SeriesEpisodes.kept): a Simple-mode series
+     * channel may rest on one (S8).
+     */
+    suspend fun fetchEpisodes(providerId: String, seriesId: String): List<Episode>? {
+        val provider = providers.find(providerId) ?: return null
+        if (provider.kind != ProviderKind.XTREAM) return emptyList()
+        val ua = repo.userAgent(providerId, CatalogType.SERIES, seriesId)
+        val list = withContext(Dispatchers.IO) { loader.loadEpisodes(provider, seriesId, ua) } ?: return null
+        if (list.isEmpty()) return list
+        val kept = SeriesEpisodes.kept(repo.episodes(providerId, seriesId).orEmpty(), list)
+        repo.saveEpisodes(providerId, seriesId, kept)
+        return kept
     }
 
     suspend fun flags(lineup: List<Channel>): Map<String, String> {

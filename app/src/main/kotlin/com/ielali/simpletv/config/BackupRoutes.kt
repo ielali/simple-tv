@@ -106,6 +106,7 @@ class BackupRoutes(
         val subscriptions: Int,
         val filmResumePoints: Int,
         val filmPlaces: Int = 0,
+        val seriesPlaces: Int = 0,
         val youtubeResumePoints: Int,
         val guideMatches: Int,
         val hasPin: Boolean,
@@ -219,7 +220,7 @@ class BackupRoutes(
                         token = token, format = opened.info.format, appVersion = opened.info.appVersion,
                         createdAt = opened.info.createdAtMillis, files = ready.keys.toList(),
                         channels = counts.channels, filmChannels = counts.filmChannels, subscriptions = counts.subscriptions,
-                        filmResumePoints = counts.filmResumePoints, filmPlaces = counts.filmPlaces, youtubeResumePoints = counts.youtubeResumePoints,
+                        filmResumePoints = counts.filmResumePoints, filmPlaces = counts.filmPlaces, seriesPlaces = counts.seriesPlaces, youtubeResumePoints = counts.youtubeResumePoints,
                         guideMatches = counts.guideMatches, hasPin = counts.hasPin, expiresInSeconds = (pendingMs / 1000).toInt(),
                     ),
                 )

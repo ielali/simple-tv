@@ -246,7 +246,9 @@ class LiveCatalog(
                     minutes = item.minutes?.takeIf { it > 0 }, score = item.score,
                     percent = com.ielali.simpletv.data.WatchProgress.percent(
                         com.ielali.simpletv.data.WatchProgress.place(watched, provider, item.type, item.id),
-                    )?.takeUnless { adultLocked(provider, item.type, item.id) },
+                    )?.takeUnless { adultLocked(provider, item.type, item.id) }
+                        // A series' place is one episode's: "% watched" is a film's alone.
+                        ?.takeIf { item.type == CatalogType.FILM },
                 )
             },
         )

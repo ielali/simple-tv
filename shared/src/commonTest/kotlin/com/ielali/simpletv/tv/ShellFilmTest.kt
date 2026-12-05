@@ -1,6 +1,7 @@
 package com.ielali.simpletv.tv
 
 import com.ielali.simpletv.data.CatalogType
+import com.ielali.simpletv.data.Episode
 import com.ielali.simpletv.data.WatchPlace
 import com.ielali.simpletv.player.PlaybackState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -75,9 +76,24 @@ class ShellFilmTest {
         override fun place(film: LibraryItem) = place
     }
 
+    /** Every series has S1 E1–E2 and S2 E1. */
+    private class Shows : SeriesData {
+        var shown = true
+        var hiddenShown = false
+        override suspend fun shown(film: LibraryItem) = shown
+        override fun hiddenShown() = hiddenShown
+        override suspend fun held(film: LibraryItem): FilmInfo? = null
+        override suspend fun fetch(film: LibraryItem, early: suspend (FilmInfo) -> Unit): FilmInfo? = null
+        override fun adultLocked() = true
+        override suspend fun storedEpisodes(series: LibraryItem) = listOf(Episode("e1", 1, 1), Episode("e2", 1, 2), Episode("e3", 2, 1))
+        override suspend fun fetchEpisodes(series: LibraryItem): List<Episode>? = null
+        override fun episodePlaces(series: LibraryItem) = emptyMap<String, WatchPlace>()
+    }
+
     private class Rig(
         val shell: ShellController, val live: LiveController, val films: LibraryController, val series: LibraryController,
         val search: SearchController, val details: FilmDetailsController, val film: FilmPlayerController, val data: Details,
+        val show: SeriesController, val shows: Shows,
     )
 
     private fun TestScope.rig(): Rig {
@@ -90,8 +106,10 @@ class ShellFilmTest {
         val data = Details()
         val details = FilmDetailsController(backgroundScope, data)
         val film = FilmPlayerController(backgroundScope)
-        val shell = ShellController(live, search = search, films = films, series = series, details = details, film = film)
-        return Rig(shell, live, films, series, search, details, film, data)
+        val shows = Shows()
+        val show = SeriesController(backgroundScope, shows)
+        val shell = ShellController(live, search = search, films = films, series = series, details = details, film = film, seriesDetails = show)
+        return Rig(shell, live, films, series, search, details, film, data, show, shows)
     }
 
     private fun ShellController.press(vararg keys: RemoteKey, repeat: Boolean = false): ShellResult =
@@ -351,21 +369,98 @@ class ShellFilmTest {
         assertEquals(0, r.search.state.value.result)
     }
 
-    @Test fun `a series still says it opens later`() = runTest {
+    @Test fun `a series opens from Search and BACK returns to the result`() = runTest {
         val r = onResults()
         r.shell.press(RemoteKey.DOWN, RemoteKey.OK)
         runCurrent()
         assertNull(r.open)
-        assertTrue(r.search.state.value.later)
-        // And on the Series tab.
-        val s = rig()
+        assertFalse(r.search.state.value.later)
+        assertEquals("Orbit Show", r.show.state.value?.series?.name)
+        r.shell.press(RemoteKey.BACK)
+        assertNull(r.show.state.value)
+        assertEquals(Tab.SEARCH, r.tab)
+        assertEquals(SearchArea.RESULTS, r.search.state.value.area)
+        assertEquals("Orbit Show", r.search.state.value.results[r.search.state.value.result].name)
+    }
+
+    /** The Series tab, the first series open. */
+    private fun TestScope.onSeries(): Rig = rig().also { s ->
         s.shell.press(RemoteKey.RIGHT, RemoteKey.RIGHT, RemoteKey.RIGHT)
         runCurrent()
         s.shell.press(RemoteKey.DOWN, RemoteKey.OK)
         runCurrent()
+    }
+
+    @Test fun `OK on a series poster opens it and BACK returns to the poster`() = runTest {
+        val s = onSeries()
         assertEquals(Tab.SERIES, s.tab)
-        assertNull(s.open)
-        assertTrue(s.series.state.value.later)
+        assertFalse(s.series.state.value.later)
+        assertEquals("One 0", s.show.state.value?.series?.name)
+        assertEquals(SeriesStatus.READY, s.show.state.value?.status)
+        // The rows under it take no key.
+        s.shell.press(RemoteKey.DOWN, RemoteKey.RIGHT)
+        assertEquals(0, s.series.state.value.shown.first().focus)
+        s.shell.press(RemoteKey.BACK)
+        assertNull(s.show.state.value)
+        assertEquals(ShellFocus.CONTENT, s.focus)
+        assertTrue(s.series.state.value.active)
+    }
+
+    @Test fun `an episode plays over its series then the next one and BACK returns to the series`() = runTest {
+        val s = onSeries()
+        s.shell.press(RemoteKey.OK)
+        assertEquals("e1", s.playing?.film?.episode?.id)
+        s.film.onStream(s.playing?.film?.playKey, PlaybackState.PLAYING)
+        s.film.onEnded(s.playing?.film?.playKey)
+        assertEquals(FilmStage.NEXT, s.playing?.stage)
+        assertEquals("e2", s.playing?.next?.episode?.id)
+        s.shell.press(RemoteKey.OK)
+        assertEquals("e2", s.playing?.film?.episode?.id)
+        s.film.onEnded(s.playing?.film?.playKey)
+        // Across seasons too.
+        advanceTimeBy(FilmPlayerController.NEXT_MS + 1)
+        assertEquals("e3", s.playing?.film?.episode?.id)
+        s.film.onEnded(s.playing?.film?.playKey)
+        // After the last, back to the series.
+        assertNull(s.playing)
+        assertNotNull(s.show.state.value)
+        s.shell.press(RemoteKey.OK)
+        s.shell.press(RemoteKey.BACK)
+        assertNull(s.playing)
+        assertEquals("One 0", s.show.state.value?.series?.name)
+    }
+
+    @Test fun `a number over an episode closes it and its series and tunes My channels`() = runTest {
+        val s = onSeries()
+        s.shell.press(RemoteKey.OK)
+        s.shell.press(RemoteKey.DIGIT_2)
+        assertNull(s.playing)
+        assertNull(s.show.state.value)
+        assertEquals(Tab.LIVE, s.tab)
+        assertEquals("2", s.live.player.digits.value)
+    }
+
+    @Test fun `an episode stops when its series may no longer be shown`() = runTest {
+        val s = onSeries()
+        s.shows.hiddenShown = true
+        s.show.recheck(); runCurrent()
+        s.shell.press(RemoteKey.OK)
+        assertNotNull(s.playing)
+        s.shows.hiddenShown = false
+        s.show.recheck()
+        assertNull(s.playing)
+        assertNull(s.show.state.value)
+    }
+
+    @Test fun `touches on a series play its button and its episodes`() = runTest {
+        val s = onSeries()
+        s.shell.tapSeason(1)
+        assertEquals(1, s.show.state.value?.season)
+        s.shell.tapSeries(0)
+        assertEquals("e3", s.playing?.film?.episode?.id)
+        s.shell.press(RemoteKey.BACK)
+        s.shell.tapSeries()
+        assertEquals("e1", s.playing?.film?.episode?.id)
     }
 
     @Test fun `volume and the like reach the TV over the details and over the film`() = runTest {

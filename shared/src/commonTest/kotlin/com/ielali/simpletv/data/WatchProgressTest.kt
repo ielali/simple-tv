@@ -81,7 +81,7 @@ class WatchProgressTest {
         var f = WatchFile()
         for (i in 1..25) f = WatchProgress.record(f, "p${i % 2}", film, "$i", 60_000, hour, now = i.toLong())
         f = WatchProgress.record(f, "p1", film, "w", hour, hour, now = 100)
-        f = WatchProgress.record(f, "p1", CatalogType.SERIES, "s", 60_000, hour, now = 101)
+        f = WatchProgress.record(f, "p1", CatalogType.SERIES, "s", 60_000, hour, now = 101, episode = "e1")
         val row = WatchProgress.resumable(f, film).toList()
         assertEquals((25 downTo 1).map { "$it" }, row.map { it.id })
     }
@@ -218,5 +218,65 @@ class WatchProgressTest {
         assertEquals(6L, h.at("7")!!.updatedAt)
         // Another place or length is a change.
         assertEquals(660_000L, WatchProgress.record(f, "p1", film, "7", 660_000, hour, now = 7).at("7")!!.positionMs)
+    }
+
+    // Series (M5 slice 4): a place per episode, the newest the series' own.
+
+    private val series = CatalogType.SERIES
+
+    private fun WatchFile.ep(series: String, episode: String, provider: String = "p1", at: Long = 600_000, length: Long = hour, now: Long = 1) =
+        WatchProgress.record(this, provider, this@WatchProgressTest.series, series, at, length, now, episode = episode)
+
+    @Test
+    fun `each episode keeps its own place and the newest is the series place`() {
+        val f = WatchFile().ep("s", "e1", at = hour).ep("s", "e2", at = 120_000, now = 2).ep("t", "x", now = 3)
+        val marks = WatchProgress.episodes(f, "p1", "s")
+        assertTrue(marks.getValue("e1").watched)
+        assertEquals(120_000L, WatchProgress.resumeAt(marks.getValue("e2")))
+        assertEquals("e2", WatchProgress.place(f, "p1", series, "s")?.episode)
+        assertEquals(setOf("e1", "e2"), marks.keys)
+        // Watching an episode again moves it, and with it the series, to the front.
+        val g = f.ep("s", "e1", at = 300_000, now = 4)
+        assertEquals("e1", WatchProgress.place(g, "p1", series, "s")?.episode)
+        assertEquals(3, g.places.size)
+    }
+
+    @Test
+    fun `a series is in Continue watching once while the episode it is on stopped part way`() {
+        val f = WatchFile().ep("s", "e1", at = 300_000).ep("s", "e2", at = 400_000, now = 2).ep("t", "x", now = 3)
+        assertEquals(listOf("t" to "x", "s" to "e2"), WatchProgress.resumable(f, series).map { it.id to it.episode }.toList())
+        // Its newest episode watched to the end: the series leaves the row, though an older one stopped part way.
+        val g = f.ep("s", "e2", at = hour, now = 4)
+        assertEquals(listOf("t"), WatchProgress.resumable(g, series).map { it.id }.toList())
+        assertTrue(WatchProgress.resumable(g, film).none())
+    }
+
+    @Test
+    fun `an episode needs a name and a film has none`() {
+        assertTrue(WatchProgress.record(WatchFile(), "p1", series, "s", 60_000, hour, now = 1).places.isEmpty())
+        assertTrue(WatchProgress.record(WatchFile(), "p1", film, "7", 60_000, hour, now = 1, episode = "e1").places.isEmpty())
+        assertTrue(WatchFile().ep("s", "a b").places.isEmpty())
+        assertTrue(WatchFile().ep("s", "http://x/1").places.isEmpty())
+        val c = WatchProgress.clean(
+            WatchFile(
+                places = listOf(
+                    WatchPlace("p1", series, "s", positionMs = 60_000, episode = "e1"),
+                    WatchPlace("p1", series, "s", positionMs = 90_000, episode = "e1"),
+                    WatchPlace("p1", series, "s", positionMs = 60_000, episode = "e2"),
+                    WatchPlace("p1", series, "s", positionMs = 60_000),
+                    WatchPlace("p1", film, "7", positionMs = 60_000, episode = "e3"),
+                ),
+            ),
+            now = 10,
+        )
+        assertEquals(listOf("e1" to 60_000L, "e2" to 60_000L), c.places.map { it.episode to it.positionMs })
+    }
+
+    @Test
+    fun `an episode and a film with the same id are two places`() {
+        val f = WatchProgress.record(WatchFile(), "p1", film, "7", 60_000, hour, now = 1).ep("7", "7", at = 90_000, now = 2)
+        assertEquals(60_000L, f.at("7")?.positionMs)
+        assertEquals(90_000L, WatchProgress.episodes(f, "p1", "7")["7"]?.positionMs)
+        assertEquals(listOf("7"), WatchProgress.forget(f, "p2").places.map { it.id }.distinct())
     }
 }

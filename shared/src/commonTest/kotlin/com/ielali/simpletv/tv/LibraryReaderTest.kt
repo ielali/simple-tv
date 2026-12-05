@@ -321,4 +321,23 @@ class LibraryReaderTest {
         assertEquals(LibraryRowKind.CONTINUE to WatchProgress.ROW, row.kind to row.count)
         assertEquals((25 downTo 6).map { "c$it" }, reader.page(harbour, CatalogType.FILM, row, 0, 50).items.map { it.itemId })
     }
+
+    @Test fun `a series is in continue watching once on the episode it is on`() = runTest {
+        load()
+        fun ep(series: String, episode: String, at: Long, now: Long) {
+            watch = WatchProgress.record(watch, "p1", CatalogType.SERIES, series, at, 3_000_000, now, episode = episode)
+        }
+        ep("s0", "e1", 600_000, now = 1)
+        ep("s1", "x1", 900_000, now = 2)
+        ep("s0", "e2", 300_000, now = 3)
+        val rows = reader.rows(harbour, CatalogType.SERIES)
+        assertEquals(LibraryRowKind.CONTINUE to 2, rows.rows.first().let { it.kind to it.count })
+        val page = reader.page(harbour, CatalogType.SERIES, rows.rows.first(), 0, 50)
+        assertEquals(listOf("s0", "s1"), page.items.map { it.itemId })
+        // The hero's Resume is the episode it is on.
+        assertEquals(300_000L, page.items.first().resumeMs)
+        assertEquals(10, page.items.first().percent)
+        // Films have no row of their own from it.
+        assertFalse(reader.rows(harbour, CatalogType.FILM).rows.any { it.kind == LibraryRowKind.CONTINUE })
+    }
 }

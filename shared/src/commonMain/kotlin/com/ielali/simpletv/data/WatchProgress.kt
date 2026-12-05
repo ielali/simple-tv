@@ -3,9 +3,10 @@ package com.ielali.simpletv.data
 import kotlinx.serialization.Serializable
 
 /**
- * Where a film (or, from slice 4, an episode) stopped in Full mode: per subscription and title.
- * [positionMs] is 0 when there is no place to resume from; [watched] once it was seen to the end.
- * [durationMs] is the length the player knew, 0 when it did not.
+ * Where a film or an episode stopped in Full mode: per subscription and title. An episode's place is
+ * its series' ([type] SERIES, [id] the series) with the [episode]'s id; a film has none. [positionMs]
+ * is 0 when there is no place to resume from; [watched] once it was seen to the end. [durationMs] is
+ * the length the player knew, 0 when it did not.
  */
 @Serializable
 data class WatchPlace(
@@ -16,6 +17,8 @@ data class WatchPlace(
     val durationMs: Long = 0L,
     val watched: Boolean = false,
     val updatedAt: Long = 0L,
+    /** The episode of series [id] (slice 4); null for a film. */
+    val episode: String? = null,
 )
 
 /** `watch_progress.json`: the places, newest first. In the backup (ADR-037). */
@@ -31,7 +34,8 @@ data class WatchFile(val version: Int = 1, val places: List<WatchPlace> = emptyL
  * - From [WATCHED_PERCENT] of its length, or when it ran to its end, a title counts as watched: it has
  *   no place and leaves Continue watching.
  * - The file is newest first; Continue watching shows the first [ROW] the TV may show; the file
- *   keeps [MAX].
+ *   keeps [MAX]. A series has a place per episode; its newest is the series' place, the episode it
+ *   is on (slice 4).
  * - Times are held to [MAX_TIME_MS] and names to [MAX_NAME] characters with no spaces or addresses in
  *   them, so a file from elsewhere (a backup) can neither overflow the sums nor carry anything else.
  */
@@ -60,24 +64,33 @@ object WatchProgress {
         durationMs: Long,
         now: Long,
         ended: Boolean = false,
+        episode: String? = null,
     ): WatchFile {
-        if (!valid(provider, type, id)) return file
+        if (!valid(provider, type, id, episode)) return file
         val length = durationMs.coerceIn(0L, MAX_TIME_MS)
         val at = positionMs.coerceIn(0L, MAX_TIME_MS)
         val next = when {
-            ended || reachedEnd(at, length) -> WatchPlace(provider, type, id, 0L, length, watched = true, updatedAt = now)
-            at >= KEEP_FROM_MS -> WatchPlace(provider, type, id, at, length, watched = false, updatedAt = now)
+            ended || reachedEnd(at, length) -> WatchPlace(provider, type, id, 0L, length, watched = true, updatedAt = now, episode = episode)
+            at >= KEEP_FROM_MS -> WatchPlace(provider, type, id, at, length, watched = false, updatedAt = now, episode = episode)
             else -> return file
         }
         // Saved again where it already was, at the front: the file stays as it is, so nothing on screen
         // reads it again (Continue watching keeps its focus).
         val before = file.places.firstOrNull()
-        if (before != null && before.same(provider, type, id) && before == next.copy(updatedAt = before.updatedAt)) return file
-        return file.copy(places = (listOf(next) + file.places.filterNot { it.same(provider, type, id) }).take(MAX))
+        if (before != null && before.same(provider, type, id, episode) && before == next.copy(updatedAt = before.updatedAt)) return file
+        return file.copy(places = (listOf(next) + file.places.filterNot { it.same(provider, type, id, episode) }).take(MAX))
     }
 
+    /** A film's place, or a series' newest: the episode it is on. */
     fun place(file: WatchFile, provider: String, type: CatalogType, id: String): WatchPlace? =
-        file.places.firstOrNull { it.same(provider, type, id) }
+        file.places.firstOrNull { it.provider == provider && it.type == type && it.id == id }
+
+    /** Each episode's place in series [series] of [provider], by episode id. */
+    fun episodes(file: WatchFile, provider: String, series: String): Map<String, WatchPlace> {
+        val out = LinkedHashMap<String, WatchPlace>()
+        for (p in file.places) if (p.provider == provider && p.type == CatalogType.SERIES && p.id == series) p.episode?.let { out.getOrPut(it) { p } }
+        return out
+    }
 
     /** Where to resume [p] from; null when there is nowhere (none kept, or watched). */
     fun resumeAt(p: WatchPlace?): Long? = p?.takeIf { !it.watched && it.positionMs > 0L }?.positionMs
@@ -91,10 +104,13 @@ object WatchProgress {
 
     /**
      * The places of [type] to resume, newest first: Continue watching takes the first [ROW] of them it
-     * may show (a hidden category's or a removed subscription's do not take a seat).
+     * may show (a hidden category's or a removed subscription's do not take a seat). A series is there
+     * once, while the episode it is on stopped part way.
      */
-    fun resumable(file: WatchFile, type: CatalogType): Sequence<WatchPlace> =
-        file.places.asSequence().filter { it.type == type && resumeAt(it) != null }
+    fun resumable(file: WatchFile, type: CatalogType): Sequence<WatchPlace> {
+        val seen = HashSet<Pair<String, String>>()
+        return file.places.asSequence().filter { it.type == type && seen.add(it.provider to it.id) && resumeAt(it) != null }
+    }
 
     /** A subscription removed: its places go with it. */
     fun forget(file: WatchFile, provider: String): WatchFile = file.copy(places = file.places.filterNot { it.provider == provider })
@@ -103,15 +119,15 @@ object WatchProgress {
     fun keepOnly(file: WatchFile, providers: Set<String>): WatchFile = file.copy(places = file.places.filter { it.provider in providers })
 
     /**
-     * The file as Telly writes it, for one that came from elsewhere (a backup): films and series only,
-     * names as [record] takes them, one place per title (the first listed, as the file is newest
+     * The file as Telly writes it, for one that came from elsewhere (a backup): films and episodes only,
+     * names as [record] takes them, one place per film or episode (the first listed, as the file is newest
      * first), times held between 0 and [MAX_TIME_MS] (and none after [now]), watched ones without a
      * place, places past the end counted as watched, places before [KEEP_FROM_MS] dropped, [MAX] at most.
      */
     fun clean(file: WatchFile, now: Long): WatchFile {
-        val seen = HashSet<Triple<String, CatalogType, String>>()
+        val seen = HashSet<List<Any?>>()
         val places = file.places.asSequence()
-            .filter { valid(it.provider, it.type, it.id) && seen.add(Triple(it.provider, it.type, it.id)) }
+            .filter { valid(it.provider, it.type, it.id, it.episode) && seen.add(listOf(it.provider, it.type, it.id, it.episode)) }
             .mapNotNull { p ->
                 val length = p.durationMs.coerceIn(0L, MAX_TIME_MS)
                 val at = p.positionMs.coerceIn(0L, MAX_TIME_MS)
@@ -127,15 +143,18 @@ object WatchProgress {
         return WatchFile(places = places)
     }
 
-    /** A film's or series' subscription and title, as Telly names them. */
-    fun valid(provider: String, type: CatalogType, id: String): Boolean =
-        (type == CatalogType.FILM || type == CatalogType.SERIES) && name(provider) && name(id)
+    /** A film's, or a series' and its episode's, subscription and title, as Telly names them. */
+    fun valid(provider: String, type: CatalogType, id: String, episode: String? = null): Boolean = name(provider) && name(id) && when (type) {
+        CatalogType.FILM -> episode == null
+        CatalogType.SERIES -> episode != null && name(episode)
+        else -> false
+    }
 
     private fun name(s: String) = s.isNotEmpty() && s.length <= MAX_NAME && "://" !in s && s.none { it.isWhitespace() || it.isISOControl() }
 
     /** Both already held to [MAX_TIME_MS], so the sums cannot overflow. */
     private fun reachedEnd(at: Long, length: Long) = length > 0L && at * 100 >= length * WATCHED_PERCENT
 
-    private fun WatchPlace.same(provider: String, type: CatalogType, id: String) =
-        this.provider == provider && this.type == type && this.id == id
+    private fun WatchPlace.same(provider: String, type: CatalogType, id: String, episode: String?) =
+        this.provider == provider && this.type == type && this.id == id && this.episode == episode
 }

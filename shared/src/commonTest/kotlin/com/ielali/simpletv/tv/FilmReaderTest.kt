@@ -281,4 +281,63 @@ class FilmReaderTest {
         assertFalse("coast" in text)
         assertFalse("Basic" in text)
     }
+
+    // Series (M5 slice 4): its details by the same rules, its episodes, and an episode's address.
+
+    private val shows = Catalog(
+        "p1", 1, "xtream",
+        listOf(
+            CatalogItem(id = "s1", name = "Cedar Hill", type = CatalogType.SERIES, group = "Drama", headers = mapOf("User-Agent" to "Harbour/1")),
+            CatalogItem(id = "s2", name = "After Dark", type = CatalogType.SERIES, group = "Adults 18+"),
+        ),
+    )
+    private val episodes = listOf(
+        com.ielali.simpletv.data.Episode("101", 1, 1, "Pilot", ext = "mkv"),
+        com.ielali.simpletv.data.Episode("102", 1, 2, "Second", ext = ""),
+    )
+
+    private fun show(id: String, provider: String = "p1") = LibraryItem("item:$provider:s:$id", CatalogType.SERIES, provider, id, id)
+    private fun LibraryItem.ep(id: String) = copy(episode = EpisodeTag(id, 1, 1))
+
+    private suspend fun loadShows() {
+        db.catalog().replace(shows)
+        db.catalog().putEpisodes("p1", "s1", episodes)
+        db.catalog().putEpisodes("p1", "s2", episodes)
+    }
+
+    @Test fun `a series is shown and its episodes read unless its category is hidden`() = runTest {
+        loadShows()
+        assertTrue(reader.shown(show("s1")))
+        assertEquals(listOf("101", "102"), reader.episodes(show("s1")).map { it.id })
+        assertFalse(reader.shown(show("s2")))
+        assertTrue(reader.episodes(show("s2")).isEmpty())
+        revealed = true
+        assertTrue(reader.shown(show("s2")))
+        assertEquals(2, reader.episodes(show("s2")).size)
+        // A series is not a film: the film's id in the series' list finds nothing.
+        assertFalse(reader.shown(film("s1")))
+    }
+
+    @Test fun `an episode plays at its series address with the series headers`() = runTest {
+        loadShows()
+        val src = assertNotNull(reader.source(show("s1").ep("101")))
+        assertEquals(XtreamApi.episodeUrl("http://harbour.example:8080", "user name", "p@ss/word", "101", "mkv"), src.url)
+        assertTrue(src.url.contains("/series/"))
+        assertEquals("Harbour/1", src.headers["User-Agent"])
+        // No container named: mp4, as Simple mode's series channels ask.
+        assertTrue(assertNotNull(reader.source(show("s1").ep("102"))).url.endsWith("/102.mp4"))
+        // An episode the TV no longer holds, or a series' own item, plays nothing.
+        assertNull(reader.source(show("s1").ep("999")))
+        assertNull(reader.source(show("s1")))
+    }
+
+    @Test fun `an episode of a hidden or adult series does not play`() = runTest {
+        loadShows()
+        assertNull(reader.source(show("s2").ep("101")))
+        meta[FilmMeta.key(CatalogType.SERIES, "s1")] = FilmMeta("s1", CatalogType.SERIES, adult = true)
+        assertNull(reader.source(show("s1").ep("101")))
+        revealed = true
+        assertNotNull(reader.source(show("s1").ep("101")))
+        assertNotNull(reader.source(show("s2").ep("101")))
+    }
 }

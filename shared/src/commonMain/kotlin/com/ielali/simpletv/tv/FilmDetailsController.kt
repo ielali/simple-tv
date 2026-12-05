@@ -127,6 +127,9 @@ class FilmDetailsController(
     /** The open film may no longer be shown (its category is hidden again, it left the catalog): the details closed. */
     var gone: () -> Unit = {}
 
+    /** The title has been checked and its details show: a series reads its episodes from here (slice 4). */
+    var opened: (LibraryItem) -> Unit = {}
+
     /** A film was asked for and the TV is still checking that it may show it: the screen under it takes no key. */
     val opening: Boolean get() = pending != null
 
@@ -171,6 +174,7 @@ class FilmDetailsController(
             }
             val lock = held.value?.adult == true && data.adultLocked()
             _state.value = withPlace(FilmDetails(film, held.value, loading = true, locked = lock))
+            opened(film)
             if (lock) locked()
             // A call that fails leaves what is on screen, and Play.
             val fetched = quietly { data.fetch(film) { part -> if (token == gen) landPart(part) } }

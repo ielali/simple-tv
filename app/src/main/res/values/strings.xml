@@ -205,6 +205,35 @@
     <string name="film_no_signal_body">Still trying from where it stopped. Wait, or press BACK.</string>
     <string name="film_unavailable">This film can\'t be played now</string>
     <string name="film_unavailable_body">It may have left your subscription, or be hidden on this TV.</string>
+    <plurals name="series_seasons">
+        <item quantity="one">%1$s season</item>
+        <item quantity="other">%1$s seasons</item>
+    </plurals>
+    <plurals name="series_episodes">
+        <item quantity="one">%1$s episode</item>
+        <item quantity="other">%1$s episodes</item>
+    </plurals>
+    <string name="series_season">Season %1$s</string>
+    <string name="series_specials">Specials</string>
+    <string name="series_resume">Resume S%1$s E%2$s</string>
+    <string name="series_play_episode">Play S%1$s E%2$s</string>
+    <string name="series_episode_tag">S%1$s E%2$s</string>
+    <string name="series_watched">Watched</string>
+    <string name="series_stopped_at">Stopped at %1$s</string>
+    <string name="series_loading">Getting episodes…</string>
+    <string name="series_failed">The episodes could not be loaded</string>
+    <string name="series_failed_body">The subscription did not answer. Try again in a moment.</string>
+    <string name="series_none">No episodes yet</string>
+    <string name="series_none_body">The subscription lists none for this series. Try again later.</string>
+    <string name="series_next">Next: %1$s</string>
+    <plurals name="series_next_in">
+        <item quantity="one">Starts in %1$s second</item>
+        <item quantity="other">Starts in %1$s seconds</item>
+    </plurals>
+    <string name="series_next_waiting">Press OK to play it</string>
+    <string name="hint_play_now">Play now</string>
+    <string name="episode_no_signal">This episode isn\'t answering</string>
+    <string name="episode_unavailable">This episode can\'t be played now</string>
     <string name="hint_pause">Pause</string>
     <string name="hint_carry_on">Carry on</string>
     <string name="hint_left_right">LEFT RIGHT</string>
