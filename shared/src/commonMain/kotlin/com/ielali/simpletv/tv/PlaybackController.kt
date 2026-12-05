@@ -241,9 +241,13 @@ class PlaybackController(
     fun queueEmpty(id: String, checking: Boolean?) {
         val p = _state.value ?: return
         if (!p.channel.queue || !p.channel.matches(id)) return
-        stageJob?.cancel(); bannerJob?.cancel()
-        _state.value = if (checking != null) p.copy(stage = PlayerStage.EMPTY, checking = checking, banner = false, title = null, paused = false)
-        else if (p.stage == PlayerStage.EMPTY) p.copy(stage = PlayerStage.LOADING, checking = false) else p
+        if (checking != null) {
+            stageJob?.cancel(); bannerJob?.cancel()
+            _state.value = p.copy(stage = PlayerStage.EMPTY, checking = checking, banner = false, title = null, paused = false)
+        } else if (p.stage == PlayerStage.EMPTY) {
+            _state.value = p.copy(stage = PlayerStage.LOADING, checking = false)
+            waitForPicture(p.channel)
+        }
     }
 
     /** The app found a live stream for [key] and plays it: forgets an earlier [cannotPlay] for it. */
@@ -263,7 +267,13 @@ class PlaybackController(
         val playing = ch.matches(id) && (st == PlaybackState.PLAYING || st == PlaybackState.REBUFFERING)
         val failing = ch.matches(id) && st == PlaybackState.ERROR
         _state.value = Player(ch, place, if (playing) PlayerStage.PLAYING else if (failing) PlayerStage.NO_SIGNAL else PlayerStage.LOADING)
-        if (playing) showBanner() else if (!failing) stageJob = scope.launch {
+        if (playing) showBanner() else if (!failing) waitForPicture(ch)
+    }
+
+    /** Loading turns into No signal if [ch]'s picture has not come in [noSignalMs] (A2). */
+    private fun waitForPicture(ch: LiveChannel) {
+        stageJob?.cancel()
+        stageJob = scope.launch {
             delay(noSignalMs)
             _state.update { p -> if (p?.channel?.key == ch.key && p.stage == PlayerStage.LOADING) p.copy(stage = PlayerStage.NO_SIGNAL) else p }
         }

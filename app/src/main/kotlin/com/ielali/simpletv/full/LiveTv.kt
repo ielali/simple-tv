@@ -224,6 +224,8 @@ private fun VideoWindow(playing: LiveChannel?, playback: PlaybackState, video: @
         when {
             playing == null -> Unit
             playing.youtube && playback != PlaybackState.ERROR -> LogoTile(playing, 96.dp)
+            // A film or series channel plays full screen only (Q9): its tile, never the stream still in the engine.
+            playing.queue -> LogoTile(playing, 96.dp)
             else -> {
                 video()
                 when (playback) {

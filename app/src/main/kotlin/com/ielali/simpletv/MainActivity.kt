@@ -171,7 +171,7 @@ class MainActivity : ComponentActivity() {
                 if (film != null) {
                     FilmPlayerView(film, stalled = playback == PlaybackState.REBUFFERING, video = { WindowVideo(vm.engine.player) })
                 } else if (live != null) {
-                    FullPlayer(live, digits, nowNext = guideVersion.let { shellVm.nowNext(live.channel) }, video = { WindowVideo(vm.engine.player, subtitles = live.channel.queue) })
+                    FullPlayer(live, digits, nowNext = guideVersion.let { shellVm.nowNext(live.channel) }, video = { WindowVideo(vm.engine.player) })
                 } else if (details != null) {
                     FilmDetailsView(
                         details, back = if (shellState.tab == Tab.SEARCH) R.string.tab_search else R.string.tab_films,

@@ -436,4 +436,38 @@ class PlaybackControllerTest {
         p.onStream("f9", PlaybackState.PLAYING)
         assertEquals(PlayerStage.PLAYING, p.state.value?.stage)
     }
+
+    @Test fun `word that a film channel has something to play leaves its banner to hide`() = runTest {
+        val p = player()
+        p.openFilms()
+        p.onStream("f9", PlaybackState.PLAYING)
+        assertTrue(p.state.value!!.banner)
+        // The app says so each time what plays changes; none of it is news to the banner.
+        p.queueEmpty("f9", checking = null)
+        p.queueState("f9", title = "The Long Road", paused = false)
+        p.queueEmpty("f9", checking = null)
+        advanceTimeBy(PlaybackController.BANNER_MS + 1)
+        assertFalse(p.state.value!!.banner)
+        assertEquals(PlayerStage.PLAYING, p.state.value?.stage)
+    }
+
+    @Test fun `a film found after an empty spell turns to no signal if it never plays`() = runTest {
+        val p = player()
+        p.openFilms()
+        p.queueEmpty("f9", checking = true)
+        advanceTimeBy(PlaybackController.NO_SIGNAL_AFTER_MS * 2)
+        p.queueEmpty("f9", checking = null)
+        assertEquals(PlayerStage.LOADING, p.state.value?.stage)
+        advanceTimeBy(PlaybackController.NO_SIGNAL_AFTER_MS + 1)
+        assertEquals(PlayerStage.NO_SIGNAL, p.state.value?.stage)
+    }
+
+    @Test fun `word of the film while it loads keeps the no signal timer`() = runTest {
+        val p = player()
+        p.openFilms()
+        p.queueEmpty("f9", checking = null)
+        p.queueState("f9", title = "The Long Road", paused = false)
+        advanceTimeBy(PlaybackController.NO_SIGNAL_AFTER_MS + 1)
+        assertEquals(PlayerStage.NO_SIGNAL, p.state.value?.stage)
+    }
 }
