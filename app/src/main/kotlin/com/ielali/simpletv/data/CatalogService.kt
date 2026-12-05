@@ -50,19 +50,24 @@ class CatalogService(
         if (!running.add(providerId)) return repo.status(providerId)
         try {
             val oldLive = repo.liveIds(providerId)
-            return when (val result = withContext(Dispatchers.IO) { loader.loadCatalog(provider, clock()) }) {
-                is ProviderLoader.CatalogResult.Failed -> repo.updateStatus(providerId) {
-                    it.record(RefreshRun(clock(), ok = false, message = result.message), null, null)
+            // With a catalog saved, one whose categories cannot be read keeps what was saved (M5 slice 6).
+            val saved = repo.isLoaded(providerId)
+            return when (val result = withContext(Dispatchers.IO) { loader.loadCatalog(provider, clock(), hasSaved = saved) }) {
+                is ProviderLoader.CatalogResult.Failed -> {
+                    // Live channels that loaded without their categories still repair My channels' addresses (S8).
+                    if (result.live.isNotEmpty()) repairLineup(provider, Catalog(providerId, clock(), ProviderLoader.SOURCE_API, result.live))
+                    repo.updateStatus(providerId) {
+                        it.record(RefreshRun(clock(), ok = false, message = result.message), null, null)
+                    }
                 }
                 is ProviderLoader.CatalogResult.Loaded -> {
                     val diff = CatalogDiff.liveFrom(oldLive, result.catalog)
                     // Deleted while it downloaded: nothing is kept for it.
                     if (!repo.save(result.catalog) { providers.find(providerId) != null }) return null
-                    val current = channels.current()
-                    val repaired = LineupRepair.refresh(current.channels, provider, result.catalog)
-                    if (repaired != current.channels) channels.replaceAll(current.copy(channels = repaired))
+                    repairLineup(provider, result.catalog)
+                    val kept = result.catalog.keep.associateWith { repo.count(providerId, it) }
                     repo.updateStatus(providerId) {
-                        it.record(RefreshRun(clock(), ok = true, added = diff.added, removed = diff.removed), result.catalog, result.account)
+                        it.record(RefreshRun(clock(), ok = true, added = diff.added, removed = diff.removed), result.catalog, result.account, kept)
                     }
                 }
             }
@@ -74,6 +79,12 @@ class CatalogService(
         } finally {
             running.remove(providerId)
         }
+    }
+
+    private suspend fun repairLineup(provider: Provider, catalog: Catalog) {
+        val current = channels.current()
+        val repaired = LineupRepair.refresh(current.channels, provider, catalog)
+        if (repaired != current.channels) channels.replaceAll(current.copy(channels = repaired))
     }
 
     suspend fun refreshAll() {

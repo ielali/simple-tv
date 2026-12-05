@@ -63,8 +63,11 @@ object XtreamApi {
     }
 
     /** category_id -> category name. Empty when the body is not a category list. */
-    fun parseCategories(body: String): Map<String, String> {
-        val arr = runCatching { json.parseToJsonElement(body) as? JsonArray }.getOrNull() ?: return emptyMap()
+    fun parseCategories(body: String): Map<String, String> = parseCategoriesOrNull(body).orEmpty()
+
+    /** category_id -> category name; null when the body is not a category list (an empty list is one). */
+    fun parseCategoriesOrNull(body: String): Map<String, String>? {
+        val arr = runCatching { json.parseToJsonElement(body) as? JsonArray }.getOrNull() ?: return null
         return arr.mapNotNull { el ->
             val o = el as? JsonObject ?: return@mapNotNull null
             val id = o["category_id"].asString() ?: return@mapNotNull null

@@ -19,6 +19,14 @@ class ProviderLoaderTest {
     private var apiEnabled = true
     private var playlistEnabled = true
     private var refuseUserAgent: String? = null
+    /** What each category list answers: null the panel's own list, else this code and body. */
+    private var liveCategories: Pair<Int, String>? = null
+    private var vodCategories: Pair<Int, String>? = null
+    private var seriesCategories: Pair<Int, String>? = null
+    /** The film list's answer: null the panel's own list. */
+    private var vodStreams: Pair<Int, String>? = null
+    /** A request whose target contains this times out. */
+    private var timeoutOn: String? = null
 
     private val streams = """[
         {"num":2,"name":"Sport 1","stream_id":202,"stream_icon":"http://logo/s1.png","category_id":"7"},
@@ -47,14 +55,15 @@ class ProviderLoaderTest {
         val target = (uri.path ?: "") + (uri.rawQuery?.let { "?$it" } ?: "")
         val ua = headers["User-Agent"]
         requests += target to ua
+        if (timeoutOn != null && target.contains(timeoutOn!!)) throw okio.IOException("timeout")
         val (code, body) = when {
             refuseUserAgent != null && ua == refuseUserAgent -> 403 to "blocked"
             target.startsWith("/player_api.php") && !apiEnabled -> 404 to "no api"
             target.contains("action=get_live_streams") -> 200 to streams
-            target.contains("action=get_live_categories") -> 200 to categories
-            target.contains("action=get_vod_streams") -> 200 to vod
-            target.contains("action=get_vod_categories") -> 200 to """[{"category_id":"3","category_name":"Comedy"}]"""
-            target.contains("action=get_series_categories") -> 200 to """[{"category_id":"9","category_name":"British"}]"""
+            target.contains("action=get_live_categories") -> liveCategories ?: (200 to categories)
+            target.contains("action=get_vod_streams") -> vodStreams ?: (200 to vod)
+            target.contains("action=get_vod_categories") -> vodCategories ?: (200 to """[{"category_id":"3","category_name":"Comedy"}]""")
+            target.contains("action=get_series_categories") -> seriesCategories ?: (200 to """[{"category_id":"9","category_name":"British"}]""")
             target.contains("action=get_series_info") -> 200 to seriesInfo
             target.contains("action=get_series") -> 200 to seriesList
             target.startsWith("/player_api.php") -> 200 to accountBody
@@ -153,7 +162,7 @@ class ProviderLoaderTest {
 
     @Test
     fun `catalog holds live channels films and series with ids and categories`() = runTest {
-        val r = ProviderLoader(panel).loadCatalog(xtream(), now = 1000) as ProviderLoader.CatalogResult.Loaded
+        val r = ProviderLoader(panel).loadCatalog(xtream(), now = 1000, hasSaved = false) as ProviderLoader.CatalogResult.Loaded
         val c = r.catalog
         assertEquals(listOf("101", "202", "303"), c.of(CatalogType.LIVE).map { it.id })
         assertTrue(c.of(CatalogType.LIVE).all { it.url != null })
@@ -177,7 +186,7 @@ class ProviderLoaderTest {
     @Test
     fun `playlist-only providers get live channels and no films`() = runTest {
         apiEnabled = false
-        val r = ProviderLoader(panel).loadCatalog(xtream()) as ProviderLoader.CatalogResult.Loaded
+        val r = ProviderLoader(panel).loadCatalog(xtream(), hasSaved = false) as ProviderLoader.CatalogResult.Loaded
         assertEquals(1, r.catalog.of(CatalogType.LIVE).size)
         assertTrue(r.catalog.of(CatalogType.FILM).isEmpty())
         assertTrue(r.catalog.of(CatalogType.LIVE).single().id.startsWith("u"))
@@ -196,5 +205,88 @@ class ProviderLoaderTest {
         assertEquals(4102444800L, ok.account?.expiresAt)
         accountBody = """{"user_info":{"auth":0}}"""
         assertTrue((ProviderLoader(panel).test(xtream()) as ProviderLoader.Result.Failed).message.contains("did not accept"))
+    }
+
+    // A category list that fails while its titles load (M5 slice 6, F4): a category the TV hides by
+    // its name must not come back under a made-up one.
+
+    @Test
+    fun `a failed film category list keeps the films saved last time`() = runTest {
+        vodCategories = 500 to "error"
+        val r = ProviderLoader(panel).loadCatalog(xtream(), hasSaved = true) as ProviderLoader.CatalogResult.Loaded
+        assertEquals(setOf(CatalogType.FILM), r.catalog.keep)
+        assertTrue(r.catalog.of(CatalogType.FILM).isEmpty(), "the saved films stay instead")
+        assertEquals("British", r.catalog.of(CatalogType.SERIES).single().group, "series refresh as usual")
+        assertEquals(3, r.catalog.of(CatalogType.LIVE).size)
+    }
+
+    @Test
+    fun `a failed series category list keeps the series saved last time`() = runTest {
+        seriesCategories = 200 to "<html>busy</html>"
+        val r = ProviderLoader(panel).loadCatalog(xtream(), hasSaved = true) as ProviderLoader.CatalogResult.Loaded
+        assertEquals(setOf(CatalogType.SERIES), r.catalog.keep)
+        assertTrue(r.catalog.of(CatalogType.SERIES).isEmpty())
+        assertEquals("Comedy", r.catalog.of(CatalogType.FILM).first().group)
+    }
+
+    @Test
+    fun `with nothing saved the titles load under made up names`() = runTest {
+        vodCategories = 500 to "error"
+        val r = ProviderLoader(panel).loadCatalog(xtream(), hasSaved = false) as ProviderLoader.CatalogResult.Loaded
+        assertTrue(r.catalog.keep.isEmpty())
+        assertEquals(listOf("Category 3", "Category 3"), r.catalog.of(CatalogType.FILM).map { it.group })
+    }
+
+    @Test
+    fun `an empty category list is an answer`() = runTest {
+        vodCategories = 200 to "[]"
+        val r = ProviderLoader(panel).loadCatalog(xtream(), hasSaved = true) as ProviderLoader.CatalogResult.Loaded
+        assertTrue(r.catalog.keep.isEmpty())
+        assertEquals(2, r.catalog.of(CatalogType.FILM).size)
+    }
+
+    @Test
+    fun `a failed live category list fails the refresh so the saved catalog stays`() = runTest {
+        liveCategories = 503 to "busy"
+        val failed = ProviderLoader(panel).loadCatalog(xtream(), hasSaved = true)
+        assertTrue(failed is ProviderLoader.CatalogResult.Failed)
+        assertTrue((failed as ProviderLoader.CatalogResult.Failed).message.contains("categories"))
+        // My channels' addresses are still repaired from the channels that loaded (S8).
+        assertEquals(listOf("101", "202", "303"), failed.live.map { it.id }.sorted())
+        assertTrue(failed.live.all { it.url != null && it.type == CatalogType.LIVE })
+        val first = ProviderLoader(panel).loadCatalog(xtream(), hasSaved = false) as ProviderLoader.CatalogResult.Loaded
+        assertEquals(listOf("Category 5", "Category 7", null), first.catalog.of(CatalogType.LIVE).map { it.group })
+    }
+
+    @Test
+    fun `a live category list that times out fails the refresh instead of falling back to the playlist`() = runTest {
+        timeoutOn = "action=get_live_categories"
+        val failed = ProviderLoader(panel).loadCatalog(xtream(), hasSaved = true)
+        assertTrue(failed is ProviderLoader.CatalogResult.Failed, "the playlist would have replaced the saved catalog")
+        assertEquals(3, (failed as ProviderLoader.CatalogResult.Failed).live.size)
+        assertFalse(requests.any { it.first.startsWith("/get.php") })
+    }
+
+    @Test
+    fun `an empty film list with a failed category list keeps the films saved last time`() = runTest {
+        vodStreams = 200 to "[]"
+        vodCategories = 503 to "busy"
+        val r = ProviderLoader(panel).loadCatalog(xtream(), hasSaved = true) as ProviderLoader.CatalogResult.Loaded
+        assertEquals(setOf(CatalogType.FILM), r.catalog.keep)
+    }
+
+    @Test
+    fun `an empty film list with its categories is an empty offer`() = runTest {
+        vodStreams = 200 to "[]"
+        val r = ProviderLoader(panel).loadCatalog(xtream(), hasSaved = true) as ProviderLoader.CatalogResult.Loaded
+        assertTrue(r.catalog.keep.isEmpty())
+        assertTrue(r.catalog.of(CatalogType.FILM).isEmpty())
+    }
+
+    @Test
+    fun `the channel list alone still names its groups as before`() = runTest {
+        liveCategories = 503 to "busy"
+        val r = load(xtream()) as ProviderLoader.Result.Loaded
+        assertEquals(listOf("Category 5", "Category 7", null), r.channels.map { it.group })
     }
 }

@@ -82,6 +82,9 @@ class CatalogRepository(
     /** The ids of a provider's live channels; null when its catalog was never loaded. */
     suspend fun liveIds(providerId: String): Set<String>? = store().liveIds(providerId)
 
+    /** How many titles of [type] the TV holds for [providerId]. */
+    suspend fun count(providerId: String, type: CatalogType): Int = store().let { dao.count(providerId, type) }
+
     /** Saves a refreshed catalog if [stillWanted] (its subscription was not deleted meanwhile); true when saved. */
     suspend fun save(catalog: Catalog, stillWanted: () -> Boolean): Boolean {
         ready.await()

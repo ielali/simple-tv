@@ -1379,6 +1379,43 @@ Decided in M4 (#7):
   (until M5). Number keys type in Search, also with focus on its tab. Grid keys, filters and
   results take touch and TalkBack's activate.
 
+Decided in M5 (#8):
+- **Several subscriptions with films** (Q1): one at a time. With two or more, a row of chips above
+  the rows picks one, starting on the one used last; Continue watching covers all of them.
+- **The hero** (Q2): title, year, length and, when stopped, the Resume pill. Genre and a picture only
+  when the film's details are already on the TV: resting on a poster asks the provider for nothing.
+- **The film player's keys** (Q3, no board): OK pauses and carries on, as do the remote's play,
+  pause and play/pause keys; fast-forward and rewind skip like RIGHT and LEFT. RIGHT skips 10 s forward and
+  LEFT 10 s back, in Arabic too (a playback bar is not mirrored); held, the skip grows to 30 s, then
+  2 minutes, and the picture jumps once, half a second after the last press. UP, DOWN and INFO show
+  the solid banner; BACK returns to the details. Number keys tune My channels (F3).
+- **Resume** (Q4): a place is kept from 30 s in. At 95% a film counts as watched and leaves Continue
+  watching. The row shows the 20 most recent the TV may show: one now in a hidden category, gone
+  from its catalog or locked as adult gives its seat to an older one. `watch_progress.json` keeps 500, travels in the backup
+  (ADR-037) and forgets a removed subscription's entries.
+- **After an episode** (Q5): a solid "Next: S2 E4" banner for 10 s, then it plays; OK plays it at
+  once, BACK returns to the series. Off the screen it waits for OK. After the last episode the
+  player returns to the series.
+- **Subtitles and soundtrack** (Q6): one household choice for Full mode's films and series,
+  `filmSubtitles` and `filmAudio` in `settings.json`, set on the page or with MENU (or a long OK)
+  while one plays. The panel is solid, on the end side of the playing picture, and lists only what
+  the file carries; OK chooses and it stays open for the other choice. A film without that language
+  shows none, or plays its own sound. Film channels keep their own choice. Full screen shows
+  subtitles at ADR-017's size for films, episodes and film channels; live channels and Live TV's
+  window do not.
+- **Trailer** (Q7): left out until YouTube plays in Full mode; a Later item holds it.
+- **Titles TMDB marks adult** (Q8): with "Never play adult titles" on, such a title is treated as
+  hidden: no Play until the PIN shows hidden categories, and one open locks when the mark arrives.
+- **Film and series channels** (Q9): full screen plays their queue with ADR-019's keys and the same
+  place as Simple mode; Home's window shows their tile, so resting on a card never moves the place.
+- **A category list the provider fails to send** (slice 6, F4): titles saved under made-up names
+  ("Category 9") would show a category the TV hides by its name. With a catalog saved, a failed live
+  category list fails the refresh, so the saved catalog stays; a failed film or series list keeps
+  that kind as saved, under its last good names. With nothing saved the made-up names stay. An
+  error answer, a timeout or a body that is not a list fails; an empty list is an answer, and an empty
+  title list with a failed category list keeps that kind too. A refresh that fails on the live list still
+  repairs My channels' addresses from the channels that loaded (S8).
+
 Sizes are drawn, not yet seen on a TV:
 each screen is checked at 1080p on the Kogan. The Arabic strings are a draft.
 
