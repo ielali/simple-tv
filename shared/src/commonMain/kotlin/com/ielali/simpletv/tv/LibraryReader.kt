@@ -30,8 +30,11 @@ class LibraryReader(
     }
 
     override suspend fun rows(source: LibrarySource, type: CatalogType): LibraryRows {
-        val (shown, anyHidden) = CategoryVisibility.visible(store.categoryCounts(source.id, type), { it.grp }, choices(), source.id, type, revealed())
-        val recent = withHidden(source.id, type) { store.recentCount(source.id, type, it) }.coerceAtMost(RECENT)
+        val all = store.categoryCounts(source.id, type)
+        val (shown, anyHidden) = CategoryVisibility.visible(all, { it.grp }, choices(), source.id, type, revealed())
+        // A refresh landing between the two reads can only make this count too high for a moment,
+        // never show a title: the row's page says how many there really are.
+        val recent = store.recentCount(source.id, type, all.map { it.grp } - shown.map { it.grp }.toSet()).coerceAtMost(RECENT)
         val first = if (recent > 0) listOf(LibraryRow(LibraryRowKind.RECENT, "", recent)) else emptyList()
         return LibraryRows(first + shown.map { LibraryRow(LibraryRowKind.CATEGORY, it.grp, it.count) }, anyHidden)
     }
@@ -39,11 +42,15 @@ class LibraryReader(
     override suspend fun page(source: LibrarySource, type: CatalogType, row: LibraryRow, offset: Int, limit: Int): LibraryPage =
         when (row.kind) {
             LibraryRowKind.RECENT -> {
-                val items = withHidden(source.id, type) { store.recent(source.id, type, it, RECENT) }
+                val without = store.categoryCounts(source.id, type).map { it.grp }.filter { concealed(source.id, type, it) }
+                // Left out in the query, so the row still fills with shown titles, and again by each
+                // title's own category once read: a refresh or a choice on the page may hide a
+                // category between the two reads, and its titles must not get in (F4).
+                val items = store.recent(source.id, type, without, RECENT).filterNot { concealed(source.id, type, it.group.orEmpty()) }
                 LibraryPage(items.size, offset, items.drop(offset).take(limit).map { view(source.id, it) })
             }
             // A hidden category is never read, even asked for by name (F4).
-            LibraryRowKind.CATEGORY -> if (!revealed() && CategoryVisibility.hidden(choices(), source.id, type, row.id)) {
+            LibraryRowKind.CATEGORY -> if (concealed(source.id, type, row.id)) {
                 LibraryPage(0, offset, emptyList())
             } else {
                 val (total, items) = store.categoryPage(source.id, type, row.id, offset, limit)
@@ -51,27 +58,9 @@ class LibraryReader(
             }
         }
 
-    /** The categories of [provider] the TV hides now (F4): none once the PIN has shown them. */
-    private suspend fun hidden(provider: String, type: CatalogType): Set<String> {
-        if (revealed()) return emptySet()
-        val choices = choices()
-        return store.categoryCounts(provider, type).map { it.grp }.filter { CategoryVisibility.hidden(choices, provider, type, it) }.toSet()
-    }
-
-    /**
-     * Runs [block] with the hidden categories and checks they are the same afterwards: a refresh that
-     * brings a new hidden category between the two reads would otherwise let its titles into "Added
-     * recently" (F4). A catalog lands in one transaction, so a query that saw it is followed by a read
-     * that sees it too (as Search does).
-     */
-    private suspend fun <T> withHidden(provider: String, type: CatalogType, block: suspend (Set<String>) -> T): T {
-        repeat(3) {
-            val before = hidden(provider, type)
-            val result = block(before)
-            if (hidden(provider, type) == before) return result
-        }
-        error("the catalog kept changing")
-    }
+    /** Whether the TV hides category [group] now (F4): never once the PIN has shown hidden ones. */
+    private fun concealed(provider: String, type: CatalogType, group: String): Boolean =
+        !revealed() && CategoryVisibility.hidden(choices(), provider, type, group)
 
     private fun view(provider: String, item: CatalogItem): LibraryItem {
         val meta = details(provider, item.type, item.id)
@@ -83,7 +72,7 @@ class LibraryReader(
             name = ChannelName.split(item.name).name,
             poster = item.logo?.takeIf { it.isNotBlank() } ?: meta?.poster?.takeIf { it.isNotBlank() },
             year = Years.of(item, meta),
-            minutes = item.minutes?.takeIf { it > 0 },
+            minutes = (item.minutes ?: meta?.minutes)?.takeIf { it > 0 },
             score = item.score ?: meta?.score,
             genres = meta?.genres.orEmpty(),
             backdrop = meta?.backdrop?.takeIf { it.isNotBlank() },

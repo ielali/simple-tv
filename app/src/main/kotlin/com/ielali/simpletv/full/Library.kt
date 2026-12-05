@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -44,6 +45,7 @@ import com.ielali.simpletv.R
 import com.ielali.simpletv.data.CatalogType
 import com.ielali.simpletv.full.theme.TellyColors
 import com.ielali.simpletv.full.theme.TellyDimens
+import com.ielali.simpletv.full.theme.TellyFocus
 import com.ielali.simpletv.full.theme.TellyType
 import com.ielali.simpletv.tv.LibraryArea
 import com.ielali.simpletv.tv.LibraryItem
@@ -64,7 +66,10 @@ class LibraryTaps(
 private val PosterWidth = 104.dp
 private val PosterHeight = 150.dp
 private val PosterGap = 12.dp
-private val HeroHeight = 110.dp
+/** At the system's own font size: a title on two lines, the facts under it. It grows with the font scale. */
+private val HeroHeight = 120.dp
+/** Three chips this wide, their gaps and the "more" marks fit across the screen. */
+private val ChipMaxWidth = 256.dp
 
 /**
  * Films and Series (M5 slice 1, board Films): the hero for the title in focus, then rows of posters.
@@ -101,7 +106,7 @@ private fun Rows(state: LibraryState, taps: LibraryTaps) {
                     }
                 }
                 // After the last row, said once and never which (F4).
-                if (state.hidden && state.row + state.shown.size >= state.rows.size) HiddenNote()
+                if (state.hiddenNote) HiddenNote()
             }
             if (state.later) {
                 // Solid, never see-through (ADR-036).
@@ -116,25 +121,44 @@ private fun Rows(state: LibraryState, taps: LibraryTaps) {
     }
 }
 
-/** One subscription at a time: with two or more, chips choose which (plan Q1). */
+/**
+ * One subscription at a time: with two or more, chips choose which (plan Q1). Only the few the
+ * controller keeps in view are drawn, so the chip in focus is always on screen; a mark at either end
+ * says there are more that way.
+ */
 @Composable
 private fun SourceChips(state: LibraryState, taps: LibraryTaps) {
-    Row(Modifier.padding(bottom = 8.dp, end = TellyDimens.SafeSideH), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        state.sources.forEachIndexed { i, source ->
+    val drawn = state.shownSources
+    Row(
+        Modifier.padding(bottom = 8.dp, end = TellyDimens.SafeSideH),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (drawn.first > 0) MoreChips()
+        for (i in drawn) {
+            val source = state.sources[i]
             val focused = state.active && state.area == LibraryArea.SOURCES && state.sourceFocus == i
             val chosen = state.source == i
-            TellySurface(
-                focused = focused, selected = chosen && !focused,
-                modifier = Modifier.heightIn(min = TellyDimens.MinTarget).widthIn(max = 240.dp)
-                    .semantics { role = Role.Tab; selected = chosen; onClick { taps.source(i); true } },
-            ) { ink ->
-                Text(
-                    source.name, color = ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
-                )
+            key(source.id) {
+                TellySurface(
+                    focused = focused, selected = chosen && !focused,
+                    modifier = Modifier.heightIn(min = TellyDimens.MinTarget).widthIn(max = ChipMaxWidth)
+                        .semantics { role = Role.Tab; selected = chosen; onClick { taps.source(i); true } },
+                ) { ink ->
+                    Text(
+                        source.name, color = ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
+                    )
+                }
             }
         }
+        if (drawn.last < state.sources.lastIndex) MoreChips()
     }
+}
+
+/** More subscriptions that way than are drawn. A mark, not a word: nothing to translate or to focus. */
+@Composable
+private fun MoreChips() {
+    Text("…", color = TellyColors.Muted, fontSize = 18.sp, fontWeight = FontWeight.Bold)
 }
 
 /**
@@ -143,14 +167,18 @@ private fun SourceChips(state: LibraryState, taps: LibraryTaps) {
  */
 @Composable
 private fun Hero(item: LibraryItem?) {
+    // The same height for every title, so the rows do not jump as focus moves; taller at a larger
+    // font scale, so the title still has its two lines (handover 5a).
+    val height = HeroHeight * LocalDensity.current.fontScale.coerceAtLeast(1f)
     Row(
-        Modifier.fillMaxWidth().height(HeroHeight).padding(end = TellyDimens.SafeSideH, bottom = 10.dp),
+        Modifier.fillMaxWidth().height(height).padding(end = TellyDimens.SafeSideH, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp),
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // The title is the screen's main text: it wraps rather than being cut short.
             Text(
-                item?.name.orEmpty(), color = TellyColors.Text, fontSize = TellyType.Title, fontWeight = FontWeight.Bold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                item?.name.orEmpty(), color = TellyColors.Text, fontSize = TellyType.Title, lineHeight = 40.sp, fontWeight = FontWeight.Bold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
             Text(item?.let { facts(it) }.orEmpty(), color = TellyColors.Muted, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -202,7 +230,8 @@ private fun PosterRow(row: ShownRow, focused: Boolean, onTap: (Int) -> Unit) {
 
 /**
  * A poster, or a plain tile with the title when the title has no picture or it has not come. In
- * focus it has the white frame and the 6% lift (ADR-036). Null while its page loads.
+ * focus the tile takes the one focus look (ADR-036): white fill, dark text, the 6% lift. A picture
+ * covers the tile's middle and leaves the white around it. Null while its page loads.
  */
 @Composable
 private fun Poster(item: LibraryItem?, focused: Boolean, onClick: () -> Unit) {
@@ -210,18 +239,23 @@ private fun Poster(item: LibraryItem?, focused: Boolean, onClick: () -> Unit) {
     val name = item?.name.orEmpty()
     Box(
         Modifier.requiredSize(PosterWidth, PosterHeight).scale(if (focused) TellyDimens.FocusScale else 1f)
-            .background(if (focused) TellyColors.Text else Color.Transparent, shape).padding(if (focused) 4.dp else 0.dp)
+            .background(if (focused) TellyFocus.FocusedContainer else Color.Transparent, shape).padding(if (focused) 4.dp else 0.dp)
             .then(
                 if (item == null) Modifier
                 else Modifier.semantics { role = Role.Button; contentDescription = name; selected = focused; onClick { onClick(); true } },
             ),
     ) {
         val inner = RoundedCornerShape(if (focused) 8.dp else 12.dp)
-        Box(Modifier.fillMaxSize().clip(inner).background(if (item == null) TellyColors.Card else TellyColors.Line), contentAlignment = Alignment.Center) {
+        val ground = when {
+            focused -> Color.Transparent
+            item == null -> TellyColors.Card
+            else -> TellyColors.Line
+        }
+        Box(Modifier.fillMaxSize().clip(inner).background(ground), contentAlignment = Alignment.Center) {
             if (item != null) {
                 Text(
-                    name, color = TellyColors.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
-                    maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(8.dp),
+                    name, color = if (focused) TellyFocus.FocusedContent else TellyColors.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(8.dp),
                 )
                 if (!item.poster.isNullOrBlank()) {
                     AsyncImage(model = item.poster, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())

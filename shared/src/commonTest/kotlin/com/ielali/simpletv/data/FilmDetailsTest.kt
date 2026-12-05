@@ -97,6 +97,18 @@ class FilmDetailsTest {
         assertNull(XtreamApi.parseInfoMeta("[]", "1", CatalogType.FILM, 0L))
     }
 
+    @Test
+    fun `a films length is read from its details`() {
+        fun minutes(info: String) = XtreamApi.parseInfoMeta("{\"info\":{$info}}", "1", CatalogType.FILM, 0L)!!.minutes
+        // The seconds win; half a minute rounds up.
+        assertEquals(112, minutes("\"duration_secs\":6720,\"duration\":\"01:00:00\""))
+        assertEquals(113, minutes("\"duration_secs\":\"6750\""))
+        assertEquals(95, minutes("\"duration\":\"01:35:10\""))
+        assertNull(minutes("\"duration_secs\":0,\"duration\":\"00:00:00\""))
+        assertNull(minutes("\"duration\":\"soon\""))
+        assertNull(minutes("\"plot\":\"x\""))
+    }
+
     private val movieJson = """{"id":1234,"imdb_id":"tt0042546","title":"Harvey","adult":false,"overview":"Elwood and his friend.","poster_path":"/p.jpg","backdrop_path":"/b.jpg",
         "release_date":"1950-10-13","vote_average":7.9,"vote_count":900,"genres":[{"id":35,"name":"Comedy"}],
         "release_dates":{"results":[{"iso_3166_1":"AU","release_dates":[{"certification":"","type":1},{"certification":"PG","type":3}]},

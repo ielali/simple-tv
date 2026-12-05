@@ -128,6 +128,27 @@ class LibraryReaderTest {
         assertEquals(listOf("f8", "f6"), reader.page(harbour, CatalogType.FILM, recent, 2, 2).items.map { it.itemId })
     }
 
+    @Test fun `a films length comes from its details when the list has none`() = runTest {
+        load()
+        meta[FilmMeta.key(CatalogType.FILM, "f0")] = FilmMeta("f0", CatalogType.FILM, minutes = 112)
+        val drama = reader.page(harbour, CatalogType.FILM, LibraryRow(LibraryRowKind.CATEGORY, "Drama", 5), 0, 50).items
+        assertEquals(112, drama.first().minutes)
+        assertNull(drama[1].minutes)
+    }
+
+    @Test fun `a category hidden while added recently is read is still left out`() = runTest {
+        load()
+        // The page's choice lands between the look at what is hidden and the read of the titles.
+        var asked = 0
+        val hiding = CategoryVisibility.choose(CategoryChoices(), "p1", CatalogType.FILM, listOf("Drama"), shown = false)
+        val racing = LibraryReader(store, { subscriptions }, { if (asked++ == 0) CategoryChoices() else hiding }, { false })
+        val recent = racing.page(harbour, CatalogType.FILM, LibraryRow(LibraryRowKind.RECENT, "", 7), 0, 50)
+        val drama = films.filter { it.group == "Drama" }.map { it.id }.toSet()
+        assertTrue(recent.items.isNotEmpty())
+        assertFalse(recent.items.any { it.itemId in drama })
+        assertEquals(recent.items.size, recent.total)
+    }
+
     @Test fun `series are rows of their own and have no added recently without dates`() = runTest {
         load()
         val rows = reader.rows(harbour, CatalogType.SERIES)

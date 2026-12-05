@@ -30,9 +30,17 @@ class LibraryControllerTest {
     ) : LibraryData {
         /** Each page read: the subscription, the row's id ("recent" for Added recently) and the offset. */
         val requests = mutableListOf<Triple<String, String, Int>>()
+        /** How many titles each page read asked for. */
+        val limits = mutableListOf<Int>()
+        /** How often the subscriptions were read. */
+        var reads = 0
         var hold = false
         val held = mutableListOf<CompletableDeferred<Unit>>()
         var fail = false
+        /** Only the pages of posters cannot be read. */
+        var failPages = false
+        /** Ends each title's name: tells a page asked for earlier from one asked for now. */
+        var tag = ""
 
         private suspend fun wait() {
             if (hold) CompletableDeferred<Unit>().also { held += it }.await()
@@ -42,6 +50,7 @@ class LibraryControllerTest {
         private fun shown() = sizes.filterKeys { it !in hiddenGroups }
 
         override suspend fun sources(type: CatalogType): List<LibrarySource> = wait().let {
+            reads++
             subs.map { LibrarySource(it, it, if (it in unloaded) 0 else shown().values.sum(), loaded = it !in unloaded, hidden = hiddenGroups.isNotEmpty()) }
         }
 
@@ -53,10 +62,14 @@ class LibraryControllerTest {
         override suspend fun page(source: LibrarySource, type: CatalogType, row: LibraryRow, offset: Int, limit: Int): LibraryPage {
             val name = if (row.kind == LibraryRowKind.RECENT) "recent" else row.id
             requests += Triple(source.id, name, offset)
-            wait()
+            limits += limit
+            // What a page holds is settled when it is asked for, as a database read's is.
+            val stamp = tag
             val total = if (row.kind == LibraryRowKind.RECENT) recent else shown()[row.id] ?: 0
+            wait()
+            if (failPages) error("unreachable")
             val items = (offset until (offset + limit).coerceAtMost(total)).map {
-                LibraryItem("${source.id}:$name:$it", type, source.id, "$name-$it", "$name $it")
+                LibraryItem("${source.id}:$name:$it", type, source.id, "$name-$it", "$name $it$stamp")
             }
             return LibraryPage(total, offset, items)
         }
@@ -197,6 +210,8 @@ class LibraryControllerTest {
         repeat(LibraryController.PAGE - LibraryController.PREFETCH) { c.press(RemoteKey.RIGHT) }
         runCurrent()
         assertEquals(listOf(Triple("harbour", "Drama", 50)), data.requests)
+        // Never more than a page at a time (ADR-036).
+        assertTrue(data.limits.isNotEmpty() && data.limits.all { it == LibraryController.PAGE })
     }
 
     @Test fun `only a few pages are kept`() = runTest {
@@ -238,6 +253,125 @@ class LibraryControllerTest {
         runCurrent()
         assertEquals(listOf("", "Drama", "Comedy", "Kids"), c.s.rows.map { it.id })
         assertFalse(c.s.hidden)
+    }
+
+    @Test fun `the screen says some are hidden only once the last row is on it`() = runTest {
+        val c = library(FakeLibrary(hiddenGroups = setOf("Kids")))
+        c.enter()
+        assertTrue(c.s.hidden)
+        assertFalse(c.s.hiddenNote)
+        c.press(RemoteKey.DOWN)
+        // Drama and Comedy, the last row: the note follows it.
+        assertEquals(listOf("Drama", "Comedy"), c.s.shown.map { it.row.id })
+        assertTrue(c.s.hiddenNote)
+        c.press(RemoteKey.DOWN)
+        assertTrue(c.s.hiddenNote)
+        // Nothing hidden, nothing said.
+        val all = library()
+        all.enter()
+        all.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.DOWN)
+        assertFalse(all.s.hiddenNote)
+    }
+
+    @Test fun `titles leave the screen at once when what may be shown changes`() = runTest {
+        val data = FakeLibrary()
+        val c = library(data)
+        c.enter()
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT, RemoteKey.RIGHT)
+        runCurrent()
+        assertEquals("Comedy 2", c.s.hero?.name)
+        // The PIN's reveal ends, or the page hides a category, and the new rows are still on their way.
+        data.hiddenGroups = setOf("Drama")
+        data.hold = true
+        c.visibilityChanged()
+        runCurrent()
+        assertEquals(LibraryStatus.LOADING, c.s.status)
+        assertTrue(c.s.rows.isEmpty())
+        assertTrue(c.s.shown.isEmpty())
+        assertNull(c.s.hero)
+        // Focus stays in the tab and comes back on the same row and poster.
+        assertTrue(c.s.active)
+        data.hold = false
+        data.held.forEach { it.complete(Unit) }
+        runCurrent()
+        assertEquals(LibraryStatus.READY, c.s.status)
+        assertEquals(listOf("", "Comedy", "Kids"), c.s.rows.map { it.id })
+        assertEquals("Comedy", c.top.row.id)
+        assertEquals(2, c.top.focus)
+        assertEquals("Comedy 2", c.s.hero?.name)
+        assertTrue(c.s.active)
+    }
+
+    @Test fun `a page asked for before the change is dropped when it lands`() = runTest {
+        val data = FakeLibrary()
+        val c = library(data)
+        c.enter()
+        data.hold = true
+        c.press(RemoteKey.DOWN)
+        runCurrent()
+        val late = data.held.toList()
+        assertTrue(late.isNotEmpty())
+        data.held.clear()
+        data.hold = false
+        data.tag = " new"
+        c.visibilityChanged()
+        runCurrent()
+        late.forEach { it.complete(Unit) }
+        runCurrent()
+        assertEquals(LibraryStatus.READY, c.s.status)
+        val names = c.s.shown.flatMap { it.items.filterNotNull() }.map { it.name }
+        assertTrue(names.isNotEmpty())
+        assertTrue(names.all { it.endsWith(" new") })
+    }
+
+    @Test fun `while the rows are read again only up and BACK act`() = runTest {
+        val data = FakeLibrary()
+        val c = library(data)
+        c.enter()
+        data.hold = true
+        c.visibilityChanged()
+        runCurrent()
+        assertTrue(c.press(RemoteKey.RIGHT, RemoteKey.DOWN, RemoteKey.OK).handled)
+        assertEquals(LibraryStatus.LOADING, c.s.status)
+        assertFalse(c.s.later)
+        assertTrue(c.press(RemoteKey.BACK).toTabs)
+        assertFalse(c.s.active)
+        data.hold = false
+        data.held.forEach { it.complete(Unit) }
+        runCurrent()
+        assertEquals(LibraryStatus.READY, c.s.status)
+        assertEquals(0, c.top.focus)
+        assertFalse(c.s.active)
+    }
+
+    @Test fun `a change that leaves nothing to show gives focus back to the tab row`() = runTest {
+        val data = FakeLibrary()
+        val c = library(data)
+        var lost = 0
+        c.lost = { lost++ }
+        c.enter()
+        data.hiddenGroups = data.sizes.keys
+        c.visibilityChanged()
+        runCurrent()
+        assertEquals(LibraryStatus.EMPTY, c.s.status)
+        assertTrue(c.s.hidden)
+        assertFalse(c.s.active)
+        assertEquals(1, lost)
+        // Shown again, the rows come back.
+        data.hiddenGroups = emptySet()
+        c.visibilityChanged()
+        runCurrent()
+        assertEquals(LibraryStatus.READY, c.s.status)
+        assertEquals("recent 0", c.s.hero?.name)
+    }
+
+    @Test fun `a change before the tab was opened reads nothing`() = runTest {
+        val data = FakeLibrary()
+        val c = LibraryController(backgroundScope, data, CatalogType.FILM)
+        c.visibilityChanged()
+        runCurrent()
+        assertEquals(0, data.reads)
+        assertEquals(LibraryStatus.LOADING, c.s.status)
     }
 
     @Test fun `a refresh keeps the row and the poster in focus`() = runTest {
@@ -323,6 +457,81 @@ class LibraryControllerTest {
         // Back on the chips, focus is on the subscription in use, not where it was left.
         assertEquals(0, c.s.sourceFocus)
         assertTrue(c.press(RemoteKey.UP).toTabs)
+    }
+
+    @Test fun `only a few chips are drawn and the one in focus is among them`() = runTest {
+        val c = library(FakeLibrary(subs = (1..6).map { "sub$it" }))
+        assertEquals(0 until LibraryController.VISIBLE_SOURCES, c.s.shownSources)
+        c.enter()
+        c.press(RemoteKey.UP)
+        repeat(4) { c.press(RemoteKey.RIGHT) }
+        assertEquals(4, c.s.sourceFocus)
+        assertTrue(4 in c.s.shownSources)
+        assertEquals(LibraryController.VISIBLE_SOURCES, c.s.shownSources.count())
+        // Left without choosing: the chips show the subscription in use again.
+        c.press(RemoteKey.DOWN)
+        assertEquals(0, c.s.source)
+        assertTrue(0 in c.s.shownSources)
+        c.press(RemoteKey.UP)
+        repeat(5) { c.press(RemoteKey.RIGHT) }
+        c.press(RemoteKey.OK)
+        runCurrent()
+        assertEquals(5, c.s.source)
+        assertTrue(5 in c.s.shownSources)
+        // On the tab row the chip in use still shows.
+        c.press(RemoteKey.UP, RemoteKey.LEFT, RemoteKey.LEFT, RemoteKey.LEFT, RemoteKey.LEFT, RemoteKey.BACK)
+        assertFalse(c.s.active)
+        assertTrue(5 in c.s.shownSources)
+    }
+
+    @Test fun `a subscription being chosen is still chosen when a catalog lands meanwhile`() = runTest {
+        val data = FakeLibrary(subs = listOf("harbour", "coast"))
+        val c = library(data)
+        c.enter()
+        c.press(RemoteKey.UP, RemoteKey.RIGHT)
+        data.hold = true
+        c.press(RemoteKey.OK)
+        runCurrent()
+        // Its rows are still being read when everything is read again.
+        c.refresh()
+        runCurrent()
+        data.hold = false
+        data.held.forEach { it.complete(Unit) }
+        runCurrent()
+        assertEquals("coast", c.s.sources[c.s.source].id)
+        assertEquals(LibraryArea.ROWS, c.s.area)
+        assertEquals("coast:recent:0", c.s.hero?.key)
+    }
+
+    @Test fun `the subscription chosen last opens at the next start`() = runTest {
+        var kept: String? = null
+        val data = FakeLibrary(subs = listOf("harbour", "coast"))
+        val first = LibraryController(backgroundScope, data, CatalogType.FILM, remembered = { kept }, remember = { kept = it })
+        first.open()
+        runCurrent()
+        // Nothing chosen, nothing kept.
+        assertNull(kept)
+        first.enter()
+        first.press(RemoteKey.UP, RemoteKey.RIGHT, RemoteKey.OK)
+        runCurrent()
+        assertEquals("coast", kept)
+        val next = LibraryController(backgroundScope, data, CatalogType.FILM, remembered = { kept }, remember = { kept = it })
+        next.open()
+        runCurrent()
+        assertEquals("coast", next.s.sources[next.s.source].id)
+        assertEquals(LibraryArea.ROWS, next.s.area)
+        // Full mode opening again keeps it too.
+        next.reset()
+        next.open()
+        runCurrent()
+        assertEquals("coast", next.s.sources[next.s.source].id)
+    }
+
+    @Test fun `a remembered subscription that has gone opens the first one`() = runTest {
+        val c = LibraryController(backgroundScope, FakeLibrary(subs = listOf("harbour", "coast")), CatalogType.FILM, remembered = { "bay" })
+        c.open()
+        runCurrent()
+        assertEquals("harbour", c.s.sources[c.s.source].id)
     }
 
     @Test fun `the subscription used last is the one opened next time`() = runTest {
@@ -456,6 +665,48 @@ class LibraryControllerTest {
         runCurrent()
         assertTrue(Triple("harbour", "Comedy", 0) in data.requests)
         assertEquals("Comedy 1", c.s.hero?.name)
+    }
+
+    @Test fun `a page that could not be read is asked for again by itself and less often each time`() = runTest {
+        // One film: no other poster to move to.
+        val data = FakeLibrary(sizes = mapOf("Solo" to 1), recent = 0).apply { failPages = true }
+        val c = library(data)
+        c.enter()
+        assertNull(c.s.hero)
+        assertEquals(1, data.requests.size)
+        advanceTimeBy(LibraryController.RETRY_MS + 1)
+        runCurrent()
+        assertEquals(2, data.requests.size)
+        // The second wait is twice as long.
+        advanceTimeBy(LibraryController.RETRY_MS + 1)
+        runCurrent()
+        assertEquals(2, data.requests.size)
+        advanceTimeBy(LibraryController.RETRY_MS)
+        runCurrent()
+        assertEquals(3, data.requests.size)
+        data.failPages = false
+        advanceTimeBy(LibraryController.RETRY_MS * 4 + 1)
+        runCurrent()
+        assertEquals("Solo 0", c.s.hero?.name)
+        // Read: nothing more is asked for.
+        val asked = data.requests.size
+        advanceTimeBy(LibraryController.RETRY_MS * 40)
+        runCurrent()
+        assertEquals(asked, data.requests.size)
+    }
+
+    @Test fun `OK on a poster that has not come asks for it again`() = runTest {
+        val data = FakeLibrary(sizes = mapOf("Solo" to 1), recent = 0).apply { failPages = true }
+        val c = library(data)
+        c.enter()
+        data.failPages = false
+        data.requests.clear()
+        assertTrue(c.press(RemoteKey.OK).handled)
+        runCurrent()
+        assertEquals(listOf(Triple("harbour", "Solo", 0)), data.requests)
+        assertEquals("Solo 0", c.s.hero?.name)
+        // It opened nothing.
+        assertFalse(c.s.later)
     }
 
     @Test fun `a page read for an earlier subscription is dropped when it lands`() = runTest {

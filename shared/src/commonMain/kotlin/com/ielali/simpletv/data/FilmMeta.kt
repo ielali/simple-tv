@@ -23,6 +23,8 @@ data class FilmMeta(
     val year: String? = null,
     /** Score out of 10. */
     val score: Double? = null,
+    /** A film's length in minutes, when the provider's details give one. */
+    val minutes: Int? = null,
     /** YouTube video id of a trailer. */
     val trailer: String? = null,
     /** IMDb title id ("tt0042546"), for a link to the film's IMDb page. */

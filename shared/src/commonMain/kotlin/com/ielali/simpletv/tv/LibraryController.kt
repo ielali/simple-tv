@@ -91,6 +91,8 @@ data class LibraryState(
     val sources: List<LibrarySource> = emptyList(),
     val source: Int = 0,
     val sourceFocus: Int = 0,
+    /** The first chip drawn: only a few fit, and the one in focus, or else the one in use, is among them. */
+    val sourceFirst: Int = 0,
     val rows: List<LibraryRow> = emptyList(),
     /** The row in focus, drawn first; the rows under it follow in [shown]. */
     val row: Int = 0,
@@ -101,6 +103,12 @@ data class LibraryState(
     val later: Boolean = false,
 ) {
     val chips: Boolean get() = sources.size >= 2
+
+    /** The chips drawn, [LibraryController.VISIBLE_SOURCES] at most. */
+    val shownSources: IntRange get() = sourceFirst until (sourceFirst + LibraryController.VISIBLE_SOURCES).coerceAtMost(sources.size)
+
+    /** "Some categories are hidden" follows the last row, so it is drawn once that row is on screen. */
+    val hiddenNote: Boolean get() = hidden && status == LibraryStatus.READY && row + shown.size >= rows.size
 
     /** The title the hero describes: the poster in focus, or the one focus will land on. */
     val hero: LibraryItem? get() = shown.firstOrNull()?.let { it.items.getOrNull(it.focus - it.first) }
@@ -118,13 +126,17 @@ data class LibraryResult(val handled: Boolean, val toTabs: Boolean = false)
  *   between rows; each row keeps its place, and so does each subscription.
  * - The row in focus is drawn first, the next ones under it. Only posters on screen are kept, with a
  *   few pages around them.
- * - With two or more subscriptions, chips above the rows pick one; the one used last opens next time.
+ * - With two or more subscriptions, chips above the rows pick one. The one chosen last opens next
+ *   time, also after a restart: [remember] keeps it and [remembered] gives it back.
  * - Held arrows speed up; channel and page up/down move a screenful of rows. BACK goes to the tab row.
  */
 class LibraryController(
     private val scope: CoroutineScope,
     private val data: LibraryData,
     val type: CatalogType,
+    /** The subscription chosen last, kept across restarts by the app; a TV's own memory, in no backup. */
+    private val remembered: () -> String? = { null },
+    private val remember: (String) -> Unit = {},
 ) {
     private val _state = MutableStateFlow(LibraryState(type))
     val state: StateFlow<LibraryState> = _state.asStateFlow()
@@ -140,6 +152,9 @@ class LibraryController(
 
     private val places = HashMap<String, Places>()
     private var lastSource: String? = null
+
+    /** A chip was picked and its rows are still on their way: a read started meanwhile keeps the choice. */
+    private var choosing: String? = null
     private var opened = false
 
     /** Counts the reads of subscriptions and rows: one overtaken by a later one is dropped when it lands. */
@@ -154,6 +169,10 @@ class LibraryController(
     private val pages = LinkedHashMap<Pair<String, Int>, List<LibraryItem>>()
     private val loading = HashSet<Pair<String, Int>>()
     private val pageJobs = mutableListOf<Job>()
+
+    /** Pages that could not be read are asked for again by one timer, each wait twice the last. */
+    private var retryJob: Job? = null
+    private var pageFailures = 0
 
     private var laterJob: Job? = null
     private var repeats = 0
@@ -173,6 +192,22 @@ class LibraryController(
         if (opened) reload()
     }
 
+    /**
+     * What the TV may show has changed (F4): the PIN's reveal has ended, or the page has hidden or
+     * shown a category. Unlike [refresh], nothing read under the old rule stays on screen while the
+     * rows are read again; focus, if it is here, comes back on the same row and poster.
+     */
+    fun visibilityChanged() {
+        if (!opened) return
+        val s = _state.value
+        if (s.status == LibraryStatus.READY) {
+            dropPages()
+            laterJob?.cancel()
+            _state.value = s.copy(status = LibraryStatus.LOADING, rows = emptyList(), shown = emptyList(), hidden = false, later = false)
+        }
+        reload()
+    }
+
     /** Focus comes down from the tab row; false when there is nothing to focus. */
     fun enter(): Boolean {
         val s = _state.value
@@ -184,7 +219,7 @@ class LibraryController(
     /** Focus goes elsewhere (the tab row, another tab); the screen stays as it is drawn. */
     fun leave() {
         laterJob?.cancel()
-        _state.update { it.copy(active = false, area = LibraryArea.ROWS, later = false) }
+        _state.update { it.copy(active = false, area = LibraryArea.ROWS, later = false).chipOn(it.source) }
     }
 
     /** Full mode opens again: nothing remembered, read again when the tab is next opened. */
@@ -195,6 +230,7 @@ class LibraryController(
         laterJob?.cancel()
         places.clear()
         lastSource = null
+        choosing = null
         opened = false
         repeats = 0
         repeatKey = null
@@ -209,7 +245,7 @@ class LibraryController(
         if (repeat && key !in MOVES) return LibraryResult(key in KEPT)
         if (s.status != LibraryStatus.READY) return when (key) {
             RemoteKey.UP, RemoteKey.BACK, RemoteKey.ESCAPE -> toTabs()
-            RemoteKey.OK -> { if (s.status == LibraryStatus.FAILED && !repeat) reload(); HANDLED }
+            RemoteKey.OK -> { if (s.status == LibraryStatus.FAILED) reload(); HANDLED }
             else -> LibraryResult(key in KEPT || key in MOVES)
         }
         val step = step(key, repeat)
@@ -239,9 +275,9 @@ class LibraryController(
     }
 
     private fun sourcesKey(key: RemoteKey, dir: Int, s: LibraryState): LibraryResult = when {
-        dir != 0 -> { _state.value = s.copy(sourceFocus = (s.sourceFocus + dir).coerceIn(0, s.sources.lastIndex)); HANDLED }
+        dir != 0 -> { _state.value = s.chipOn((s.sourceFocus + dir).coerceIn(0, s.sources.lastIndex)); HANDLED }
         key == RemoteKey.OK -> { pick(s.sourceFocus); HANDLED }
-        key == RemoteKey.DOWN -> { _state.value = s.copy(area = LibraryArea.ROWS); HANDLED }
+        key == RemoteKey.DOWN -> { _state.value = s.copy(area = LibraryArea.ROWS).chipOn(s.source); HANDLED }
         key == RemoteKey.UP || key == RemoteKey.BACK || key == RemoteKey.ESCAPE -> toTabs()
         else -> LibraryResult(key in KEPT || key in MOVES)
     }
@@ -252,7 +288,7 @@ class LibraryController(
         // Up from the first row: the chips when there is a choice of subscription, else the tab row.
         key == RemoteKey.UP -> when {
             s.row > 0 -> { focusRow(s.row - step); HANDLED }
-            s.chips -> { _state.value = s.copy(area = LibraryArea.SOURCES, sourceFocus = s.source); HANDLED }
+            s.chips -> { _state.value = s.copy(area = LibraryArea.SOURCES).chipOn(s.source); HANDLED }
             else -> toTabs()
         }
         key in PAGE_DOWN_KEYS -> { focusRow(s.row + VISIBLE_ROWS); HANDLED }
@@ -265,7 +301,8 @@ class LibraryController(
 
     /** OK on a poster. Details (slice 2) and series (slice 4) open here; until then the screen says so. */
     private fun openFocused() {
-        if (_state.value.hero == null) return
+        // Its poster has not come (its page could not be read): asked for again now, not opened.
+        if (_state.value.hero == null) return show()
         laterJob?.cancel()
         _state.update { it.copy(later = true) }
         laterJob = scope.launch {
@@ -279,8 +316,13 @@ class LibraryController(
         val s = _state.value
         val source = s.sources.getOrNull(i) ?: return
         if (i == s.source) { _state.value = s.copy(area = LibraryArea.ROWS); return }
-        reload(chosen = source.id)
+        choosing = source.id
+        reload()
     }
+
+    /** Focus, or the mark of the one in use, on chip [i], and the chips drawn moved to hold it. */
+    private fun LibraryState.chipOn(i: Int): LibraryState =
+        copy(sourceFocus = i, sourceFirst = LiveController.window(i, sourceFirst, sources.size, VISIBLE_SOURCES))
 
     private fun place(): Places? {
         val s = _state.value
@@ -302,11 +344,12 @@ class LibraryController(
     }
 
     /**
-     * Reads the subscriptions and one's rows: [chosen] when a chip was picked, else the one on screen,
-     * else the one used last. What is on screen stays until the read lands, and keys pressed
-     * meanwhile are kept: the rows come back with focus on the same row and poster.
+     * Reads the subscriptions and one's rows: the one a chip just picked, else the one on screen, else
+     * the one used last, else the one chosen before the restart. What is on screen stays until the
+     * read lands, and keys pressed meanwhile are kept: the rows come back with focus on the same row
+     * and poster.
      */
-    private fun reload(chosen: String? = null) {
+    private fun reload() {
         val token = ++loadGen
         loadJob?.cancel()
         loadJob = scope.launch {
@@ -319,25 +362,28 @@ class LibraryController(
                 return@launch nothing(if (all.any { !it.loaded }) LibraryStatus.WAITING else LibraryStatus.EMPTY, all.any { it.hidden })
             }
             val before = _state.value
-            val onScreen = before.sources.getOrNull(before.source)?.id?.takeIf { before.status == LibraryStatus.READY }
-            val wanted = chosen ?: onScreen ?: lastSource
-            val at = offered.indexOfFirst { it.id == wanted }.coerceAtLeast(0)
+            // A state with nothing on it (empty, failed) has no subscriptions, so none is "on screen".
+            val onScreen = before.sources.getOrNull(before.source)?.id
+            val chosen = choosing
+            val at = listOfNotNull(chosen, onScreen, lastSource, remembered())
+                .firstNotNullOfOrNull { id -> offered.indexOfFirst { it.id == id }.takeIf { it >= 0 } } ?: 0
             val read = runCatching { data.rows(offered[at], type) }.getOrNull()
             if (token != loadGen) return@launch
             if (read == null) return@launch failed()
             if (read.rows.isEmpty()) return@launch nothing(LibraryStatus.EMPTY, read.hidden)
-            land(offered, at, read, picked = chosen != null)
+            land(offered, at, read, picked = offered[at].id == chosen)
         }
     }
 
     private fun land(offered: List<LibrarySource>, at: Int, read: LibraryRows, picked: Boolean) {
         val s = _state.value
         val source = offered[at]
-        val same = s.status == LibraryStatus.READY && s.sources.getOrNull(s.source)?.id == source.id
+        val same = s.sources.getOrNull(s.source)?.id == source.id
         val place = places.getOrPut(source.id) { Places() }
         val row = if (same) {
-            // The row in focus by name; when it has gone (hidden from the page), the row that took its place.
-            val key = s.rows.getOrNull(s.row)?.key
+            // The row in focus by name (kept in its place while the rows were off the screen); when it
+            // has gone (hidden from the page), the row that took its place.
+            val key = s.rows.getOrNull(s.row)?.key ?: place.row
             read.rows.indexOfFirst { it.key == key }.takeIf { it >= 0 } ?: s.row.coerceAtMost(read.rows.lastIndex)
         } else {
             read.rows.indexOfFirst { it.key == place.row }.coerceAtLeast(0)
@@ -345,17 +391,22 @@ class LibraryController(
         val onChips = !picked && s.area == LibraryArea.SOURCES && offered.size >= 2
         val chip = if (onChips) offered.indexOfFirst { it.id == s.sources.getOrNull(s.sourceFocus)?.id }.takeIf { it >= 0 } ?: at else at
         lastSource = source.id
+        choosing = null
+        // Only a choice is kept for the next start: a subscription landed on while another's catalog
+        // was still coming must not replace it.
+        if (picked) remember(source.id)
         dropPages()
         _state.value = s.copy(
             status = LibraryStatus.READY, area = if (onChips) LibraryArea.SOURCES else LibraryArea.ROWS,
-            sources = offered, source = at, sourceFocus = chip, rows = read.rows, row = row, hidden = read.hidden,
-        )
+            sources = offered, source = at, rows = read.rows, row = row, hidden = read.hidden,
+        ).chipOn(chip)
         show()
     }
 
     /** Nothing to draw or to focus: the tab row has focus again if it was here. */
     private fun nothing(status: LibraryStatus, hidden: Boolean) {
         val was = _state.value.active
+        choosing = null
         dropPages()
         laterJob?.cancel()
         _state.value = LibraryState(type, status = status, hidden = hidden)
@@ -374,6 +425,9 @@ class LibraryController(
         pageGen++
         pageJobs.forEach { it.cancel() }
         pageJobs.clear()
+        retryJob?.cancel()
+        retryJob = null
+        pageFailures = 0
         pages.clear()
         loading.clear()
     }
@@ -427,8 +481,9 @@ class LibraryController(
             val got = runCatching { data.page(source, type, row, page * PAGE, PAGE) }.getOrNull()
             if (gen != pageGen) return@launch
             loading -= k
-            // Not read: the places stay empty and the next move asks again.
-            if (got == null) return@launch
+            // Not read: its places stay empty until it is asked for again, by the next move or by itself.
+            if (got == null) return@launch retryLater()
+            pageFailures = 0
             pages[k] = got.items
             while (pages.size > KEPT_PAGES) pages.remove(pages.keys.first())
             // The row has changed size since its rows were read (a refresh on its way will read them again).
@@ -436,6 +491,22 @@ class LibraryController(
                 _state.update { s -> s.copy(rows = s.rows.map { if (it.key == row.key) it.copy(count = got.total) else it }) }
             }
             show()
+        }
+    }
+
+    /**
+     * Asks again for the pages the screen is missing, after a wait that doubles up to about half a
+     * minute: a row with one film has no other poster to move to, so it cannot wait for a key.
+     */
+    private fun retryLater() {
+        if (retryJob?.isActive == true) return
+        val gen = pageGen
+        val wait = RETRY_MS shl pageFailures.coerceAtMost(MAX_RETRY_DOUBLINGS)
+        pageFailures++
+        retryJob = scope.launch {
+            delay(wait)
+            retryJob = null
+            if (gen == pageGen) show()
         }
     }
 
@@ -455,7 +526,7 @@ class LibraryController(
     fun chooseSource(i: Int) {
         val s = _state.value
         if (s.status != LibraryStatus.READY || i !in s.sources.indices) return
-        _state.value = s.copy(active = true, area = LibraryArea.SOURCES, sourceFocus = i)
+        _state.value = s.copy(active = true, area = LibraryArea.SOURCES).chipOn(i)
         pick(i)
     }
 
@@ -476,6 +547,11 @@ class LibraryController(
         /** Whole posters across a row; one more is drawn, cut by the screen's edge. */
         const val VISIBLE_ITEMS = 7
         const val LATER_MS = 4_000L
+        /** Chips drawn at once: three of the longest allowed fit across the screen at font scale 1.3. */
+        const val VISIBLE_SOURCES = 3
+        /** The first wait before a page that could not be read is asked for again. */
+        const val RETRY_MS = 2_000L
+        private const val MAX_RETRY_DOUBLINGS = 4
         private val PAGE_DOWN_KEYS = setOf(RemoteKey.CHANNEL_DOWN, RemoteKey.PAGE_DOWN)
         private val PAGE_UP_KEYS = setOf(RemoteKey.CHANNEL_UP, RemoteKey.PAGE_UP)
         private val MOVES = setOf(RemoteKey.UP, RemoteKey.DOWN, RemoteKey.LEFT, RemoteKey.RIGHT) + PAGE_DOWN_KEYS + PAGE_UP_KEYS

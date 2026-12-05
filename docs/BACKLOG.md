@@ -183,6 +183,21 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Later
 
+- Categories in the provider's own order: Live TV, Films and Series list categories by where each
+  one's first title sits in the catalog, not by the panel's category list. Keeping the panel's order
+  means storing it with the catalog (a table and a schema version) for all three kinds (found in the
+  M5 slice 1 review).
+- Names Telly makes up when a provider gives none ("Film 42", "Category 9") are stored in English,
+  so an Arabic TV shows them in English: in film channels, on the page and in Full mode alike. Keep
+  the name empty and say it where it is drawn (found in the M5 slice 1 review).
+- Live TV's category screen keeps what it shows until the new list is read when hidden categories
+  hide again (the PIN's session ends, the page hides one), so a hidden category's channels can stay
+  on screen for a moment. Films, Series and Search clear at once; Live TV should too (found in the
+  M5 slice 1 review).
+- A title's kept details are read from one file per subscription that the TV holds whole in memory
+  (MetadataService, used by the page's lists, film channels and now Films and Series). Move them
+  into the cache database so a large subscription's details are read a title at a time (found in the
+  M5 slice 1 review).
 - Waking straight into YouTube in the play build: without the guard's service Android may hold
   back Telly's screen-on broadcast and block its start of YouTube from the background, so the
   sideload fix (#52) is not wired there. Try it once a play build is on a TV as the home app.

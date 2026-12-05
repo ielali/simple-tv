@@ -108,6 +108,36 @@ class ShellLibraryTest {
         assertEquals(ShellAction.EXIT, r.shell.press(RemoteKey.BACK).action)
     }
 
+    @Test fun `BACK from Series goes to the tab row then to Live TV then leaves Telly`() = runTest {
+        val r = rig()
+        r.shell.press(RemoteKey.RIGHT, RemoteKey.RIGHT, RemoteKey.RIGHT)
+        runCurrent()
+        r.shell.press(RemoteKey.DOWN, RemoteKey.DOWN)
+        assertEquals(Tab.SERIES, r.tab)
+        assertTrue(r.series.state.value.active)
+        assertNull(r.shell.press(RemoteKey.BACK).action)
+        assertEquals(ShellFocus.TABS, r.focus)
+        assertEquals(Tab.SERIES, r.tab)
+        assertFalse(r.series.state.value.active)
+        assertNull(r.shell.press(RemoteKey.BACK).action)
+        assertEquals(Tab.LIVE, r.tab)
+        assertEquals(ShellAction.EXIT, r.shell.press(RemoteKey.BACK).action)
+    }
+
+    @Test fun `BACK reaches the tab row while hidden titles are being left out`() = runTest {
+        val r = onFilms()
+        r.shell.press(RemoteKey.DOWN, RemoteKey.RIGHT)
+        r.films.visibilityChanged()
+        // The rows are gone from the screen until they are read again; focus is still in the tab.
+        assertEquals(LibraryStatus.LOADING, r.films.state.value.status)
+        assertEquals(ShellFocus.CONTENT, r.focus)
+        assertNull(r.shell.press(RemoteKey.BACK).action)
+        assertEquals(ShellFocus.TABS, r.focus)
+        assertEquals(Tab.FILMS, r.tab)
+        runCurrent()
+        assertEquals(LibraryStatus.READY, r.films.state.value.status)
+    }
+
     @Test fun `up from the first row returns to the tab row`() = runTest {
         val r = onFilms()
         r.shell.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.UP)
