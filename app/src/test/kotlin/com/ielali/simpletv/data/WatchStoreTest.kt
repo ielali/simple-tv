@@ -87,21 +87,29 @@ class WatchStoreTest {
 
     @Test fun `a subscription removed while a save is under way keeps no place`() = runTest {
         val asked = java.util.concurrent.CountDownLatch(1)
-        var first = true
+        val release = java.util.concurrent.CountDownLatch(1)
+        // The save is held as it asks whether its subscription is on the TV.
         val s = WatchStore(path, backgroundScope, known = { p ->
             val on = p in providers
-            // The save has looked: the subscription is removed now, from the page's thread.
-            if (first) { first = false; asked.countDown(); Thread.sleep(200) }
+            asked.countDown()
+            release.await(5, java.util.concurrent.TimeUnit.SECONDS)
             on
         }, clock = { 7L }, prune = false, io = StandardTestDispatcher(testScheduler))
+        val saver = Thread { s.record("p1", CatalogType.FILM, "7", 600_000, hour, ended = false) }
+        saver.start()
+        assertTrue(asked.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        // The page removes the subscription now: it waits for the save, or (were the two not one
+        // step) is done before the save goes on.
         val page = Thread {
-            asked.await()
             providers -= "p1"
             s.forget("p1")
         }
         page.start()
-        s.record("p1", CatalogType.FILM, "7", 600_000, hour, ended = false)
-        page.join()
+        val until = System.currentTimeMillis() + 5_000
+        while (page.state != Thread.State.BLOCKED && page.state != Thread.State.TERMINATED && System.currentTimeMillis() < until) Thread.sleep(1)
+        release.countDown()
+        saver.join(5_000)
+        page.join(5_000)
         assertTrue(s.current().places.isEmpty())
     }
 

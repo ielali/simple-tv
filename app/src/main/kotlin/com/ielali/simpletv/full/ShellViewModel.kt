@@ -150,8 +150,14 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
-            // TMDB has marked a title adult, or taken the mark off (Q8): where it stopped hides or shows.
-            tv.meta.adultMarks.drop(1).collect { if (tv.settings.current().hideAdult) { recheckLibrary(); search.refresh() } }
+            // TMDB has marked a title adult, or taken the mark off (Q8): the film open locks (its player
+            // stops) or unlocks, and where titles stopped hides or shows. Nothing changes on screen while
+            // the PIN shows hidden categories: their end reads the lists again.
+            tv.meta.adultMarks.drop(1).collect {
+                if (!tv.settings.current().hideAdult) return@collect
+                details.recheck()
+                if (adultLocked()) { recheckLibrary(); search.refresh() }
+            }
         }
         viewModelScope.launch {
             // A catalog has come, or a subscription has gone: Films and Series read their rows again.

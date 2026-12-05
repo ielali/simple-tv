@@ -47,7 +47,10 @@ object WatchProgress {
     /** Subscription ids are UUIDs and title ids short provider ids or `u` and 16 hex digits. */
     const val MAX_NAME = 128
 
-    /** The file after [type] [id] of [provider] stopped at [positionMs] of [durationMs] (0: unknown). */
+    /**
+     * The file after [type] [id] of [provider] stopped at [positionMs] of [durationMs] (0: unknown); the
+     * same file when that changes nothing.
+     */
     fun record(
         file: WatchFile,
         provider: String,
@@ -66,6 +69,10 @@ object WatchProgress {
             at >= KEEP_FROM_MS -> WatchPlace(provider, type, id, at, length, watched = false, updatedAt = now)
             else -> return file
         }
+        // Saved again where it already was, at the front: the file stays as it is, so nothing on screen
+        // reads it again (Continue watching keeps its focus).
+        val before = file.places.firstOrNull()
+        if (before != null && before.same(provider, type, id) && before == next.copy(updatedAt = before.updatedAt)) return file
         return file.copy(places = (listOf(next) + file.places.filterNot { it.same(provider, type, id) }).take(MAX))
     }
 

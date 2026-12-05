@@ -204,4 +204,19 @@ class WatchProgressTest {
         assertEquals("1", c.places.first().id)
         assertEquals("500", c.places.last().id)
     }
+
+    @Test
+    fun `a save that changes nothing leaves the file as it was`() {
+        val f = WatchProgress.record(WatchFile(), "p1", film, "7", 600_000, hour, now = 1)
+        assertTrue(f === WatchProgress.record(f, "p1", film, "7", 600_000, hour, now = 2))
+        val watched = WatchProgress.record(f, "p1", film, "7", hour, hour, now = 3)
+        assertTrue(watched === WatchProgress.record(watched, "p1", film, "7", hour, hour, now = 4, ended = true))
+        // Not at the front: it moves there, and its time with it.
+        val g = WatchProgress.record(f, "p1", film, "8", 60_000, hour, now = 5)
+        val h = WatchProgress.record(g, "p1", film, "7", 600_000, hour, now = 6)
+        assertEquals(listOf("7", "8"), h.places.map { it.id })
+        assertEquals(6L, h.at("7")!!.updatedAt)
+        // Another place or length is a change.
+        assertEquals(660_000L, WatchProgress.record(f, "p1", film, "7", 660_000, hour, now = 7).at("7")!!.positionMs)
+    }
 }
