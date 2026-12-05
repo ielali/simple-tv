@@ -94,6 +94,20 @@ class CatalogService(
         return list
     }
 
+    /**
+     * Asks the provider for a series' episodes now and keeps them (Full mode's series screen, M5 slice
+     * 4): null when it could not be asked or did not answer, none for a subscription without series
+     * episodes (a playlist's). Episodes it no longer lists are not kept: an empty answer keeps the old.
+     */
+    suspend fun fetchEpisodes(providerId: String, seriesId: String): List<Episode>? {
+        val provider = providers.find(providerId) ?: return null
+        if (provider.kind != ProviderKind.XTREAM) return emptyList()
+        val ua = repo.userAgent(providerId, CatalogType.SERIES, seriesId)
+        val list = withContext(Dispatchers.IO) { loader.loadEpisodes(provider, seriesId, ua) } ?: return null
+        if (list.isNotEmpty()) repo.saveEpisodes(providerId, seriesId, list)
+        return list
+    }
+
     suspend fun flags(lineup: List<Channel>): Map<String, String> {
         val liveIds = lineup.mapNotNull { it.providerId }.distinct().mapNotNull { id -> repo.liveIds(id)?.let { id to it } }.toMap()
         return LineupFlags.computeFromIds(lineup, liveIds, _failed.value)

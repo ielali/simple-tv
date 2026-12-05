@@ -259,12 +259,13 @@ class BackupRoutesTest {
             "providers.json" to json.encodeToString(ProviderList.serializer(), ProviderList(providers = listOf(provider, provider.copy(id = "p2", name = "Other")))),
             "settings.json" to """{"guardEnabled":true}""",
             "queue_progress.json" to """{"byChannel":{"c3":{"itemId":"9","positionMs":1000},"c4":{"itemId":"e2"}}}""",
-            // Two films to resume, one watched to its end and an episode (not counted as a film).
+            // Two films to resume, one watched to its end, and two episodes of one series (counted once, not as films).
             "watch_progress.json" to """{"version":1,"places":[""" +
                 """{"provider":"p1","type":"FILM","id":"9","positionMs":600000,"durationMs":6000000,"watched":false,"updatedAt":30},""" +
                 """{"provider":"p2","type":"FILM","id":"4","positionMs":0,"durationMs":5000000,"watched":true,"updatedAt":20},""" +
                 """{"provider":"p1","type":"FILM","id":"5","positionMs":90000,"durationMs":0,"watched":false,"updatedAt":10},""" +
-                """{"provider":"p1","type":"SERIES","id":"s1","positionMs":90000,"durationMs":0,"watched":false,"updatedAt":5}]}""",
+                """{"provider":"p1","type":"SERIES","id":"s2","episode":"e7","positionMs":90000,"durationMs":0,"watched":false,"updatedAt":7},""" +
+                """{"provider":"p1","type":"SERIES","id":"s2","positionMs":90000,"durationMs":0,"watched":false,"updatedAt":5,"episode":"e6"}]}""",
             "youtube_playlists.json" to """{"c2":{"index":3,"videoId":"abc","seconds":40}}""",
             "secrets.json" to """{"pin":"4321","tmdbKey":"tmdb-key-123","ytRefreshToken":"refresh-tok-456"}""",
             "guide/overrides.json" to """{"c1":"bbc.uk|BBC","c2":"","c3":"x|Y"}""",
@@ -364,6 +365,7 @@ class BackupRoutesTest {
         assertEquals(2, s.subscriptions)
         assertEquals(2, s.filmResumePoints)
         assertEquals(2, s.filmPlaces)
+        assertEquals(1, s.seriesPlaces)
         assertEquals(1, s.youtubeResumePoints)
         assertEquals(3, s.guideMatches)
         assertTrue(s.hasPin)
@@ -390,7 +392,7 @@ class BackupRoutesTest {
             "providers.json" to "a damaged subscription list",
             "settings.json" to "damaged settings",
             "queue_progress.json" to "damaged film and series places",
-            "watch_progress.json" to "damaged places where films stopped",
+            "watch_progress.json" to "damaged places where films and episodes stopped",
             "youtube_playlists.json" to "damaged YouTube playlist places",
             "secrets.json" to "damaged keys",
             "guide/overrides.json" to "damaged guide matches",

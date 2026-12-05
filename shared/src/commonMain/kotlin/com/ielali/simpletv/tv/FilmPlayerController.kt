@@ -11,19 +11,21 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * The name the engine plays a film under: never an address. It reads as a catalog item's ("item:"),
- * which keeps the lineup page's failing-channel flag off it, and as no live channel's: theirs are
- * "item:" and their subscription's id, and no subscription is called "film".
+ * The name the engine plays a film or an episode under: never an address. It reads as a catalog
+ * item's ("item:"), which keeps the lineup page's failing-channel flag off it, and as no live
+ * channel's: theirs are "item:" and their subscription's id, and no subscription is called "film" or
+ * "episode".
  */
-val LibraryItem.playKey: String get() = "item:film:$providerId:$itemId"
+val LibraryItem.playKey: String get() = episode?.let { "item:episode:$providerId:$itemId:${it.id}" } ?: "item:film:$providerId:$itemId"
 
 /**
  * What the film player shows.
  * - [LOADING]: no picture yet; after [FilmPlayerController.NO_SIGNAL_AFTER_MS] it becomes [NO_SIGNAL].
  * - [NO_SIGNAL]: the film failed or never started; the engine keeps retrying from where it stopped (A2).
  * - [UNAVAILABLE]: there is nothing to play (the film left the catalog, or may not be played now).
+ * - [NEXT]: an episode ended and the next one plays in [FilmPlayer.countdown] seconds (plan Q5).
  */
-enum class FilmStage { LOADING, PLAYING, PAUSED, NO_SIGNAL, UNAVAILABLE }
+enum class FilmStage { LOADING, PLAYING, PAUSED, NO_SIGNAL, UNAVAILABLE, NEXT }
 
 data class FilmPlayer(
     val film: LibraryItem,
@@ -39,6 +41,10 @@ data class FilmPlayer(
     val session: Int = 0,
     /** Where this film started from. */
     val startMs: Long = 0L,
+    /** [FilmStage.NEXT]: the episode that plays next, from where, and in how many seconds (0: at OK). */
+    val next: LibraryItem? = null,
+    val nextFromMs: Long = 0L,
+    val countdown: Int = 0,
 ) {
     /** The time the banner shows: where a skip is heading, else where the film is. */
     val shownMs: Long get() = target ?: positionMs
@@ -70,6 +76,7 @@ class FilmPlayerController(
     private val noSignalMs: Long = NO_SIGNAL_AFTER_MS,
     private val skipSettleMs: Long = SKIP_SETTLE_MS,
     private val saveEveryMs: Long = SAVE_EVERY_MS,
+    private val nextMs: Long = NEXT_MS,
 ) {
     private val _state = MutableStateFlow<FilmPlayer?>(null)
     /** The film playing full screen, or null. */
@@ -83,6 +90,12 @@ class FilmPlayerController(
 
     /** The film ran to its end and closed. */
     var ended: (FilmClosed) -> Unit = {}
+
+    /**
+     * The episode to play after [LibraryItem] ends, and from where; null for a film, the last episode,
+     * or one that may not be played now. Asked as it ends (plan Q5).
+     */
+    var nextOf: (LibraryItem) -> Pair<LibraryItem, Long>? = { null }
 
     /**
      * Where the film is, to keep (slice 3): every [saveEveryMs] while it plays, when it pauses, when it
@@ -138,6 +151,11 @@ class FilmPlayerController(
     fun screenGone() {
         _state.value?.let(::save)
         away = true
+        // The next episode does not start unseen: it waits for OK (a countdown of 0).
+        if (_state.value?.stage == FilmStage.NEXT) {
+            stageJob?.cancel()
+            _state.update { it?.copy(countdown = 0) }
+        }
     }
 
     /** Telly is on the screen again. */
@@ -176,6 +194,7 @@ class FilmPlayerController(
         val p = _state.value ?: return NOT_HANDLED
         // Volume, mute and power have no name here and reach the TV (A1).
         if (key == null) return NOT_HANDLED
+        if (p.stage == FilmStage.NEXT) return onNextKey(p, key, repeat)
         return when (key) {
             RemoteKey.HOME, RemoteKey.TV -> NOT_HANDLED
             in RemoteKey.DIGITS -> NOT_HANDLED
@@ -186,9 +205,21 @@ class FilmPlayerController(
             RemoteKey.LEFT, RemoteKey.REWIND -> { skip(key, -1, repeat); HANDLED }
             RemoteKey.UP, RemoteKey.DOWN, RemoteKey.INFO -> { if (!repeat && p.stage == FilmStage.PLAYING) showBanner(); HANDLED }
             RemoteKey.BACK, RemoteKey.ESCAPE -> if (repeat) HANDLED else FilmPlayerResult(true, closed = close())
-            // Kept, so they do nothing else: the subtitles panel (slice 5), the next episode (slice 4).
+            // Kept, so they do nothing else: the subtitles panel (slice 5).
             else -> HANDLED
         }
+    }
+
+    /** "Next: S2 E4" (Q5): OK plays it now, BACK returns to the series, numbers are the shell's. */
+    private fun onNextKey(p: FilmPlayer, key: RemoteKey, repeat: Boolean): FilmPlayerResult = when (key) {
+        RemoteKey.HOME, RemoteKey.TV -> NOT_HANDLED
+        in RemoteKey.DIGITS -> NOT_HANDLED
+        RemoteKey.OK, RemoteKey.PLAY, RemoteKey.PLAY_PAUSE -> {
+            if (!repeat) p.next?.let { open(it, p.nextFromMs) }
+            HANDLED
+        }
+        RemoteKey.BACK, RemoteKey.ESCAPE -> if (repeat) HANDLED else FilmPlayerResult(true, closed = close())
+        else -> HANDLED
     }
 
     private fun setPaused(to: Boolean) {
@@ -255,7 +286,7 @@ class FilmPlayerController(
     /** What the engine plays ([key]: a film's [playKey], or another channel's id) and how it is going. */
     fun onStream(key: String?, state: PlaybackState) {
         val p = _state.value ?: return
-        if (key != p.film.playKey || p.stage == FilmStage.UNAVAILABLE) return
+        if (key != p.film.playKey || p.stage == FilmStage.UNAVAILABLE || p.stage == FilmStage.NEXT) return
         when (state) {
             PlaybackState.PLAYING, PlaybackState.REBUFFERING -> if (p.stage == FilmStage.LOADING || p.stage == FilmStage.NO_SIGNAL) {
                 stageJob?.cancel()
@@ -279,19 +310,50 @@ class FilmPlayerController(
     /** Where the film is and how long it is, as the engine reports them while it plays. */
     fun onProgress(key: String?, positionMs: Long, durationMs: Long) {
         val p = _state.value ?: return
-        if (key != p.film.playKey) return
+        if (key != p.film.playKey || p.stage == FilmStage.NEXT) return
         _state.value = p.copy(positionMs = positionMs.coerceAtLeast(0L), durationMs = durationMs.coerceAtLeast(0L))
     }
 
-    /** The film reached its end: it closes, and [ended] hears where. */
+    /**
+     * The film reached its end: it closes, and [ended] hears where. An episode with one after it shows
+     * "Next" for [nextMs], then that one plays (plan Q5).
+     */
     fun onEnded(key: String?) {
         val p = _state.value ?: return
-        if (key != p.film.playKey) return
+        if (key != p.film.playKey || p.stage == FilmStage.NEXT) return
         val length = if (p.durationMs > 0) p.durationMs else p.positionMs
         save(p.copy(positionMs = length), ended = true)
         stop()
-        _state.value = null
+        val up = nextOf(p.film)
+        if (up == null) {
+            _state.value = null
+        } else {
+            val seconds = ((nextMs + 999) / 1000).toInt().coerceAtLeast(1)
+            _state.value = p.copy(
+                stage = FilmStage.NEXT, banner = false, target = null, positionMs = length,
+                next = up.first, nextFromMs = up.second, countdown = seconds,
+            )
+            if (away) _state.update { it?.copy(countdown = 0) } else countDown(seconds)
+        }
         ended(FilmClosed(p.film, length, p.durationMs, ended = true))
+    }
+
+    /** The next episode plays when the count reaches nothing; a second at a time on the banner. */
+    private fun countDown(seconds: Int) {
+        stageJob?.cancel()
+        stageJob = scope.launch {
+            var left = seconds
+            var waited = 0L
+            while (left > 0) {
+                val step = minOf(1_000L, nextMs - waited).coerceAtLeast(0L)
+                delay(step)
+                waited += step
+                left--
+                if (left > 0) _state.update { it?.copy(countdown = left) }
+            }
+            val p = _state.value ?: return@launch
+            if (p.stage == FilmStage.NEXT) p.next?.let { open(it, p.nextFromMs) }
+        }
     }
 
     /** The app found nothing to play under [key]: gone from the catalog, or not to be played now. */
@@ -329,6 +391,8 @@ class FilmPlayerController(
         const val MEDIUM_STEPS = 10
         /** A skip stops this far before the end. */
         const val END_GUARD_MS = 5_000L
+        /** How long "Next: S2 E4" shows before that episode plays (plan Q5). */
+        const val NEXT_MS = 10_000L
         private val HANDLED = FilmPlayerResult(true)
         private val NOT_HANDLED = FilmPlayerResult(false)
     }

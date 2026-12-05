@@ -5,6 +5,7 @@ import com.ielali.simpletv.data.CatalogItem
 import com.ielali.simpletv.data.CatalogQuery
 import com.ielali.simpletv.data.CatalogSort
 import com.ielali.simpletv.data.CatalogType
+import com.ielali.simpletv.data.Episode
 import com.ielali.simpletv.data.Channel
 import com.ielali.simpletv.data.FilmMeta
 import com.ielali.simpletv.data.PlaylistSpec
@@ -103,6 +104,9 @@ class CatalogStore(private val dao: CatalogDao) {
      */
     suspend fun headers(provider: String, type: CatalogType, id: String): Map<String, String> =
         CatalogRows.headers(dao.headersOf(provider, type, id))
+
+    /** A series' episodes as the TV keeps them, in the provider's order; none when never fetched. */
+    suspend fun episodes(provider: String, series: String): List<Episode> = dao.episodes(provider, series)
 
     /** As [listings], each with its address: for playback only (ADR-038). */
     suspend fun playableListings(provider: String, type: CatalogType, id: String): List<CatalogItem> = dao.playable(provider, type, id)

@@ -3113,7 +3113,10 @@ screens.settings = (() => {
     if (has('channels.json')) parts.push(plural(s.channels, 'channel') + (s.filmChannels ? ` (${fmtN(s.filmChannels)} of them film or series)` : ''));
     if (has('providers.json')) parts.push(plural(s.subscriptions, 'subscription'));
     if (has('queue_progress.json') && s.filmResumePoints) parts.push(`where ${plural(s.filmResumePoints, 'film or series channel')} stopped`);
-    if (has('watch_progress.json') && s.filmPlaces) parts.push(`where ${plural(s.filmPlaces, 'film')} stopped in Full mode`);
+    if (has('watch_progress.json') && (s.filmPlaces || s.seriesPlaces)) {
+      const what = [s.filmPlaces ? plural(s.filmPlaces, 'film') : '', s.seriesPlaces ? plural(s.seriesPlaces, 'series', 'series') : ''].filter(Boolean).join(' and ');
+      parts.push(`where ${what} stopped in Full mode`);
+    }
     if (has('youtube_playlists.json') && s.youtubeResumePoints) parts.push(`where ${plural(s.youtubeResumePoints, 'YouTube playlist')} stopped`);
     if (has('guide/overrides.json') && s.guideMatches) parts.push(plural(s.guideMatches, 'guide match', 'guide matches'));
     if (has('settings.json')) parts.push('the TV’s settings');

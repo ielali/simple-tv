@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,6 +31,7 @@ import com.ielali.simpletv.full.theme.TellyDimens
 import com.ielali.simpletv.full.theme.TellyType
 import com.ielali.simpletv.tv.FilmPlayer
 import com.ielali.simpletv.tv.FilmStage
+import com.ielali.simpletv.tv.LibraryItem
 
 /**
  * Full mode's film player (M5 slice 2): the picture edge to edge and, over it, only solid panels
@@ -53,12 +55,50 @@ fun FilmPlayerView(p: FilmPlayer, stalled: Boolean, video: @Composable () -> Uni
             }
             FilmStage.NO_SIGNAL -> {
                 Box(Modifier.fillMaxSize().background(TellyColors.Scrim))
-                Banner { Notice(p, R.string.film_no_signal, R.string.film_no_signal_body, spinner = true) }
+                Banner { Notice(p, if (p.film.episode != null) R.string.episode_no_signal else R.string.film_no_signal, R.string.film_no_signal_body, spinner = true) }
             }
             FilmStage.UNAVAILABLE -> {
                 Box(Modifier.fillMaxSize().background(TellyColors.Ground))
-                Banner { Notice(p, R.string.film_unavailable, R.string.film_unavailable_body, spinner = false) }
+                Banner { Notice(p, if (p.film.episode != null) R.string.episode_unavailable else R.string.film_unavailable, R.string.film_unavailable_body, spinner = false) }
             }
+            FilmStage.NEXT -> {
+                Box(Modifier.fillMaxSize().background(TellyColors.Ground))
+                Banner { Next(p) }
+            }
+        }
+    }
+}
+
+/** An episode's name as the player shows it under the series': "S2 E3 · The Cedar Road". */
+@Composable
+internal fun episodeLine(p: LibraryItem): String? {
+    val e = p.episode ?: return null
+    val tag = stringResource(R.string.series_episode_tag, e.season.toString(), e.number.toString())
+    return if (e.title.isBlank()) tag else "$tag · ${e.title}"
+}
+
+/** Where BACK goes from the player: an episode's series, a film's details. */
+@Composable
+private fun backTo(p: FilmPlayer) = stringResource(if (p.film.episode != null) R.string.tab_series else R.string.hint_details)
+
+/** An episode ended (plan Q5): the next one, solid, with how soon it plays; OK plays it now, BACK returns to the series. */
+@Composable
+private fun Next(p: FilmPlayer) {
+    val next = p.next ?: return
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(next.name, color = Color(0xFFD9DFEB), fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Clock()
+    }
+    Text(
+        stringResource(R.string.series_next, episodeLine(next).orEmpty()), color = TellyColors.Text, fontSize = TellyType.Title, fontWeight = FontWeight.Bold,
+        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),
+    )
+    val soon = if (p.countdown > 0) pluralStringResource(R.plurals.series_next_in, p.countdown, p.countdown.toString()) else stringResource(R.string.series_next_waiting)
+    Text(soon, color = Color(0xFFD9DFEB), fontSize = 18.sp)
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.End) {
+        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            KeyHint(stringResource(R.string.hint_ok), stringResource(R.string.hint_play_now))
+            KeyHint(stringResource(R.string.hint_back), stringResource(R.string.tab_series))
         }
     }
 }
@@ -76,10 +116,11 @@ private fun Loading(p: FilmPlayer) {
                 stringResource(R.string.player_loading, p.film.name), color = TellyColors.Text, fontSize = 28.sp, fontWeight = FontWeight.Bold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
+            episodeLine(p.film)?.let { Text(it, color = TellyColors.Text, fontSize = TellyType.Body, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             Text(stringResource(R.string.player_loading_plain), color = Color(0xFFD9DFEB), fontSize = TellyType.Body)
         }
         Row(Modifier.align(Alignment.BottomStart).padding(start = TellyDimens.SafeSideH, bottom = TellyDimens.SafeSideV)) {
-            KeyHint(stringResource(R.string.hint_back), stringResource(R.string.hint_details))
+            KeyHint(stringResource(R.string.hint_back), backTo(p))
         }
     }
 }
@@ -98,6 +139,7 @@ private fun Playing(p: FilmPlayer, stalled: Boolean) {
         p.film.name, color = TellyColors.Text, fontSize = TellyType.Title, fontWeight = FontWeight.Bold,
         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),
     )
+    episodeLine(p.film)?.let { Text(it, color = Color(0xFFD9DFEB), fontSize = TellyType.Body, maxLines = 1, overflow = TextOverflow.Ellipsis) }
     // A playback bar is not mirrored: it fills from the left and its times read left to right in
     // Arabic too, as RIGHT skips forward there (plan Q3).
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -116,7 +158,7 @@ private fun Playing(p: FilmPlayer, stalled: Boolean) {
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             KeyHint(stringResource(R.string.hint_ok), stringResource(if (paused) R.string.hint_carry_on else R.string.hint_pause))
             KeyHint(stringResource(R.string.hint_left_right), stringResource(R.string.hint_skip))
-            KeyHint(stringResource(R.string.hint_back), stringResource(R.string.hint_details))
+            KeyHint(stringResource(R.string.hint_back), backTo(p))
         }
     }
 }
@@ -126,12 +168,12 @@ private fun Playing(p: FilmPlayer, stalled: Boolean) {
 private fun Notice(p: FilmPlayer, title: Int, body: Int, spinner: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            p.film.name, color = TellyColors.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
+            listOfNotNull(p.film.name, episodeLine(p.film)).joinToString(" · "), color = TellyColors.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
         )
         if (spinner) Spinner(40)
     }
     Text(stringResource(title), color = TellyColors.Text, fontSize = TellyType.Title, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
     Text(stringResource(body), color = Color(0xFFD9DFEB), fontSize = 18.sp)
-    Row(Modifier.padding(top = 14.dp)) { KeyHint(stringResource(R.string.hint_back), stringResource(R.string.hint_details)) }
+    Row(Modifier.padding(top = 14.dp)) { KeyHint(stringResource(R.string.hint_back), backTo(p)) }
 }

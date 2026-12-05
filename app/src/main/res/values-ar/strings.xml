@@ -211,6 +211,47 @@
     <string name="film_no_signal_body">ما زلنا نحاول من حيث توقف. انتظر أو اضغط رجوع.</string>
     <string name="film_unavailable">لا يمكن تشغيل هذا الفيلم الآن</string>
     <string name="film_unavailable_body">ربما لم يعد ضمن اشتراكك، أو أنه مخفي على هذا التلفاز.</string>
+    <plurals name="series_seasons">
+        <item quantity="zero">لا مواسم</item>
+        <item quantity="one">موسم واحد</item>
+        <item quantity="two">موسمان</item>
+        <item quantity="few">%1$s مواسم</item>
+        <item quantity="many">%1$s موسمًا</item>
+        <item quantity="other">%1$s موسم</item>
+    </plurals>
+    <plurals name="series_episodes">
+        <item quantity="zero">لا حلقات</item>
+        <item quantity="one">حلقة واحدة</item>
+        <item quantity="two">حلقتان</item>
+        <item quantity="few">%1$s حلقات</item>
+        <item quantity="many">%1$s حلقة</item>
+        <item quantity="other">%1$s حلقة</item>
+    </plurals>
+    <string name="series_season">الموسم %1$s</string>
+    <string name="series_specials">حلقات خاصة</string>
+    <string name="series_resume">استئناف م%1$s ح%2$s</string>
+    <string name="series_play_episode">تشغيل م%1$s ح%2$s</string>
+    <string name="series_episode_tag">م%1$s ح%2$s</string>
+    <string name="series_watched">تمت المشاهدة</string>
+    <string name="series_stopped_at">توقفت عند %1$s</string>
+    <string name="series_loading">جارٍ جلب الحلقات…</string>
+    <string name="series_failed">تعذّر تحميل الحلقات</string>
+    <string name="series_failed_body">لم يستجب الاشتراك. حاول مرة أخرى بعد قليل.</string>
+    <string name="series_none">لا حلقات بعد</string>
+    <string name="series_none_body">لا يذكر الاشتراك حلقات لهذا المسلسل. حاول لاحقًا.</string>
+    <string name="series_next">التالي: %1$s</string>
+    <plurals name="series_next_in">
+        <item quantity="zero">تبدأ الآن</item>
+        <item quantity="one">تبدأ خلال ثانية واحدة</item>
+        <item quantity="two">تبدأ خلال ثانيتين</item>
+        <item quantity="few">تبدأ خلال %1$s ثوانٍ</item>
+        <item quantity="many">تبدأ خلال %1$s ثانية</item>
+        <item quantity="other">تبدأ خلال %1$s ثانية</item>
+    </plurals>
+    <string name="series_next_waiting">اضغط موافق لتشغيلها</string>
+    <string name="hint_play_now">شغّل الآن</string>
+    <string name="episode_no_signal">هذه الحلقة لا تستجيب</string>
+    <string name="episode_unavailable">لا يمكن تشغيل هذه الحلقة الآن</string>
     <string name="hint_pause">إيقاف مؤقت</string>
     <string name="hint_carry_on">متابعة</string>
     <string name="hint_left_right">يسار يمين</string>

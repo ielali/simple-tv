@@ -84,13 +84,12 @@ fun SearchView(state: SearchState, active: Boolean, taps: SearchTaps = SearchTap
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
-            // OK plays a channel; a film opens its details. A series opens in a later update
-            // (M5 slice 4): until then OK only says so, and no hint promises more.
+            // OK plays a channel; a film opens its details and a series its episodes.
             val ok = when {
                 state.area != SearchArea.RESULTS -> R.string.hint_type
                 else -> when (state.results.getOrNull(state.result)?.type) {
                     CatalogType.LIVE -> R.string.hint_watch
-                    CatalogType.FILM -> R.string.hint_open
+                    CatalogType.FILM, CatalogType.SERIES -> R.string.hint_open
                     else -> null
                 }
             }

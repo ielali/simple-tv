@@ -54,7 +54,12 @@ data class LibraryItem(
     val resumeMs: Long? = null,
     /** How much of it was watched, 1 to 99: the bar on its poster. */
     val percent: Int? = null,
+    /** One episode of the series this is (slice 4): what the player plays and the banner names. */
+    val episode: EpisodeTag? = null,
 )
+
+/** An episode as the player names it, "S2 E3 · title". */
+data class EpisodeTag(val id: String, val season: Int, val number: Int, val title: String = "")
 
 /** One page of a row: the [total] it comes from and the titles from [offset]. */
 data class LibraryPage(val total: Int, val offset: Int, val items: List<LibraryItem>)

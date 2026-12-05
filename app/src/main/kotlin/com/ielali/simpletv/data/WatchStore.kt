@@ -12,7 +12,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 
 /**
- * Where films stopped in Full mode (M5 slice 3): `watch_progress.json`, by WatchProgress's rules.
+ * Where films and episodes stopped in Full mode (M5 slices 3 and 4): `watch_progress.json`, by WatchProgress's rules.
  * Simple mode's film and series channels keep theirs in `queue_progress.json` (S8).
  *
  * A change shows in [file] at once, so the screens read the place a film has just left even before it
@@ -49,10 +49,11 @@ class WatchStore(
 
     fun current(): WatchFile = _file.value
 
-    fun record(provider: String, type: CatalogType, id: String, positionMs: Long, durationMs: Long, ended: Boolean) {
+    /** [episode]: the episode of series [id] (slice 4); null for a film. */
+    fun record(provider: String, type: CatalogType, id: String, positionMs: Long, durationMs: Long, ended: Boolean, episode: String? = null) {
         // Asked under the lock [forget] takes: a subscription removed while this save runs is
         // either forgotten after it or not on the TV when it looks.
-        change { if (known(provider)) WatchProgress.record(it, provider, type, id, positionMs, durationMs, clock(), ended) else it }
+        change { if (known(provider)) WatchProgress.record(it, provider, type, id, positionMs, durationMs, clock(), ended, episode) else it }
     }
 
     /** A subscription was removed: where its films stopped goes with it. */

@@ -53,6 +53,8 @@ class ShellController(
     /** A film's details, and the film playing full screen (M5 slice 2); without them a film says "later". */
     private val details: FilmDetailsController? = null,
     private val film: FilmPlayerController? = null,
+    /** A series' seasons and episodes (M5 slice 4); its episodes play in [film]. */
+    private val seriesDetails: SeriesController? = null,
 ) {
     /** Settings' rows, top to bottom. */
     val settingsItems: List<SettingsItem> =
@@ -72,27 +74,42 @@ class ShellController(
         // OK on a film's poster or search result opens its details over Films or Search, which stay
         // as they are underneath: BACK returns to that poster or result.
         films?.opens = ::openTitle
+        series?.opens = ::openTitle
         search?.opens = { openTitle(it.toTitle()) }
         // The film playing turned out to be one that is not played now (Q8), or may no longer be
-        // shown (F4): it stops.
+        // shown (F4): it stops. So does an episode, for its series.
         details?.locked = { film?.close() }
         details?.gone = { film?.close() }
+        seriesDetails?.locked = { film?.close() }
+        seriesDetails?.gone = { film?.close() }
+        // An episode ended: the next one of its series plays after "Next" (plan Q5).
+        if (seriesDetails != null) film?.nextOf = seriesDetails::next
     }
 
     /**
      * A film's details or the film itself cover the shell: nothing under them takes a key or a touch.
      * So it is while a film just asked for is still being checked (F4), before its details show.
      */
-    private val covered: Boolean get() = details?.state?.value != null || details?.opening == true || film?.state?.value != null
+    private val covered: Boolean
+        get() = details?.state?.value != null || details?.opening == true || film?.state?.value != null || seriesOpen
 
-    /** Opens [title]'s details; false for a title that cannot be opened yet (a series, until slice 4). */
+    /** A series' screen is open, or a series asked for is still being checked. */
+    private val seriesOpen: Boolean get() = seriesDetails != null && (seriesDetails.state.value != null || seriesDetails.details.value != null || seriesDetails.opening)
+
+    /** Opens [title]: a film's details or a series' screen; false for one this shell cannot open. */
     private fun openTitle(title: LibraryItem): Boolean {
-        if (details == null || title.type != CatalogType.FILM) return false
+        val opener: (LibraryItem) -> Unit = when (title.type) {
+            CatalogType.FILM -> details?.let { it::open }
+            CatalogType.SERIES -> seriesDetails?.let { it::open }
+            else -> null
+        } ?: return false
         // A number typed just before would tune a moment later, full screen over the details.
         live?.player?.cancelDigits()
-        details.open(title)
+        opener(title)
         return true
     }
+
+    private fun closeTitles() { film?.close(); details?.close(); seriesDetails?.close() }
 
     private fun playFilm(title: LibraryItem, fromMs: Long) {
         if (film == null || film.state.value != null) return
@@ -107,12 +124,12 @@ class ShellController(
     private fun onTitleKey(key: RemoteKey?, s: ShellState, repeat: Boolean, rtl: Boolean): ShellResult {
         if (live != null && key?.digit != null) {
             if (repeat) return HANDLED
-            film?.close(); details?.close()
+            closeTitles()
             return tune(key, s)
         }
         // BACK over the film closes it: its details are still open underneath.
         if (film != null && film.state.value != null) return ShellResult(film.onKey(key, repeat).handled)
-        val r = details?.onKey(key, repeat, rtl) ?: return NOT_HANDLED
+        val r = (if (seriesOpen) seriesDetails?.onKey(key, repeat, rtl) else details?.onKey(key, repeat, rtl)) ?: return NOT_HANDLED
         r.play?.let { playFilm(it, r.fromMs) }
         return ShellResult(r.handled)
     }
@@ -355,7 +372,7 @@ class ShellController(
     /** Full mode opens again (after Simple mode): on Live TV, the tab row focused, no dialog. */
     fun reset() {
         _state.value = ShellState(); fromSearch = false; okDown = false
-        film?.close(); details?.close()
+        closeTitles()
         pad?.close(); live?.reset(); search?.reset(); films?.reset(); series?.reset()
     }
 
@@ -371,6 +388,17 @@ class ShellController(
         val r = details?.tapButton(button) ?: return
         r.play?.let { playFilm(it, r.fromMs) }
     }
+
+    /** A touch on a series' button (Resume, Play or Try again), or [episode] of the chosen season. */
+    fun tapSeries(episode: Int? = null) {
+        val c = seriesDetails ?: return
+        if (film?.state?.value != null) return
+        val r = if (episode == null) c.tapButton() else c.tapEpisode(episode)
+        r.play?.let { playFilm(it, r.fromMs) }
+    }
+
+    /** A touch on a series' season chip [i]. */
+    fun tapSeason(i: Int) { if (film?.state?.value == null) seriesDetails?.tapSeason(i) }
 
     /** A touch on Search's [i]-th result: a live one plays full screen, a film opens its details; BACK returns to Search. */
     fun tapSearchResult(i: Int) {

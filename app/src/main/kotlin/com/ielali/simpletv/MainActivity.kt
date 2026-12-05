@@ -37,6 +37,8 @@ import com.ielali.simpletv.data.SourceType
 import com.ielali.simpletv.full.Digits
 import com.ielali.simpletv.full.FilmDetailsView
 import com.ielali.simpletv.full.FilmPlayerView
+import com.ielali.simpletv.full.SeriesTaps
+import com.ielali.simpletv.full.SeriesView
 import com.ielali.simpletv.full.FullPlayer
 import com.ielali.simpletv.full.FullShell
 import com.ielali.simpletv.full.Library
@@ -128,8 +130,8 @@ class MainActivity : ComponentActivity() {
                     // a channel it does show is taken over by the observer below.
                     if (shellVm.live.state.value.playing == null) vm.fullPlay(null)
                 } else {
-                    // Simple mode has the engine now: no film is left open behind it.
-                    shellVm.film.close(); shellVm.details.close()
+                    // Simple mode has the engine now: no film or series is left open behind it.
+                    shellVm.film.close(); shellVm.details.close(); shellVm.show.close()
                 }
                 if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) vm.controller.onAppVisible(m == TvMode.SIMPLE)
             }
@@ -156,9 +158,13 @@ class MainActivity : ComponentActivity() {
                 val hiddenShown by app.reveal.shown.collectAsStateWithLifecycle()
                 val filmState by shellVm.film.state.collectAsStateWithLifecycle()
                 val detailsState by shellVm.details.state.collectAsStateWithLifecycle()
+                val showTitle by shellVm.show.details.collectAsStateWithLifecycle()
+                val showState by shellVm.show.state.collectAsStateWithLifecycle()
                 val live = player
                 val film = filmState
                 val details = detailsState
+                val showOpen = showTitle
+                val episodes = showState
                 // A film playing covers its details, which cover the tab they were opened from.
                 if (film != null) {
                     FilmPlayerView(film, stalled = playback == PlaybackState.REBUFFERING, video = { WindowVideo(vm.engine.player) })
@@ -168,6 +174,11 @@ class MainActivity : ComponentActivity() {
                     FilmDetailsView(
                         details, back = if (shellState.tab == Tab.SEARCH) R.string.tab_search else R.string.tab_films,
                         play = shellVm.shell::tapPlay,
+                    )
+                } else if (showOpen != null && episodes != null) {
+                    SeriesView(
+                        showOpen, episodes, back = if (shellState.tab == Tab.SEARCH) R.string.tab_search else R.string.tab_series,
+                        taps = SeriesTaps(button = { shellVm.shell.tapSeries() }, episode = { shellVm.shell.tapSeries(it) }, season = shellVm.shell::tapSeason),
                     )
                 } else FullShell(
                     shellState,
@@ -215,9 +226,10 @@ class MainActivity : ComponentActivity() {
             val titles = combine(
                 // A film that cannot be played has nothing for the engine: its screen says so, and
                 // nothing starts behind it when the screen is built again for a new language.
-                shellVm.film.state.map { p -> p?.takeIf { it.stage != FilmStage.UNAVAILABLE }?.let { FilmPlay(it.film, it.session, it.startMs) } }
+                // Nor while "Next" waits between two episodes: the one that ended has nothing more to play.
+                shellVm.film.state.map { p -> p?.takeIf { it.stage != FilmStage.UNAVAILABLE && it.stage != FilmStage.NEXT }?.let { FilmPlay(it.film, it.session, it.startMs) } }
                     .distinctUntilChanged { a, b -> a?.key == b?.key },
-                shellVm.details.state.map { it != null }.distinctUntilChanged(),
+                combine(shellVm.details.state, shellVm.show.details) { film, show -> film != null || show != null }.distinctUntilChanged(),
                 vm.fullRereads,
             ) { film, details, reread -> Triple(film, details, reread) }
             combine(mode, shellVm.shell.state, shellVm.live.state, shellVm.live.player.state, titles) { m, shell, live, full, (film, details, reread) ->
@@ -447,7 +459,7 @@ class MainActivity : ComponentActivity() {
             // and an adult title loses Play; the engine lets go of whatever it was given under it,
             // and what to play is read again when Telly is back.
             shellVm.live.hiddenHid()
-            shellVm.details.recheck()
+            shellVm.recheckTitles()
             vm.fullRevealEnded()
         }
         super.onStop()

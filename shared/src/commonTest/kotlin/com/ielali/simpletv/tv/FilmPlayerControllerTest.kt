@@ -495,4 +495,87 @@ class FilmPlayerControllerTest {
         // No picture yet in the new session: nothing more than the close.
         assertEquals(1, r.saved.size)
     }
+
+    // An episode's end (M5 slice 4, plan Q5).
+
+    private val show = LibraryItem("item:sub:s:40", CatalogType.SERIES, "sub", "40", "Cedar Hill")
+    private val e3 = show.copy(key = "e3", episode = EpisodeTag("b3", 2, 3, "The Cedar Road"))
+    private val e4 = show.copy(key = "e4", episode = EpisodeTag("b4", 2, 4, "Borrowed Light"))
+
+    /** Episode 3 playing at the end of its hour, with episode 4 after it from [from]. */
+    private fun TestScope.episodeEnding(from: Long = 0L): Rig = rig().also {
+        it.c.nextOf = { ep -> if (ep.episode?.id == "b3") e4 to from else null }
+        it.c.open(e3)
+        it.c.onStream(e3.playKey, PlaybackState.PLAYING)
+        it.c.onProgress(e3.playKey, hour - 1_000, hour)
+        runCurrent()
+    }
+
+    @Test fun `an episode ending shows Next for 10 seconds then plays it`() = runTest {
+        val r = episodeEnding(from = 120_000)
+        r.c.onEnded(e3.playKey)
+        assertEquals(FilmStage.NEXT, r.s.stage)
+        assertEquals(e4, r.s.next)
+        assertEquals(10, r.s.countdown)
+        // It counted as watched.
+        assertTrue(r.saved.last().ended)
+        assertEquals(1, r.ended.size)
+        // The engine's word on the finished episode changes nothing now.
+        r.c.onStream(e3.playKey, PlaybackState.PLAYING)
+        assertEquals(FilmStage.NEXT, r.s.stage)
+        advanceTimeBy(3_001)
+        assertEquals(7, r.s.countdown)
+        advanceTimeBy(7_000)
+        runCurrent()
+        assertEquals(e4, r.s.film)
+        assertEquals(FilmStage.LOADING, r.s.stage)
+        assertEquals(120_000L, r.s.startMs)
+    }
+
+    @Test fun `OK plays the next episode at once and BACK returns to the series`() = runTest {
+        val r = episodeEnding()
+        r.c.onEnded(e3.playKey)
+        assertTrue(r.c.onKey(RemoteKey.RIGHT).handled)
+        assertTrue(r.c.onKey(RemoteKey.OK, repeat = true).handled)
+        assertEquals(FilmStage.NEXT, r.s.stage)
+        r.c.onKey(RemoteKey.OK)
+        assertEquals(e4, r.s.film)
+        val saves = r.saved.size
+        val again = episodeEnding()
+        again.c.onEnded(e3.playKey)
+        assertNotNull(again.c.onKey(RemoteKey.BACK).closed)
+        assertNull(again.c.state.value)
+        advanceTimeBy(20_000)
+        assertNull(again.c.state.value)
+        // Nothing more was kept for the episode that ended.
+        assertEquals(saves, r.saved.size)
+        assertFalse(again.c.onKey(RemoteKey.DIGIT_2).handled)
+    }
+
+    @Test fun `after the last episode the player closes`() = runTest {
+        val r = rig()
+        r.c.nextOf = { null }
+        r.c.open(e4)
+        r.c.onStream(e4.playKey, PlaybackState.PLAYING)
+        r.c.onEnded(e4.playKey)
+        assertNull(r.c.state.value)
+        assertEquals(1, r.ended.size)
+    }
+
+    @Test fun `the next episode does not start while Telly is off the screen`() = runTest {
+        val r = episodeEnding()
+        r.c.onEnded(e3.playKey)
+        r.c.screenGone()
+        assertEquals(0, r.s.countdown)
+        advanceTimeBy(30_000)
+        assertEquals(FilmStage.NEXT, r.s.stage)
+        r.c.screenBack()
+        r.c.onKey(RemoteKey.OK)
+        assertEquals(e4, r.s.film)
+    }
+
+    @Test fun `an episodes key is not its series or a films`() {
+        assertEquals("item:episode:sub:40:b3", e3.playKey)
+        assertEquals("item:film:sub:40", show.copy(type = CatalogType.FILM).playKey)
+    }
 }
