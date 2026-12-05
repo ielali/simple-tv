@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.withResumed
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import com.ielali.simpletv.guard.KeyLog
@@ -202,7 +203,10 @@ class MainActivity : ComponentActivity() {
         }
         // Full mode plays the film that is open, else the full-screen channel, else what Live TV's Home
         // shows in its window, and only while one of them is on screen: nothing plays unseen behind a
-        // film's details, Sources, Categories or another tab.
+        // film's details, Sources, Categories or another tab. Nor behind another app or in standby
+        // (ADR-028): reading what to play takes a moment, and HOME may come in it. A film or channel
+        // asked for just before then starts when Telly is in front again (withResumed), unless
+        // something else has been asked for first; stopping never waits.
         lifecycleScope.launch {
             val titles = combine(
                 shellVm.film.state.map { p -> p?.let { FilmPlay(it.film, it.session, it.startMs) } }.distinctUntilChanged { a, b -> a?.key == b?.key },
@@ -232,7 +236,7 @@ class MainActivity : ComponentActivity() {
                         shellVm.film.cannotPlay(play.film.playKey)
                         vm.fullPlay(null)
                     } else {
-                        vm.fullPlayFilm(playable, play.startMs, play.session)
+                        withResumed { vm.fullPlayFilm(playable, play.startMs, play.session) }
                     }
                     return@collectLatest
                 }
@@ -245,7 +249,7 @@ class MainActivity : ComponentActivity() {
                 } else if (ch != null) {
                     shellVm.live.player.canPlay(ch.key)
                 }
-                vm.fullPlay(playable)
+                if (playable != null && playable.type == SourceType.STREAM) withResumed { vm.fullPlay(playable) } else vm.fullPlay(playable)
             }
         }
         // Full screen's Loading, playing and No signal follow the engine, for the channel or film it is on.

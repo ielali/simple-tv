@@ -25,7 +25,7 @@ class ShellFilmTest {
     private class Channels : LiveData, SearchData {
         private val mine = (1..3).map { LiveChannel("m$it", "Mine $it", number = it, lineupId = "l$it") }
         private val hits = listOf(
-            SearchHit("item:sub:9", CatalogType.FILM, "Orbit One", year = "2021", logo = "poster-9", providerId = "sub", itemId = "9"),
+            SearchHit("item:sub:9", CatalogType.FILM, "Orbit One", year = "2021", logo = "poster-9", providerId = "sub", itemId = "9", minutes = 98, score = 6.8),
             SearchHit("item:sub:s1", CatalogType.SERIES, "Orbit Show", providerId = "sub", itemId = "s1"),
         )
         override suspend fun mine() = mine
@@ -55,10 +55,14 @@ class ShellFilmTest {
         var shown = true
         var fetched: FilmInfo? = null
         var hold = false
+        var holdShown = false
         val waiting = mutableListOf<Continuation<Unit>>()
-        override suspend fun shown(film: LibraryItem) = shown
+        override suspend fun shown(film: LibraryItem): Boolean {
+            if (holdShown) suspendCoroutine<Unit> { waiting += it }
+            return shown
+        }
         override suspend fun held(film: LibraryItem): FilmInfo? = null
-        override suspend fun fetch(film: LibraryItem): FilmInfo? {
+        override suspend fun fetch(film: LibraryItem, early: suspend (FilmInfo) -> Unit): FilmInfo? {
             // Not cancellable, as a network call that has left is not.
             if (hold) suspendCoroutine<Unit> { waiting += it }
             return fetched
@@ -235,6 +239,9 @@ class ShellFilmTest {
         assertEquals("9", film.itemId)
         assertEquals("poster-9", film.poster)
         assertEquals(2021, film.year)
+        // The catalog's length and score come with the result, as they do with a poster.
+        assertEquals(98, film.minutes)
+        assertEquals(6.8, film.score)
         assertFalse(r.search.state.value.later)
         // It plays from there too, and BACK steps back the same way.
         r.shell.press(RemoteKey.OK)
@@ -247,6 +254,74 @@ class ShellFilmTest {
         assertEquals(SearchArea.RESULTS, r.search.state.value.area)
         assertEquals("Orbit One", r.search.state.value.results[r.search.state.value.result].name)
         assertEquals("or", r.search.state.value.query)
+    }
+
+    @Test fun `BACK returns to the result when the results were read again under its details`() = runTest {
+        val r = onResults()
+        r.shell.press(RemoteKey.OK)
+        runCurrent()
+        assertNotNull(r.open)
+        // A catalog comes, or the page shows a category, while the details are open.
+        r.search.refresh()
+        runCurrent()
+        r.shell.press(RemoteKey.BACK)
+        assertNull(r.open)
+        assertEquals(SearchArea.RESULTS, r.search.state.value.area)
+        assertEquals("Orbit One", r.search.state.value.results[r.search.state.value.result].name)
+    }
+
+    @Test fun `a result left on screen for a film that may not be shown opens nothing`() = runTest {
+        val r = onResults()
+        // Its category was hidden after the results were read (F4).
+        r.data.shown = false
+        r.shell.press(RemoteKey.OK)
+        assertNull(r.open)
+        runCurrent()
+        assertNull(r.open)
+        assertNull(r.playing)
+        assertFalse(r.details.opening)
+        // Search has its keys again.
+        r.shell.press(RemoteKey.DOWN)
+        assertEquals(1, r.search.state.value.result)
+    }
+
+    @Test fun `while a film is being checked the screen under it takes no key`() = runTest {
+        val r = onPoster()
+        val before = r.films.state.value
+        r.data.holdShown = true
+        r.shell.press(RemoteKey.OK)
+        runCurrent()
+        assertNull(r.open)
+        assertTrue(r.details.opening)
+        // The arrows do not move through the rows underneath, and OK opens nothing twice.
+        assertTrue(r.shell.press(RemoteKey.RIGHT, RemoteKey.DOWN, RemoteKey.OK).handled)
+        assertEquals(before, r.films.state.value)
+        assertEquals(1, r.data.waiting.size)
+        // Volume and the like still reach the TV (A1).
+        assertFalse(r.shell.onKey(null, rtl = false).handled)
+        // BACK calls it off: the poster has the keys again, and the late answer opens nothing.
+        r.shell.press(RemoteKey.BACK)
+        assertFalse(r.details.opening)
+        r.data.waiting.single().resume(Unit)
+        runCurrent()
+        assertNull(r.open)
+        assertEquals(Tab.FILMS, r.tab)
+        r.shell.press(RemoteKey.RIGHT)
+        assertTrue(before != r.films.state.value)
+    }
+
+    @Test fun `a number while a film is being checked calls it off and tunes My channels`() = runTest {
+        val r = onPoster()
+        r.data.holdShown = true
+        r.shell.press(RemoteKey.OK)
+        runCurrent()
+        r.shell.press(RemoteKey.DIGIT_2)
+        assertFalse(r.details.opening)
+        assertEquals(Tab.LIVE, r.tab)
+        assertEquals("2", r.live.player.digits.value)
+        r.data.waiting.single().resume(Unit)
+        runCurrent()
+        assertNull(r.open)
     }
 
     @Test fun `a number over details opened from Search tunes and types nothing`() = runTest {

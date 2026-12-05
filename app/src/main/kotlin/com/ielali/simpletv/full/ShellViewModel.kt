@@ -125,8 +125,11 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
                     val ids = LibraryController.changed(before, now)
                     films.catalogChanged(ids)
                     series.catalogChanged(ids)
-                    // The open film may have left its subscription, or moved into a hidden category.
-                    if (details.state.value?.film?.providerId in ids) details.recheck()
+                    // Search reads every subscription: a result on screen may have left, or moved into a
+                    // hidden category (F4). Focus returns to the result it was on if that one is still there.
+                    if (ids.isNotEmpty()) search.refresh()
+                    // The film open, or being opened, may have left its subscription or moved into a hidden category.
+                    if (details.target?.providerId in ids) details.recheck()
                 }
                 last = now
             }

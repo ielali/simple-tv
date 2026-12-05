@@ -78,6 +78,21 @@ abstract class CatalogDao {
     @Query("SELECT * FROM catalog_item WHERE provider = :provider AND type = :type AND id = :id ORDER BY position LIMIT 1")
     abstract suspend fun row(provider: String, type: CatalogType, id: String): CatalogItemRow?
 
+    /**
+     * Every listing of [id], in the provider's order: one title can be listed in several categories.
+     * Rows carry no address.
+     */
+    @Query("SELECT * FROM catalog_item WHERE provider = :provider AND type = :type AND id = :id ORDER BY position")
+    abstract suspend fun rows(provider: String, type: CatalogType, id: String): List<CatalogItemRow>
+
+    /**
+     * Every listing of [id] with its address, for playback; read in one transaction, so each address is
+     * its own listing's and not that of whatever a refresh has put at its position since.
+     */
+    @Transaction
+    open suspend fun playable(provider: String, type: CatalogType, id: String): List<CatalogItem> =
+        rows(provider, type, id).map { it.toItem(sourceAt(provider, type, it.position)) }
+
     @Query("SELECT * FROM item_source WHERE provider = :provider AND type = :type AND position = :position")
     protected abstract suspend fun sourceAt(provider: String, type: CatalogType, position: Int): ItemSourceRow?
 

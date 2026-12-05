@@ -69,8 +69,12 @@ class MetadataService(
         }
     }
 
-    /** Details for one title; downloads them when missing, or when TMDB can now add to them. */
-    suspend fun details(pid: String, item: CatalogItem, save: Boolean = true): FilmMeta? = fetchLock.withLock {
+    /**
+     * Details for one title; downloads them when missing, or when TMDB can now add to them. [early]
+     * hears the provider's own details when TMDB is still to be asked: TMDB can take seconds, or
+     * never answer, and a details screen need not wait for it.
+     */
+    suspend fun details(pid: String, item: CatalogItem, save: Boolean = true, early: suspend (FilmMeta) -> Unit = {}): FilmMeta? = fetchLock.withLock {
         val key = secrets.current().tmdbKey
         val have = cached(pid, item.type, item.id)
         val fresh = have != null && clock() - have.fetchedAt < MAX_AGE_MS && (key.isNullOrBlank() || have.tmdbAt > 0)
@@ -79,16 +83,21 @@ class MetadataService(
         val base = have?.takeIf { clock() - it.fetchedAt < MAX_AGE_MS }
             ?: withContext(Dispatchers.IO) { loader.loadInfo(provider, item.type, item.id, item.headers["User-Agent"], clock()) }
             ?: FilmMeta(item.id, item.type, poster = item.logo, year = item.year, fetchedAt = clock())
-        val withYear = if (base.year == null) base.copy(year = item.year) else base
-        val result = if (key.isNullOrBlank()) withYear else withContext(Dispatchers.IO) { tmdb.enrich(withYear, item.name, key, clock()) }
+        // A record fetched again keeps the adult mark of the one it replaces until TMDB answers anew.
+        val withYear = (if (base.year == null) base.copy(year = item.year) else base).replacing(have)
+        val result = if (key.isNullOrBlank()) withYear else {
+            early(withYear)
+            withContext(Dispatchers.IO) { tmdb.enrich(withYear, item.name, key, clock()) }
+        }
         all(pid)[result.key] = result
         if (save) persist(pid)
         result
     }
 
-    suspend fun details(pid: String, type: CatalogType, itemId: String): FilmMeta? {
+    suspend fun details(pid: String, type: CatalogType, itemId: String, early: suspend (FilmMeta) -> Unit = {}): FilmMeta? {
+        // Read with its headers: the provider's details call goes out under the name the provider accepted.
         val item = catalogs.item(pid, type, itemId) ?: return cached(pid, type, itemId)
-        return details(pid, item)
+        return details(pid, item, early = early)
     }
 
     /** Where a title's official rating sits on the household country's scale (0 = youngest audience). */

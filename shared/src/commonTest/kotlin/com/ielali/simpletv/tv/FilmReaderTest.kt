@@ -33,6 +33,8 @@ class FilmReaderTest {
     private var country = "AU"
     private val meta = HashMap<String, FilmMeta>()
     private var fetched: FilmMeta? = null
+    /** The provider's own details, in before TMDB's. */
+    private var part: FilmMeta? = null
     private var fetches = 0
     private var providers = listOf(
         Provider("p1", "Harbour", ProviderKind.XTREAM, "http://harbour.example:8080", "user name", "p@ss/word"),
@@ -41,7 +43,7 @@ class FilmReaderTest {
     private val reader = FilmReader(
         store, { id -> providers.firstOrNull { it.id == id } }, { CategoryChoices() }, { revealed }, { hideAdult }, { country },
         cached = { _, type, id -> meta[FilmMeta.key(type, id)] },
-        details = { _, _, _ -> fetches++; fetched },
+        details = { _, _, _, early -> fetches++; part?.let { early(it) }; fetched },
     )
 
     private val harbour = Catalog(
@@ -53,6 +55,9 @@ class FilmReaderTest {
             ),
             CatalogItem(id = "f2", name = "Behind Doors", type = CatalogType.FILM, group = "Adults 18+", ext = "mp4"),
             CatalogItem(id = "f3", name = "Salt and Smoke", type = CatalogType.FILM, group = "Drama"),
+            // One film listed twice: first in a hidden category, then in a shown one.
+            CatalogItem(id = "f4", name = "Night Shift", type = CatalogType.FILM, group = "Adults 18+", year = "1999", ext = "avi"),
+            CatalogItem(id = "f4", name = "Night Shift", type = CatalogType.FILM, group = "Thrillers", year = "2001", ext = "mkv"),
             CatalogItem(id = "c1", name = "Harbour News", type = CatalogType.LIVE, group = "News", url = "http://harbour.example/live/1.ts"),
         ),
     )
@@ -62,6 +67,8 @@ class FilmReaderTest {
             CatalogItem(id = "m1", name = "Low Tide", type = CatalogType.FILM, group = "Films", url = "http://coast.example/films/1.mp4"),
             CatalogItem(id = "m2", name = "A clip", type = CatalogType.FILM, group = "Films", url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
             CatalogItem(id = "m3", name = "No address", type = CatalogType.FILM, group = "Films"),
+            CatalogItem(id = "m4", name = "Twice", type = CatalogType.FILM, group = "XXX", url = "http://coast.example/films/hidden.mp4"),
+            CatalogItem(id = "m4", name = "Twice", type = CatalogType.FILM, group = "Films", url = "http://coast.example/films/shown.mp4"),
         ),
     )
 
@@ -90,6 +97,55 @@ class FilmReaderTest {
         providers = providers.drop(1)
         assertFalse(reader.shown(film("f1")))
         assertNull(reader.source(film("f1")))
+    }
+
+    @Test fun `a film listed again in a shown category opens though its first listing is hidden`() = runTest {
+        load()
+        // Its poster is on the Thrillers row: it opens, with that listing's facts and address.
+        assertTrue(reader.shown(film("f4")))
+        assertEquals(2001, reader.held(film("f4"))?.year)
+        fetched = FilmMeta("f4", CatalogType.FILM, plot = "Fetched.")
+        assertEquals(2001, reader.fetch(film("f4"))?.year)
+        assertTrue(assertNotNull(reader.source(film("f4"))).url.endsWith("/f4.mkv"))
+        // A playlist's film has an address of its own for each listing.
+        assertEquals("http://coast.example/films/shown.mp4", reader.source(film("m4", "p2"))?.url)
+        // Shown with the PIN, the first listing is as good as any.
+        revealed = true
+        assertEquals(1999, reader.held(film("f4"))?.year)
+        assertTrue(assertNotNull(reader.source(film("f4"))).url.endsWith("/f4.avi"))
+        assertEquals("http://coast.example/films/hidden.mp4", reader.source(film("m4", "p2"))?.url)
+    }
+
+    @Test fun `a films listings are read without their addresses until it plays`() = runTest {
+        load()
+        // What the details screen reads (ADR-038): no address and no header.
+        val listed = store.listings("p2", CatalogType.FILM, "m4")
+        assertEquals(listOf("XXX", "Films"), listed.map { it.group })
+        assertTrue(listed.all { it.url == null && it.headers.isEmpty() })
+        assertTrue(store.listings("p1", CatalogType.FILM, "f1").single().headers.isEmpty())
+        // What Play reads.
+        assertEquals(
+            listOf("http://coast.example/films/hidden.mp4", "http://coast.example/films/shown.mp4"),
+            store.playableListings("p2", CatalogType.FILM, "m4").map { it.url },
+        )
+        assertTrue(store.listings("p1", CatalogType.FILM, "f9").isEmpty())
+        // A live channel with the same id is no film's listing.
+        assertTrue(store.listings("p1", CatalogType.FILM, "c1").isEmpty())
+        assertTrue(store.playableListings("p1", CatalogType.FILM, "c1").isEmpty())
+    }
+
+    @Test fun `the providers details are handed on before TMDBs and mapped the same way`() = runTest {
+        load()
+        part = FilmMeta("f1", CatalogType.FILM, plot = " The provider&#39;s plot. ", genres = listOf("Drama"))
+        fetched = FilmMeta("f1", CatalogType.FILM, plot = "TMDB's plot.", certs = mapOf("AU" to "M"))
+        val early = mutableListOf<FilmInfo>()
+        val info = assertNotNull(reader.fetch(film("f1")) { early += it })
+        assertEquals("The provider's plot.", early.single().plot)
+        assertEquals(listOf("Drama"), early.single().genres)
+        // The catalog's own facts are in the early part too.
+        assertEquals(2019, early.single().year)
+        assertEquals("TMDB's plot.", info.plot)
+        assertEquals("M", info.rating)
     }
 
     @Test fun `nothing is asked about a film that is not shown`() = runTest {

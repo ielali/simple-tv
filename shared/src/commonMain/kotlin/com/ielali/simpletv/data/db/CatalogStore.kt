@@ -86,6 +86,16 @@ class CatalogStore(private val dao: CatalogDao) {
 
     suspend fun item(provider: String, type: CatalogType, id: String): CatalogItem? = dao.item(provider, type, id)
 
+    /**
+     * Every listing of [id], in the provider's order, without addresses: one title can be listed in
+     * several categories, and which of them the TV shows is the caller's to say (F4).
+     */
+    suspend fun listings(provider: String, type: CatalogType, id: String): List<CatalogItem> =
+        dao.rows(provider, type, id).map { it.toItem(null) }
+
+    /** As [listings], each with its address: for playback only (ADR-038). */
+    suspend fun playableListings(provider: String, type: CatalogType, id: String): List<CatalogItem> = dao.playable(provider, type, id)
+
     /** Live TV's categories in the provider's own order (not by size, as the page lists them); "" is "No category". */
     suspend fun liveCategories(provider: String): List<CategoryCount> = dao.categories(provider, CatalogType.LIVE)
 

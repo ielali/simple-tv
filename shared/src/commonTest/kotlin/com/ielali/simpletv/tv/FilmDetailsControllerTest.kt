@@ -33,6 +33,11 @@ class FilmDetailsControllerTest {
         var held: FilmInfo? = null
         var fetched: FilmInfo? = null
         var fail = false
+        var failShown = false
+        /** What the provider's own details say, heard before TMDB's are in. */
+        var early: FilmInfo? = null
+        /** The provider answers only once the call has been let go on. */
+        var lateEarly = false
         var adultLocked = true
         var hold = false
         var holdShown = false
@@ -42,16 +47,19 @@ class FilmDetailsControllerTest {
 
         override suspend fun shown(film: LibraryItem): Boolean {
             if (holdShown) suspendCoroutine<Unit> { waiting += it }
+            if (failShown) error("the database is closed")
             return shown
         }
         override suspend fun held(film: LibraryItem): FilmInfo? {
             if (holdHeld) suspendCoroutine<Unit> { waiting += it }
             return held
         }
-        override suspend fun fetch(film: LibraryItem): FilmInfo? {
+        override suspend fun fetch(film: LibraryItem, early: suspend (FilmInfo) -> Unit): FilmInfo? {
             fetches++
+            if (!lateEarly) this.early?.let { early(it) }
             // Not cancellable, as a network call that has left is not.
             if (hold) suspendCoroutine<Unit> { waiting += it }
+            if (lateEarly) this.early?.let { early(it) }
             if (fail) error("unreachable")
             return fetched
         }
@@ -61,11 +69,14 @@ class FilmDetailsControllerTest {
     private fun TestScope.controller(data: Fake) = FilmDetailsController(backgroundScope, data)
     private val FilmDetailsController.s get() = state.value!!
 
-    @Test fun `the catalogs facts show at once and Play does not wait`() = runTest {
-        val data = Fake().apply { hold = true; fetched = full }
+    @Test fun `the catalogs facts show before any details are read and Play does not wait`() = runTest {
+        val data = Fake().apply { holdHeld = true; fetched = full }
         val c = controller(data)
         c.open(film)
-        // Before anything is read: the title, year, length, score and poster from the list.
+        runCurrent()
+        // The TV has checked it may show the film, and read nothing else yet: the title, year, length,
+        // score and poster are the list's.
+        assertEquals(0, data.fetches)
         assertEquals("The Lantern Road", c.s.film.name)
         assertEquals(2024, c.s.year)
         assertEquals(112, c.s.minutes)
@@ -73,11 +84,211 @@ class FilmDetailsControllerTest {
         assertEquals("poster-from-list", c.s.poster)
         assertNull(c.s.plot)
         assertTrue(c.s.loading)
-        runCurrent()
-        assertTrue(c.s.loading)
         val r = c.onKey(RemoteKey.OK)
         assertTrue(r.handled)
         assertEquals(film, r.play)
+    }
+
+    @Test fun `nothing of a film shows before the TV has checked it may`() = runTest {
+        val data = Fake().apply { holdShown = true; fetched = full }
+        val c = controller(data)
+        c.open(film)
+        runCurrent()
+        // A result left on screen from before its category was hidden says nothing more of itself (F4).
+        assertNull(c.state.value)
+        assertTrue(c.opening)
+        assertEquals(film, c.target)
+        // The screen underneath takes no key meanwhile, and there is nothing to play yet.
+        val r = c.onKey(RemoteKey.OK)
+        assertTrue(r.handled)
+        assertNull(r.play)
+        assertNull(c.tapPlay())
+        assertTrue(c.onKey(RemoteKey.DOWN).handled)
+        // Volume and the like still reach the TV (A1), and a number is the shell's (F3).
+        assertFalse(c.onKey(null).handled)
+        assertFalse(c.onKey(RemoteKey.DIGIT_1).handled)
+        data.waiting.single().resume(Unit)
+        runCurrent()
+        assertFalse(c.opening)
+        assertEquals("The Lantern Road", c.s.film.name)
+        assertEquals("A courier crosses the desert.", c.s.plot)
+    }
+
+    @Test fun `a check that fails does not open the film`() = runTest {
+        val data = Fake().apply { failShown = true; fetched = full }
+        val c = controller(data)
+        var told = 0
+        c.gone = { told++ }
+        c.open(film)
+        runCurrent()
+        assertNull(c.state.value)
+        assertFalse(c.opening)
+        assertEquals(1, told)
+        assertEquals(0, data.fetches)
+    }
+
+    @Test fun `a check that fails closes the film that was open`() = runTest {
+        val data = Fake().apply { fetched = full }
+        val c = controller(data)
+        var told = 0
+        c.gone = { told++ }
+        c.open(film)
+        runCurrent()
+        data.failShown = true
+        c.recheck()
+        runCurrent()
+        assertNull(c.state.value)
+        assertEquals(1, told)
+    }
+
+    @Test fun `BACK while the film is being checked calls it off`() = runTest {
+        val data = Fake().apply { holdShown = true; fetched = full }
+        val c = controller(data)
+        c.open(film)
+        runCurrent()
+        assertTrue(c.onKey(RemoteKey.BACK, repeat = true).handled)
+        assertTrue(c.opening)
+        val r = c.onKey(RemoteKey.BACK)
+        assertTrue(r.handled && r.closed)
+        assertFalse(c.opening)
+        data.waiting.single().resume(Unit)
+        runCurrent()
+        assertNull(c.state.value)
+        assertEquals(0, data.fetches)
+    }
+
+    @Test fun `a rule that changes while the film is being checked is checked again`() = runTest {
+        val data = Fake().apply { holdShown = true; fetched = full }
+        val c = controller(data)
+        var told = 0
+        c.gone = { told++ }
+        c.open(film)
+        runCurrent()
+        // The page hides the film's category: the check in flight read the rule as it was.
+        data.holdShown = false
+        data.shown = false
+        c.recheck()
+        runCurrent()
+        assertNull(c.state.value)
+        assertFalse(c.opening)
+        assertEquals(1, told)
+        // The first check answers now, with what it read before the change.
+        data.shown = true
+        data.waiting.single().resume(Unit)
+        runCurrent()
+        assertNull(c.state.value)
+        assertEquals(1, told)
+        assertEquals(0, data.fetches)
+    }
+
+    @Test fun `a recheck while details load does not ask the provider again`() = runTest {
+        val data = Fake().apply { hold = true; fetched = full }
+        val c = controller(data)
+        c.open(film)
+        runCurrent()
+        assertEquals(1, data.fetches)
+        // "Never play adult titles" changes on the page, twice, while the provider is still answering (ADR-018).
+        c.recheck()
+        runCurrent()
+        c.recheck()
+        runCurrent()
+        assertEquals(1, data.fetches)
+        assertTrue(c.s.loading)
+        data.waiting.single().resume(Unit)
+        runCurrent()
+        assertEquals(1, data.fetches)
+        assertFalse(c.s.loading)
+        assertEquals("A courier crosses the desert.", c.s.plot)
+    }
+
+    @Test fun `a recheck while details load still closes a film that may not be shown`() = runTest {
+        val data = Fake().apply { hold = true; fetched = full }
+        val c = controller(data)
+        var told = 0
+        c.gone = { told++ }
+        c.open(film)
+        runCurrent()
+        data.shown = false
+        c.recheck()
+        runCurrent()
+        assertNull(c.state.value)
+        assertEquals(1, told)
+        // The call in flight comes back for a film that is closed.
+        data.waiting.single().resume(Unit)
+        runCurrent()
+        assertNull(c.state.value)
+    }
+
+    @Test fun `what was held does not land over details that came during a recheck`() = runTest {
+        val data = Fake().apply { hold = true; fetched = full }
+        val c = controller(data)
+        c.open(film)
+        runCurrent()
+        // A recheck reads what the TV holds; the details call comes back before that read does.
+        data.holdHeld = true
+        c.recheck()
+        runCurrent()
+        assertEquals(2, data.waiting.size)
+        data.waiting[0].resume(Unit)
+        runCurrent()
+        assertEquals("A courier crosses the desert.", c.s.plot)
+        data.held = FilmInfo(plot = "Held before the call.")
+        data.waiting[1].resume(Unit)
+        runCurrent()
+        assertEquals("A courier crosses the desert.", c.s.plot)
+        assertFalse(c.s.loading)
+    }
+
+    @Test fun `the providers details show while TMDBs are on their way`() = runTest {
+        val data = Fake().apply { hold = true; early = FilmInfo(plot = "The provider's plot.", genres = listOf("Drama")); fetched = full }
+        val c = controller(data)
+        c.open(film)
+        runCurrent()
+        assertEquals("The provider's plot.", c.s.plot)
+        assertEquals(listOf("Drama"), c.s.genres)
+        // More is coming: the screen still says so.
+        assertTrue(c.s.loading)
+        assertNull(c.s.rating)
+        data.waiting.single().resume(Unit)
+        runCurrent()
+        assertEquals("A courier crosses the desert.", c.s.plot)
+        assertEquals("PG", c.s.rating)
+        assertFalse(c.s.loading)
+    }
+
+    @Test fun `the providers details do not give Play back to a title held as adult`() = runTest {
+        // TMDB marked it adult last time; the provider's own details know nothing of that.
+        val data = Fake().apply { held = FilmInfo(adult = true); hold = true; early = FilmInfo(plot = "The provider's plot."); fetched = full }
+        val c = controller(data)
+        c.open(film)
+        runCurrent()
+        assertEquals("The provider's plot.", c.s.plot)
+        assertTrue(c.s.locked)
+        assertNull(c.onKey(RemoteKey.OK).play)
+        // TMDB answers, and no longer marks it: that is its word on the title.
+        data.waiting.single().resume(Unit)
+        runCurrent()
+        assertFalse(c.s.locked)
+        assertEquals(film, c.onKey(RemoteKey.OK).play)
+    }
+
+    @Test fun `the providers details for the film before do not land on the one open now`() = runTest {
+        val data = Fake().apply { hold = true; lateEarly = true }
+        val c = controller(data)
+        c.open(film)
+        runCurrent()
+        data.hold = false
+        data.fetched = FilmInfo(plot = "Other plot.")
+        c.open(film.copy(key = "item:sub:f:8", itemId = "8", name = "Salt and Smoke"))
+        runCurrent()
+        assertEquals("Other plot.", c.s.plot)
+        // The first film's provider answers now.
+        data.early = FilmInfo(plot = "First film's plot.", adult = true)
+        data.waiting.single().resume(Unit)
+        runCurrent()
+        assertEquals("Salt and Smoke", c.s.film.name)
+        assertEquals("Other plot.", c.s.plot)
+        assertFalse(c.s.locked)
     }
 
     @Test fun `details fill in when they arrive and the lists facts stay`() = runTest {

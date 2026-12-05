@@ -43,6 +43,14 @@ data class FilmMeta(
     }
     val key: String get() = key(type, itemId)
 
+    /**
+     * This record, fetched anew, taking [before]'s place. A title TMDB marked adult stays marked until
+     * TMDB answers about that title again ([withTmdb]): a refresh that cannot reach TMDB, that TMDB
+     * refuses, or that runs with the key gone would otherwise hand an adult title back to the screen
+     * and to film channels (plan Q8, "never play adult titles").
+     */
+    fun replacing(before: FilmMeta?): FilmMeta = if (before?.adult == true && !adult) copy(adult = true) else this
+
     /** TMDB's details win where it has them; the provider's fill the gaps. */
     fun withTmdb(d: TmdbApi.Details, id: Long, how: String, now: Long) = copy(
         tmdbId = id,

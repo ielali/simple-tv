@@ -79,8 +79,11 @@ class ShellController(
         details?.gone = { film?.close() }
     }
 
-    /** A film's details or the film itself cover the shell: nothing under them takes a key or a touch. */
-    private val covered: Boolean get() = details?.state?.value != null || film?.state?.value != null
+    /**
+     * A film's details or the film itself cover the shell: nothing under them takes a key or a touch.
+     * So it is while a film just asked for is still being checked (F4), before its details show.
+     */
+    private val covered: Boolean get() = details?.state?.value != null || details?.opening == true || film?.state?.value != null
 
     /** Opens [title]'s details; false for a title that cannot be opened yet (a series, until slice 4). */
     private fun openTitle(title: LibraryItem): Boolean {

@@ -272,6 +272,63 @@ class SearchControllerTest {
         assertEquals(listOf("Lane Seven"), s.state.value.results.map { it.name })
     }
 
+    @Test fun `results read again keep focus on the result it was on`() = runTest {
+        val (s, _) = searched("orbit")
+        s.toResults()
+        repeat(7) { s.onKey(RemoteKey.DOWN, false) }
+        val on = s.state.value.results[7]
+        val row = s.state.value.result - s.state.value.firstResult
+        // A film's details are open over this result when a catalog comes: the results are read again.
+        s.refresh()
+        assertTrue(s.state.value.results.isEmpty())
+        runCurrent()
+        assertEquals(SearchArea.RESULTS, s.state.value.area)
+        assertEquals(on, s.state.value.results[s.state.value.result])
+        assertEquals(row, s.state.value.result - s.state.value.firstResult)
+    }
+
+    @Test fun `results read again read on to a result past the first page`() = runTest {
+        val (s, _) = searched("orbit")
+        s.returnTo(items.last().key); runCurrent()
+        assertEquals(119, s.state.value.result)
+        s.refresh(); runCurrent()
+        assertEquals(SearchArea.RESULTS, s.state.value.area)
+        assertEquals(items.last().key, s.state.value.results[s.state.value.result].key)
+        assertEquals(120, s.state.value.results.size)
+    }
+
+    @Test fun `a result that is gone when the results are read again leaves focus on the filters`() = runTest {
+        val data = Data(items)
+        val (s, _) = searched("lane", data)
+        s.toResults()
+        s.onKey(RemoteKey.DOWN, false)
+        assertEquals("Adult Lane", s.state.value.results[s.state.value.result].name)
+        data.hidden = setOf("Adult Lane")
+        s.refresh(); runCurrent()
+        assertEquals(listOf("Lane Seven"), s.state.value.results.map { it.name })
+        assertEquals(SearchArea.FILTERS, s.state.value.area)
+        assertEquals(0, s.state.value.result)
+    }
+
+    @Test fun `a key pressed while the results are read again gives up the old place`() = runTest {
+        val (s, _) = searched("orbit")
+        s.toResults()
+        repeat(3) { s.onKey(RemoteKey.DOWN, false) }
+        s.refresh()
+        // Focus is on the filters meanwhile; the viewer moves on.
+        s.onKey(RemoteKey.RIGHT, false)
+        runCurrent()
+        assertEquals(SearchArea.FILTERS, s.state.value.area)
+        assertEquals(0, s.state.value.result)
+        assertEquals(50, s.state.value.results.size)
+    }
+
+    @Test fun `a film result carries the catalogs length and score to its details`() {
+        val h = SearchHit("item:p:7", CatalogType.FILM, "The Lantern Road", year = "2024", logo = "poster", providerId = "p", itemId = "7", minutes = 112, score = 7.4)
+        val t = h.toTitle()
+        assertEquals(LibraryItem("item:p:7", CatalogType.FILM, "p", "7", "The Lantern Road", poster = "poster", year = 2024, minutes = 112, score = 7.4), t)
+    }
+
     @Test fun `no page is read while new words wait for the pause`() = runTest {
         val (s, d) = searched("orbit")
         s.toResults()

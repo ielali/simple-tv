@@ -120,10 +120,11 @@ shared/                   Kotlin Multiplatform core for Android, iOS and tvOS (A
                           tv/LibraryController (Films and Series: rows of posters, one
                           subscription at a time, paging, focus) and LibraryReader (their rows
                           from the cache database, hidden categories left out),
-                          tv/FilmDetailsController (a film's details: the catalog's facts at once,
-                          the rest as it comes, Play), tv/FilmPlayerController (the film player:
-                          Loading, Paused, No signal, skips) and FilmReader (a film's details and,
-                          at Play only, its address; hidden and adult titles left out),
+                          tv/FilmDetailsController (a film's details: nothing until the TV has
+                          checked it may show the film, then the catalog's facts, the rest as it
+                          comes, Play), tv/FilmPlayerController (the film player: Loading, Paused,
+                          No signal, skips) and FilmReader (a film's details and, at Play only, its
+                          address; hidden and adult titles left out),
                           data/ChannelName (provider tags and quality out of names, as chips).
                           data/db/ is the cache database (ADR-038, Room with the bundled SQLite):
                           TellyDatabase and its tables (schema in shared/schemas/, rebuilt not

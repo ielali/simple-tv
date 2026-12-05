@@ -105,12 +105,15 @@ class FilmPlayerController(
         }
     }
 
-    /** Closes the film; where it stopped, or null when none was open. */
+    /**
+     * Closes the film; where it stopped, or null when none was open. A skip still on its way never
+     * moved the picture, so the place is the one the film reached.
+     */
     fun close(): FilmClosed? {
         val p = _state.value
         stop()
         _state.value = null
-        return p?.let { FilmClosed(it.film, it.shownMs, it.durationMs, ended = false) }
+        return p?.let { FilmClosed(it.film, it.positionMs, it.durationMs, ended = false) }
     }
 
     private fun stop() {
@@ -158,10 +161,12 @@ class FilmPlayerController(
     private fun skip(key: RemoteKey, dir: Int, repeat: Boolean) {
         val p = _state.value ?: return
         if (p.stage != FilmStage.PLAYING && p.stage != FilmStage.PAUSED) return
-        val step = stepFor(key, repeat) ?: return
+        val step = stepFor(key, repeat)
         // Never onto the very end: that would close the film under the viewer.
         val last = if (p.durationMs > 0) (p.durationMs - END_GUARD_MS).coerceAtLeast(0L) else Long.MAX_VALUE
-        val to = (p.shownMs + dir * step).coerceIn(0L, last)
+        // A repeat that takes no step still says the arrow is held: the jump waits for the last of
+        // them. With no skip on its way it starts none.
+        val to = if (step != null) (p.shownMs + dir * step).coerceIn(0L, last) else p.target ?: return
         bannerJob?.cancel(); settleJob?.cancel()
         _state.value = p.copy(target = to, banner = true)
         settleJob = scope.launch {
@@ -173,7 +178,7 @@ class FilmPlayerController(
         }
     }
 
-    /** How far this press skips; null for a repeat that does not act (a remote sends them fast). */
+    /** How far this press skips; null for a repeat that takes no step (a remote sends them fast). */
     private fun stepFor(key: RemoteKey, repeat: Boolean): Long? {
         if (!repeat || key != heldKey) { heldKey = key; repeats = 0; return SKIP_MS }
         repeats++

@@ -12,7 +12,9 @@ import com.ielali.simpletv.tv.FilmReader
 import com.ielali.simpletv.tv.LibraryItem
 import com.ielali.simpletv.tv.playKey
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.ContinuationInterceptor
 
 /**
  * A film's details and address on this TV (M5 slice 2): FilmReader over the cache database, off the
@@ -31,14 +33,20 @@ class FilmCatalog(
     private suspend fun reader() = FilmReader(
         catalogs.store(), providers::find, choices, revealed, hideAdult, meta::country,
         cached = meta::cached,
-        details = { provider, type, id -> meta.details(provider, type, id) },
+        details = { provider, type, id, early -> meta.details(provider, type, id, early) },
     )
 
     override suspend fun shown(film: LibraryItem): Boolean = withContext(Dispatchers.IO) { reader().shown(film) }
 
     override suspend fun held(film: LibraryItem): FilmInfo? = withContext(Dispatchers.IO) { reader().held(film) }
 
-    override suspend fun fetch(film: LibraryItem): FilmInfo? = withContext(Dispatchers.IO) { reader().fetch(film) }
+    override suspend fun fetch(film: LibraryItem, early: suspend (FilmInfo) -> Unit): FilmInfo? {
+        // The provider's details are handed on where the caller runs (the screen's thread), not on this one.
+        val caller = currentCoroutineContext()[ContinuationInterceptor]
+        return withContext(Dispatchers.IO) {
+            reader().fetch(film) { part -> if (caller != null) withContext(caller) { early(part) } else early(part) }
+        }
+    }
 
     override fun adultLocked(): Boolean = hideAdult() && !revealed()
 

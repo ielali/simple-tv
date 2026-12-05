@@ -258,14 +258,50 @@ class FilmPlayerControllerTest {
         assertFalse(r.c.paused)
     }
 
-    @Test fun `BACK while a skip is on its way reports where it was going`() = runTest {
+    @Test fun `BACK while a skip is on its way reports where the film was`() = runTest {
         val r = playing(at = 60_000L)
         r.c.onKey(RemoteKey.RIGHT)
+        assertEquals(70_000L, r.s.shownMs)
         val closed = r.c.onKey(RemoteKey.BACK).closed
-        assertEquals(70_000L, closed?.positionMs)
+        // The picture never jumped: the place is the one the film reached, not the one on the banner.
+        assertEquals(60_000L, closed?.positionMs)
         advanceTimeBy(FilmPlayerController.SKIP_SETTLE_MS + 1)
         // Closed: the engine is not asked to move for a film that is gone.
         assertTrue(r.seeks.isEmpty())
+    }
+
+    @Test fun `a held arrow jumps half a second after its last repeat`() = runTest {
+        val r = playing(at = 0L)
+        r.c.onKey(RemoteKey.RIGHT)
+        // A slow remote, held for six seconds: a repeat every 150 ms, so a step only every 600 ms,
+        // longer than the picture waits. The repeats between two steps still say the arrow is down.
+        repeat(40) {
+            advanceTimeBy(150)
+            r.c.onKey(RemoteKey.RIGHT, repeat = true)
+            assertTrue(r.seeks.isEmpty())
+        }
+        // Ten steps in all: five of ten seconds, five of thirty, after the first press.
+        val to = 10_000L + 5 * 10_000L + 5 * 30_000L
+        // Let go two repeats after the last step: the wait counts from the last of those.
+        repeat(2) { advanceTimeBy(150); r.c.onKey(RemoteKey.RIGHT, repeat = true) }
+        assertEquals(to, r.s.target)
+        advanceTimeBy(FilmPlayerController.SKIP_SETTLE_MS - 1)
+        assertTrue(r.seeks.isEmpty())
+        advanceTimeBy(2)
+        assertEquals(listOf(to), r.seeks)
+        assertNull(r.s.target)
+    }
+
+    @Test fun `a repeat with no skip on its way starts none`() = runTest {
+        val r = playing(at = 0L)
+        r.c.onKey(RemoteKey.RIGHT)
+        advanceTimeBy(FilmPlayerController.SKIP_SETTLE_MS + 1)
+        assertEquals(listOf(10_000L), r.seeks)
+        // Still held, between two steps: nothing is on its way, and nothing jumps.
+        r.c.onKey(RemoteKey.RIGHT, repeat = true)
+        advanceTimeBy(FilmPlayerController.SKIP_SETTLE_MS + 1)
+        assertEquals(listOf(10_000L), r.seeks)
+        assertNull(r.s.target)
     }
 
     @Test fun `a held BACK does not close`() = runTest {

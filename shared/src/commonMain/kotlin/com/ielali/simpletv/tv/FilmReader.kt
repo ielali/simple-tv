@@ -27,8 +27,13 @@ class FilmSource(val url: String, val headers: Map<String, String>) {
  * hidden category is neither shown nor played until the PIN shows hidden categories (F4), and a
  * title TMDB marks adult is not played while "never play adult titles" is on (plan Q8).
  *
+ * A provider may list one film in several categories: the film is the TV's to show when any of its
+ * listings is in a category it shows, and that listing is the one read and played. Its details are
+ * read without its address, which only Play reads.
+ *
  * [cached] is what the TV already holds about a title, [details] the call that asks the provider and
- * TMDB (MetadataService: one call per title, kept 30 days).
+ * TMDB (MetadataService: one call per title, kept 30 days); its last argument hears the provider's
+ * own details while TMDB is still to answer.
  */
 class FilmReader(
     private val store: CatalogStore,
@@ -39,25 +44,28 @@ class FilmReader(
     /** The household's rating country (RatingRules.country). */
     private val country: () -> String = { "US" },
     private val cached: (provider: String, type: CatalogType, id: String) -> FilmMeta? = { _, _, _ -> null },
-    private val details: suspend (provider: String, type: CatalogType, id: String) -> FilmMeta? = { _, _, _ -> null },
+    private val details: suspend (provider: String, type: CatalogType, id: String, early: suspend (FilmMeta) -> Unit) -> FilmMeta? =
+        { _, _, _, _ -> null },
 ) : FilmDetailsData {
 
-    /** The film as the catalog has it now, with its address; null when the TV may not show it. */
-    private suspend fun item(film: LibraryItem): CatalogItem? {
+    /** Whether the TV hides category [group] of [provider] now (F4): never once the PIN has shown hidden ones. */
+    private fun concealed(provider: String, group: String): Boolean =
+        !revealed() && CategoryVisibility.hidden(choices(), provider, CatalogType.FILM, group)
+
+    /** The film as the catalog lists it now, in a category the TV shows, without its address; null when the TV may not show it. */
+    private suspend fun listing(film: LibraryItem): CatalogItem? {
         if (provider(film.providerId) == null) return null
-        val item = store.item(film.providerId, CatalogType.FILM, film.itemId) ?: return null
-        if (!revealed() && CategoryVisibility.hidden(choices(), film.providerId, CatalogType.FILM, item.group.orEmpty())) return null
-        return item
+        return store.listings(film.providerId, CatalogType.FILM, film.itemId).firstOrNull { !concealed(film.providerId, it.group.orEmpty()) }
     }
 
-    override suspend fun shown(film: LibraryItem): Boolean = item(film) != null
+    override suspend fun shown(film: LibraryItem): Boolean = listing(film) != null
 
     override suspend fun held(film: LibraryItem): FilmInfo? =
-        item(film)?.let { info(it, cached(film.providerId, CatalogType.FILM, film.itemId)) }
+        listing(film)?.let { info(it, cached(film.providerId, CatalogType.FILM, film.itemId)) }
 
-    override suspend fun fetch(film: LibraryItem): FilmInfo? {
-        val item = item(film) ?: return null
-        return details(film.providerId, CatalogType.FILM, film.itemId)?.let { info(item, it) }
+    override suspend fun fetch(film: LibraryItem, early: suspend (FilmInfo) -> Unit): FilmInfo? {
+        val item = listing(film) ?: return null
+        return details(film.providerId, CatalogType.FILM, film.itemId) { part -> early(info(item, part)) }?.let { info(item, it) }
     }
 
     override fun adultLocked(): Boolean = hideAdult() && !revealed()
@@ -68,7 +76,8 @@ class FilmReader(
      */
     suspend fun source(film: LibraryItem): FilmSource? {
         val from = provider(film.providerId) ?: return null
-        val item = item(film) ?: return null
+        // The same listing the details showed, now with its address.
+        val item = store.playableListings(from.id, CatalogType.FILM, film.itemId).firstOrNull { !concealed(from.id, it.group.orEmpty()) } ?: return null
         if (adultLocked() && cached(from.id, CatalogType.FILM, item.id)?.adult == true) return null
         val url = item.url?.takeIf { it.isNotBlank() } ?: when (from.kind) {
             ProviderKind.XTREAM -> XtreamApi.movieUrl(from.url, from.username.orEmpty(), from.password.orEmpty(), item.id, item.ext.orEmpty())
