@@ -60,7 +60,19 @@ data class AppSettings(
     val mode: TvMode = TvMode.SIMPLE,
     /** Categories the page showed or hid on the TV, beyond the adult-name rule (M4, F4). */
     val categoryChoices: CategoryChoices = CategoryChoices(),
+    /**
+     * Subtitles for Full mode's films and series (M5, plan Q6): null off, "any", or a language code.
+     * One choice for the household, made on the TV while one plays or on the page. Film channels
+     * keep their own (PlaylistSpec).
+     */
+    val filmSubtitles: String? = null,
+    /** The soundtrack's language for Full mode's films and series; null plays each as it comes. */
+    val filmAudio: String? = null,
 ) {
+    /** What Full mode's films and series ask the player for. */
+    val filmTracks: com.ielali.simpletv.player.TrackPicker.Wish
+        get() = com.ielali.simpletv.player.TrackPicker.Wish(filmSubtitles, filmAudio)
+
     companion object {
         /** The preview player's default length, in minutes of picture (PreviewSessions.DEFAULT_MINUTES). */
         const val DEFAULT_PREVIEW_MINUTES = 15

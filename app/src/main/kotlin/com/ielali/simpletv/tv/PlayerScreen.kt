@@ -260,7 +260,7 @@ private fun VideoSurface(vm: TvViewModel, modifier: Modifier) {
  * sizes and colours are ignored (some films ship tiny or coloured subtitles).
  */
 @UnstableApi
-private fun styleSubtitles(view: SubtitleView, ctx: android.content.Context) {
+internal fun styleSubtitles(view: SubtitleView, ctx: android.content.Context) {
     view.setApplyEmbeddedStyles(false)
     view.setApplyEmbeddedFontSizes(false)
     val captions = ctx.getSystemService(android.view.accessibility.CaptioningManager::class.java)

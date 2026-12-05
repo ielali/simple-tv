@@ -40,13 +40,16 @@ import com.ielali.simpletv.tv.LibraryItem
  * of the film (after a skip, or a slow provider).
  */
 @Composable
-fun FilmPlayerView(p: FilmPlayer, stalled: Boolean, video: @Composable () -> Unit) {
+fun FilmPlayerView(p: FilmPlayer, stalled: Boolean, tapTrack: (Int) -> Unit = {}, video: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (p.stage != FilmStage.UNAVAILABLE) video()
         when (p.stage) {
             FilmStage.LOADING -> Loading(p)
             FilmStage.PLAYING, FilmStage.PAUSED -> {
-                if (p.banner) Banner { Playing(p, stalled) }
+                // Subtitles and soundtrack (plan Q6): the panel stands in for the banner.
+                val panel = p.tracks
+                if (panel != null) TrackPanelView(panel, tapTrack)
+                else if (p.banner) Banner { Playing(p, stalled) }
                 // A small spinner over the frozen frame, as Simple mode shows one, on a solid tile.
                 else if (stalled) Box(
                     Modifier.align(Alignment.TopEnd).padding(top = TellyDimens.SafeSideV, end = TellyDimens.SafeSideH)
@@ -158,6 +161,7 @@ private fun Playing(p: FilmPlayer, stalled: Boolean) {
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             KeyHint(stringResource(R.string.hint_ok), stringResource(if (paused) R.string.hint_carry_on else R.string.hint_pause))
             KeyHint(stringResource(R.string.hint_left_right), stringResource(R.string.hint_skip))
+            KeyHint(stringResource(R.string.hint_menu), stringResource(R.string.hint_subtitles))
             KeyHint(stringResource(R.string.hint_back), backTo(p))
         }
     }

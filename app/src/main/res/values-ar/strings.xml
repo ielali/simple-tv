@@ -258,5 +258,12 @@
     <string name="hint_carry_on">متابعة</string>
     <string name="hint_left_right">يسار يمين</string>
     <string name="hint_skip">تخطي</string>
+    <string name="hint_subtitles">الترجمة</string>
+    <string name="tracks_title">الترجمة والصوت</string>
+    <string name="tracks_subtitles">الترجمة</string>
+    <string name="tracks_soundtrack">الصوت</string>
+    <string name="tracks_off">إيقاف</string>
+    <string name="tracks_on">أي لغة</string>
+    <string name="tracks_one_sound">يُعرض الصوت كما هو.</string>
     <string name="hint_details">التفاصيل</string>
 </resources>

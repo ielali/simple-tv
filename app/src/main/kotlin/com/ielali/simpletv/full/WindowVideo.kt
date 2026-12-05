@@ -9,11 +9,16 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.ielali.simpletv.tv.styleSubtitles
 
-/** The player's picture for Full mode's video window: no controls, no subtitles, letterboxed on black. */
+/**
+ * The player's picture for Full mode: no controls, letterboxed on black. [subtitles]: films, episodes
+ * and film channels full screen show them, at Simple mode's sofa size (ADR-017); live channels and
+ * Live TV's small window never do.
+ */
 @UnstableApi
 @Composable
-fun WindowVideo(player: Player) {
+fun WindowVideo(player: Player, subtitles: Boolean = false) {
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { ctx ->
@@ -22,7 +27,7 @@ fun WindowVideo(player: Player) {
                 useController = false
                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                 setShutterBackgroundColor(android.graphics.Color.BLACK)
-                subtitleView?.visibility = android.view.View.GONE
+                subtitleView?.let { if (subtitles) styleSubtitles(it, ctx) else it.visibility = android.view.View.GONE }
                 layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             }
         },

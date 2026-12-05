@@ -9,6 +9,7 @@ import com.ielali.simpletv.config.NetworkAddress
 import com.ielali.simpletv.data.Channel
 import com.ielali.simpletv.data.ChannelList
 import com.ielali.simpletv.data.NowNext
+import com.ielali.simpletv.data.SettingsMerge
 import com.ielali.simpletv.data.QueuePlayback
 import com.ielali.simpletv.data.SourceType
 import com.ielali.simpletv.data.playsOnSimpleTv
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -219,11 +221,19 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
                 preview(ch)
             }
         }
-        // Tell the config page what subtitles and soundtracks the film on screen has.
+        // Tell the config page what subtitles and soundtracks the film on screen has, under what the
+        // engine plays: a film channel's id, or a Full-mode film's play key, which no channel has.
         viewModelScope.launch {
             engine.tracks.collect { r ->
-                val id = controller.current.value?.id
+                val id = engine.playingId
                 simpleTv.nowTracks.value = if (r != null && id != null) id to r else null
+            }
+        }
+        // The household's subtitles and soundtrack changed (Full mode's panel, or the page): the film
+        // or episode playing in Full mode takes them at once. Film channels keep their own (plan Q6).
+        viewModelScope.launch {
+            simpleTv.settings.settings.map { it.filmTracks }.distinctUntilChanged().drop(1).collect { wish ->
+                if (!simpleMode() && fullFilmId != null && engine.playingId == fullFilmId) engine.retrack(wish)
             }
         }
         // Moves asked for on the config page (next, back to the start, pause, a chosen item).
@@ -392,8 +402,9 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             previewedId = null
             playing.value = ch.id
             filmSession = session
+            fullFilmId = ch.id
             fullRevealed = revealed
-            engine.play(ch, ch.url, ch.headers, startMs, live = false)
+            engine.play(ch, ch.url, ch.headers, startMs, live = false, tracks = simpleTv.settings.current().filmTracks)
             _fullPlaying.value = ch.id
         }
     }
@@ -522,6 +533,32 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Which opening of a film Full mode's engine is on (see [fullPlayFilm]). */
     private var filmSession: Int? = null
+
+    /** The film or episode Full mode last put on the engine; it is still there while engine.playingId is this. */
+    private var fullFilmId: String? = null
+
+    /**
+     * The viewer chose subtitles or a soundtrack in the film player's panel (plan Q6): the household's
+     * choice for every film and series, kept in settings.json; the collector above applies it.
+     */
+    fun fullChooseTrack(kind: TrackKind, language: String?) {
+        viewModelScope.launch {
+            try {
+                simpleTv.settings.update { s ->
+                    SettingsMerge.sanitize(if (kind == TrackKind.SUBTITLES) s.copy(filmSubtitles = language) else s.copy(filmAudio = language))
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // settings.json could not be written (a full disk): the film playing still takes the
+                // choice, which lasts until it closes, and playback never stops for it (A2).
+                android.util.Log.w("SimpleTvPlayback", "film tracks not saved: ${e.javaClass.simpleName}")
+                val now = simpleTv.settings.current()
+                val wish = if (kind == TrackKind.SUBTITLES) now.filmTracks.copy(subtitles = language) else now.filmTracks.copy(audio = language)
+                if (!simpleMode() && fullFilmId != null && engine.playingId == fullFilmId) engine.retrack(wish)
+            }
+        }
+    }
 
     /** The film player's pause and carry on. A paused film stays paused when the TV comes back from standby. */
     fun fullPause(pause: Boolean) {

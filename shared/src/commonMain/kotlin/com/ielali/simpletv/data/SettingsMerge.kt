@@ -1,6 +1,7 @@
 package com.ielali.simpletv.data
 
 import com.ielali.simpletv.guard.ButtonRoles
+import com.ielali.simpletv.player.TrackPicker
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -40,6 +41,8 @@ object SettingsMerge {
         ratingCountry = settings.ratingCountry.trim().uppercase().takeIf { it.length == 2 && it.all(Char::isLetter) }.orEmpty(),
         previewMinutes = settings.previewMinutes.coerceIn(0, AppSettings.MAX_PREVIEW_MINUTES),
         categoryChoices = CategoryVisibility.sanitize(settings.categoryChoices),
+        filmSubtitles = TrackPicker.cleanWish(settings.filmSubtitles, allowAny = true),
+        filmAudio = TrackPicker.cleanWish(settings.filmAudio, allowAny = false),
     )
 
     private val OWN_ROUTES = setOf("mode", "categoryChoices")

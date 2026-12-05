@@ -1,6 +1,8 @@
 package com.ielali.simpletv.tv
 
 import com.ielali.simpletv.player.PlaybackState
+import com.ielali.simpletv.player.TrackPicker
+import com.ielali.simpletv.tv.TrackPanel.Companion.with
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -45,6 +47,8 @@ data class FilmPlayer(
     val next: LibraryItem? = null,
     val nextFromMs: Long = 0L,
     val countdown: Int = 0,
+    /** The subtitles and soundtrack panel, open over the picture (plan Q6); it stands in for the banner. */
+    val tracks: TrackPanel? = null,
 ) {
     /** The time the banner shows: where a skip is heading, else where the film is. */
     val shownMs: Long get() = target ?: positionMs
@@ -69,6 +73,9 @@ data class FilmPlayerResult(val handled: Boolean, val closed: FilmClosed? = null
  * - Loading turns into No signal after [noSignalMs]; the engine keeps retrying, and the picture
  *   coming back clears it.
  * - Number keys are the shell's: it closes the film and tunes My channels (F3).
+ * - MENU, or a long OK (the shell's [openTracks], ADR-039), opens the subtitles and soundtrack panel
+ *   over the picture (plan Q6): UP and DOWN move, OK chooses and the panel stays for the other
+ *   choice, BACK or MENU closes it. The pause keys still pause under it.
  */
 class FilmPlayerController(
     private val scope: CoroutineScope,
@@ -110,6 +117,15 @@ class FilmPlayerController(
      * second may be up to half a second old: a film paused or closed at 30 s must keep its place.
      */
     var reading: (key: String) -> Pair<Long, Long>? = { null }
+
+    /**
+     * The viewer chose subtitles ([TrackKind.SUBTITLES]: null off, [TrackPicker.ANY], or a language)
+     * or a soundtrack in the panel: the household's choice for every film and series (plan Q6).
+     */
+    var chooseTrack: (TrackKind, String?) -> Unit = { _, _ -> }
+
+    /** What the film playing carries, as the engine last said; null until it knows. */
+    private var report: TrackPicker.Report? = null
 
     /** The viewer paused the film: coming back from standby does not start it again. */
     var paused = false
@@ -188,6 +204,7 @@ class FilmPlayerController(
         paused = false
         heldKey = null
         repeats = 0
+        report = null
     }
 
     fun onKey(key: RemoteKey?, repeat: Boolean = false): FilmPlayerResult {
@@ -195,6 +212,7 @@ class FilmPlayerController(
         // Volume, mute and power have no name here and reach the TV (A1).
         if (key == null) return NOT_HANDLED
         if (p.stage == FilmStage.NEXT) return onNextKey(p, key, repeat)
+        if (p.tracks != null) return onPanelKey(p, p.tracks, key, repeat)
         return when (key) {
             RemoteKey.HOME, RemoteKey.TV -> NOT_HANDLED
             in RemoteKey.DIGITS -> NOT_HANDLED
@@ -205,9 +223,68 @@ class FilmPlayerController(
             RemoteKey.LEFT, RemoteKey.REWIND -> { skip(key, -1, repeat); HANDLED }
             RemoteKey.UP, RemoteKey.DOWN, RemoteKey.INFO -> { if (!repeat && p.stage == FilmStage.PLAYING) showBanner(); HANDLED }
             RemoteKey.BACK, RemoteKey.ESCAPE -> if (repeat) HANDLED else FilmPlayerResult(true, closed = close())
-            // Kept, so they do nothing else: the subtitles panel (slice 5).
+            RemoteKey.MENU -> { if (!repeat) openTracks(); HANDLED }
             else -> HANDLED
         }
+    }
+
+    /**
+     * Opens the subtitles and soundtrack panel over the picture: playing or paused only. True when it
+     * is open; a long OK on the panel itself does nothing more.
+     */
+    fun openTracks(): Boolean {
+        val p = _state.value ?: return false
+        if (p.tracks != null) return true
+        if (p.stage != FilmStage.PLAYING && p.stage != FilmStage.PAUSED) return false
+        bannerJob?.cancel()
+        _state.value = p.copy(tracks = TrackPanel.of(report), banner = false)
+        return true
+    }
+
+    private fun closeTracks(p: FilmPlayer) {
+        // Paused, the banner says so again; playing, the picture is left clear.
+        _state.value = p.copy(tracks = null, banner = p.stage == FilmStage.PAUSED)
+    }
+
+    private fun onPanelKey(p: FilmPlayer, panel: TrackPanel, key: RemoteKey, repeat: Boolean): FilmPlayerResult = when (key) {
+        RemoteKey.HOME, RemoteKey.TV -> NOT_HANDLED
+        in RemoteKey.DIGITS -> NOT_HANDLED
+        RemoteKey.UP, RemoteKey.DOWN -> {
+            val to = (panel.focus + if (key == RemoteKey.DOWN) 1 else -1).coerceIn(0, panel.rows.lastIndex)
+            _state.value = p.copy(tracks = panel.copy(focus = to))
+            HANDLED
+        }
+        RemoteKey.OK -> {
+            if (!repeat) panel.rows.getOrNull(panel.focus)?.let { row ->
+                // Marked at once; what the engine then shows comes back through onTracks.
+                val rows = panel.rows.map { if (it.kind == row.kind) it.copy(chosen = it == row) else it }
+                _state.value = p.copy(tracks = panel.copy(rows = rows))
+                chooseTrack(row.kind, row.language)
+            }
+            HANDLED
+        }
+        RemoteKey.BACK, RemoteKey.ESCAPE, RemoteKey.MENU -> { if (!repeat) closeTracks(p); HANDLED }
+        RemoteKey.PLAY_PAUSE -> { if (!repeat) setPaused(!paused); HANDLED }
+        RemoteKey.PLAY -> { if (!repeat) setPaused(false); HANDLED }
+        RemoteKey.PAUSE -> { if (!repeat) setPaused(true); HANDLED }
+        else -> HANDLED
+    }
+
+    /** A touch on the panel's [i]-th line: focus and choose it, as OK would. */
+    fun tapTrack(i: Int) {
+        val p = _state.value ?: return
+        val panel = p.tracks ?: return
+        if (i !in panel.rows.indices) return
+        _state.value = p.copy(tracks = panel.copy(focus = i))
+        onPanelKey(_state.value!!, panel.copy(focus = i), RemoteKey.OK, repeat = false)
+    }
+
+    /** The subtitles and soundtracks the film under [key] carries, and which play (the engine's report). */
+    fun onTracks(key: String?, tracks: TrackPicker.Report?) {
+        val p = _state.value ?: return
+        if (key != p.film.playKey) return
+        report = tracks
+        p.tracks?.let { _state.value = p.copy(tracks = it.with(tracks)) }
     }
 
     /** "Next: S2 E4" (Q5): OK plays it now, BACK returns to the series, numbers are the shell's. */
@@ -301,7 +378,7 @@ class FilmPlayerController(
             // Before the picture or after it (A2): No signal while the engine retries from this place.
             PlaybackState.ERROR -> if (p.stage != FilmStage.NO_SIGNAL) {
                 stageJob?.cancel(); bannerJob?.cancel()
-                _state.value = p.copy(stage = FilmStage.NO_SIGNAL, banner = false)
+                _state.value = p.copy(stage = FilmStage.NO_SIGNAL, banner = false, tracks = null)
             }
             PlaybackState.TUNING, PlaybackState.IDLE -> Unit
         }
@@ -330,7 +407,7 @@ class FilmPlayerController(
         } else {
             val seconds = ((nextMs + 999) / 1000).toInt().coerceAtLeast(1)
             _state.value = p.copy(
-                stage = FilmStage.NEXT, banner = false, target = null, positionMs = length,
+                stage = FilmStage.NEXT, banner = false, target = null, positionMs = length, tracks = null,
                 next = up.first, nextFromMs = up.second, countdown = seconds,
             )
             if (away) _state.update { it?.copy(countdown = 0) } else countDown(seconds)
@@ -362,7 +439,7 @@ class FilmPlayerController(
         if (key != p.film.playKey) return
         stageJob?.cancel(); bannerJob?.cancel(); settleJob?.cancel()
         paused = false
-        _state.value = p.copy(stage = FilmStage.UNAVAILABLE, banner = false, target = null)
+        _state.value = p.copy(stage = FilmStage.UNAVAILABLE, banner = false, target = null, tracks = null)
     }
 
     private fun showBanner() {
