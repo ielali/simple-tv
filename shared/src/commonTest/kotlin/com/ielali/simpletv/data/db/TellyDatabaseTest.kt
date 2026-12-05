@@ -193,4 +193,20 @@ class TellyDatabaseTest {
         assertEquals("P0", guide.now("xt|1", 10)?.title)
         assertEquals(1, guide.programmeCount())
     }
+
+    @Test
+    fun `a refresh that keeps a kind replaces the others and leaves its rows as they were`() = runTest {
+        val live = CatalogItem(id = "1", name = "News 24", type = CatalogType.LIVE, group = "News", url = "http://h/live/1.ts")
+        val show = CatalogItem(id = "9", name = "Old show", type = CatalogType.SERIES, group = "Drama")
+        catalog.replace(cat("p1", listOf(live, film("1", "Zorro", group = "Adults 18+"), film("2", "Heidi", group = "Family"), show)))
+
+        val fresh = live.copy(name = "News 24 HD")
+        catalog.replace(cat("p1", listOf(fresh)).copy(keep = setOf(CatalogType.FILM)))
+
+        assertEquals(listOf("Zorro", "Heidi"), catalog.page("p1", CatalogType.FILM, null, "", 0, 10).map { it.name })
+        assertEquals("Adults 18+", catalog.item("p1", CatalogType.FILM, "1")?.group, "the last good names stay")
+        assertEquals("http://h/1.mp4", catalog.item("p1", CatalogType.FILM, "1")?.url, "with their addresses")
+        assertEquals("News 24 HD", catalog.item("p1", CatalogType.LIVE, "1")?.name)
+        assertNull(catalog.item("p1", CatalogType.SERIES, "9"), "series not kept were replaced (by none)")
+    }
 }

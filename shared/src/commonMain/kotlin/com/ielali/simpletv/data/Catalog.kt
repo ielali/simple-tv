@@ -49,6 +49,12 @@ data class Catalog(
     val items: List<CatalogItem> = emptyList(),
     /** An M3U playlist's own XMLTV guide link (`x-tvg-url` / `url-tvg`), when it names one. */
     val guideUrl: String? = null,
+    /**
+     * Kinds this refresh did not load because their category list could not be read: the ones saved
+     * last time stay, under their last good names (M5 slice 6, F4). Never written to a file.
+     */
+    @kotlinx.serialization.Transient
+    val keep: Set<CatalogType> = emptySet(),
 ) {
     fun of(type: CatalogType): List<CatalogItem> = items.filter { it.type == type }
 }
@@ -77,7 +83,8 @@ data class CatalogStatus(
     val counts: Map<CatalogType, Int> = emptyMap(),
     val history: List<RefreshRun> = emptyList(),
 ) {
-    fun record(run: RefreshRun, catalog: Catalog?, account: XtreamApi.Account?): CatalogStatus = copy(
+    /** [kept]: how many titles of each kind in [Catalog.keep] the TV now holds (else the last count stays). */
+    fun record(run: RefreshRun, catalog: Catalog?, account: XtreamApi.Account?, kept: Map<CatalogType, Int> = emptyMap()): CatalogStatus = copy(
         lastRefresh = run.at,
         lastGood = if (run.ok) run.at else lastGood,
         ok = run.ok,
@@ -86,7 +93,9 @@ data class CatalogStatus(
         error = if (run.ok) null else run.message,
         expiresAt = account?.expiresAt ?: expiresAt,
         maxConnections = account?.maxConnections ?: maxConnections,
-        counts = catalog?.let { c -> CatalogType.entries.associateWith { t -> c.items.count { it.type == t } } } ?: counts,
+        counts = catalog?.let { c ->
+            CatalogType.entries.associateWith { t -> if (t in c.keep) kept[t] ?: counts[t] ?: 0 else c.items.count { it.type == t } }
+        } ?: counts,
         history = (listOf(run) + history).take(MAX_HISTORY),
     )
 

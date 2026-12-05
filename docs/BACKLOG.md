@@ -171,13 +171,6 @@ Screens follow the design handover in `docs/design/full-mode-handover` (ADR-036)
 lists each screen's board, landing focus and component. The milestone that builds a screen settles
 the handover's open questions for it (section 8) and records them in ADR-036.
 
-22. **M5 Films and Series (#8).** Poster rows by category, a details screen (TMDB when a key is set), play
-    and resume, episodes by season. Reuse the film channels' subtitle and soundtrack choices.
-    Before M5 goes to `main`: when a provider's film or series category list cannot be fetched while
-    its titles can, the loader saves them under made-up names ("Category 9"), so a category the TV
-    hides by its name (F4) shows on the TV, in Search and on the page until the next good refresh.
-    Keep the last good names for the ids, or keep the saved titles of that kind when its categories
-    fail; check Live TV's path too (found in the M5 slice 1 review; older than M5).
 23. **M6 Guide grid (#9).** Times across, channels down, opening on My channels with a category switcher;
     OK on a programme on now tunes the channel.
 24. **M7 First run, typing on the TV, Settings (#10).** First run: language, a subscription, My channels
@@ -384,6 +377,16 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 - Remotes without MENU, found on the Kogan (ADR-039): holding OK for 4 s opens the leave-PIN band
   (MENU too, now 4 s); in Full mode a long OK press opens a channel's options; the page's Remote
   buttons card can make a spare button Menu, in both modes.
+- M5 Films and Series (#8, ADR-036, ADR-037, ADR-038): Films and Series tabs with a hero and poster
+  rows by category, one subscription at a time, hidden categories left out (#54); a film's details
+  (the catalog's facts at once, the provider's and TMDB's as they come) and a full-screen film player
+  with skips that grow while held (#55); resume and Continue watching, kept in `watch_progress.json`
+  and in the backup (#56); series by season with each episode's mark and the next one after a
+  countdown (#57); My channels' film and series channels full screen in Full mode, sharing Simple
+  mode's place (#58); a household subtitles and soundtrack choice from the film player's panel and
+  the page (#59); a category list the provider fails to send no longer brings titles back under
+  made-up names (slice 6). Checked on a Google TV emulator (Android 14) in English and Arabic; the
+  Kogan check is in #20.
 - M4 My channels on the TV, Search, parental hiding (#7, ADR-036, ADR-038): MENU on a channel to
   add, move or remove it in My channels, the hero's Watch and Add, YouTube links added as YouTube
   (#46); adult categories hidden by one name rule for the TV and the page, which can show or hide

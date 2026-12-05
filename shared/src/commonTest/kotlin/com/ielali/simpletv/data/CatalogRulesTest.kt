@@ -208,4 +208,20 @@ class CatalogRulesTest {
         assertEquals("2001", items[1].year)
         assertNull(items[0].group)
     }
+
+    @Test
+    fun `a kind kept from last time keeps its count`() {
+        val old = CatalogStatus(counts = mapOf(CatalogType.LIVE to 1, CatalogType.FILM to 70_000, CatalogType.SERIES to 3))
+        val c = Catalog("p", 1, "s", listOf(CatalogItem(id = "1", name = "a", type = CatalogType.LIVE), CatalogItem(id = "2", name = "b", type = CatalogType.LIVE)), keep = setOf(CatalogType.FILM))
+        val counts = old.record(RefreshRun(2, true), c, null).counts
+        assertEquals(mapOf(CatalogType.LIVE to 2, CatalogType.FILM to 70_000, CatalogType.SERIES to 0), counts)
+    }
+
+    @Test
+    fun `a kept kind takes the count the TV holds over the last one`() {
+        // A refresh cut short after the database saved 12 films but before the status was written.
+        val old = CatalogStatus(counts = mapOf(CatalogType.FILM to 10))
+        val c = Catalog("p", 1, "s", emptyList(), keep = setOf(CatalogType.FILM))
+        assertEquals(12, old.record(RefreshRun(2, true), c, null, kept = mapOf(CatalogType.FILM to 12)).counts[CatalogType.FILM])
+    }
 }

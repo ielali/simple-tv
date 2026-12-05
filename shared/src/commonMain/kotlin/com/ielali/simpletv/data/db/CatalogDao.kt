@@ -18,13 +18,22 @@ abstract class CatalogDao {
 
     /**
      * Puts [catalog] in place of everything its provider's catalog held, in one transaction, keeping
-     * the items' order. Should anything fail, the previous catalog stays whole.
+     * the items' order. Should anything fail, the previous catalog stays whole. The kinds in
+     * [Catalog.keep] were not loaded this time (their categories could not be read): their rows stay
+     * as they were, with their names and order (M5 slice 6, F4).
      */
     @Transaction
     open suspend fun replace(catalog: Catalog) {
         val provider = catalog.providerId
-        deleteItems(provider)
-        deleteSources(provider)
+        if (catalog.keep.isEmpty()) {
+            deleteItems(provider)
+            deleteSources(provider)
+        } else {
+            for (type in CatalogType.entries) if (type !in catalog.keep) {
+                deleteItemsOf(provider, type)
+                deleteSourcesOf(provider, type)
+            }
+        }
         putInfo(CatalogInfoRow(provider, catalog.loadedAt, catalog.source, catalog.guideUrl))
         insertItems(catalog.items.mapIndexed { i, item -> CatalogRows.row(provider, i, item) })
         insertSources(catalog.items.mapIndexed { i, item -> CatalogRows.source(provider, i, item) })
@@ -214,6 +223,12 @@ abstract class CatalogDao {
 
     @Query("DELETE FROM item_source WHERE provider = :provider")
     protected abstract suspend fun deleteSources(provider: String)
+
+    @Query("DELETE FROM catalog_item WHERE provider = :provider AND type = :type")
+    protected abstract suspend fun deleteItemsOf(provider: String, type: CatalogType)
+
+    @Query("DELETE FROM item_source WHERE provider = :provider AND type = :type")
+    protected abstract suspend fun deleteSourcesOf(provider: String, type: CatalogType)
 
     @Query("DELETE FROM episode WHERE provider = :provider")
     protected abstract suspend fun deleteEpisodes(provider: String)
