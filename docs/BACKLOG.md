@@ -143,6 +143,13 @@ Ordered. Take items from the top. Each item should be one PR. Mark done with the
     Needs Robolectric as a test dependency (its own commit) and a small synthetic MPEG-TS segment in
     test resources (not a recording of a real channel); adds about half a minute to the unit tests.
 
+18. **The logo index is read on the main thread.** Seen on the Kogan on 2026-12-05 with a debug
+    build: Android's "isn't responding" a few seconds after a start, the main thread in
+    `LogoService.assignAll` decoding `logos/index.json` (iptv-org's index) after the lineup or the
+    guide changed. A release build decodes faster but on the same thread, and in Simple mode that
+    dialog is a menu the viewer must never meet (S1). Read the index and run `assignAll` off the main
+    thread. Simple-mode code: the fix goes to `main`.
+
 - **Check the page by name (ADR-032).** Open `http://telly.local:8080` from an iPhone, an Android phone
   and a Windows laptop; with the TV in standby for an hour; after the router restarts; and watch one
   refused trailer there.
@@ -166,6 +173,11 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 22. **M5 Films and Series (#8).** Poster rows by category, a details screen (TMDB when a key is set), play
     and resume, episodes by season. Reuse the film channels' subtitle and soundtrack choices.
+    Before M5 goes to `main`: when a provider's film or series category list cannot be fetched while
+    its titles can, the loader saves them under made-up names ("Category 9"), so a category the TV
+    hides by its name (F4) shows on the TV, in Search and on the page until the next good refresh.
+    Keep the last good names for the ids, or keep the saved titles of that kind when its categories
+    fail; check Live TV's path too (found in the M5 slice 1 review; older than M5).
 23. **M6 Guide grid (#9).** Times across, channels down, opening on My channels with a category switcher;
     OK on a programme on now tunes the channel.
 24. **M7 First run, typing on the TV, Settings (#10).** First run: language, a subscription, My channels
@@ -183,6 +195,30 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Later
 
+- Categories in the provider's own order: Live TV, Films and Series list categories by where each
+  one's first title sits in the catalog, not by the panel's category list. Keeping the panel's order
+  means storing it with the catalog (a table and a schema version) for all three kinds (found in the
+  M5 slice 1 review).
+- A subscription whose film or series list could not be downloaded is saved with none, and looks
+  the same as one that has none: the films the TV had are gone until the next good refresh, and
+  Films and Series say there is nothing to show. Keep the last good list of a kind that fails, record
+  which kinds failed in the catalog's status and say so on the TV and the page (found in the M5
+  slice 1 review; "films or series failing never fails the refresh" is older than M5).
+- Films and Series: when another subscription's catalog lands, the posters on screen turn into
+  empty places for about a second while their pages are read again (seen on the Kogan with a
+  70,000-film subscription). Nothing about the subscription on screen has changed, so its loaded
+  pages could be kept.
+- Names Telly makes up when a provider gives none ("Film 42", "Category 9") are stored in English,
+  so an Arabic TV shows them in English: in film channels, on the page and in Full mode alike. Keep
+  the name empty and say it where it is drawn (found in the M5 slice 1 review).
+- Live TV's category screen keeps what it shows until the new list is read when hidden categories
+  hide again (the PIN's session ends, the page hides one), so a hidden category's channels can stay
+  on screen for a moment. Films, Series and Search clear at once; Live TV should too (found in the
+  M5 slice 1 review).
+- A title's kept details are read from one file per subscription that the TV holds whole in memory
+  (MetadataService, used by the page's lists, film channels and now Films and Series). Move them
+  into the cache database so a large subscription's details are read a title at a time (found in the
+  M5 slice 1 review).
 - Waking straight into YouTube in the play build: without the guard's service Android may hold
   back Telly's screen-on broadcast and block its start of YouTube from the background, so the
   sideload fix (#52) is not wired there. Try it once a play build is on a TV as the home app.

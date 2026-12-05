@@ -612,7 +612,7 @@ internal fun Pill(text: String, fill: Color, ink: Color, modifier: Modifier = Mo
 
 /** Some categories are hidden (F4): said once, in the footer, never which (handover section 2). */
 @Composable
-private fun HiddenNote() {
+internal fun HiddenNote() {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
         Icon(Icons.Filled.Lock, contentDescription = null, tint = TellyColors.Muted, modifier = Modifier.size(22.dp))
         Text(stringResource(R.string.live_hidden), color = TellyColors.Muted, fontSize = captionSize())

@@ -181,4 +181,16 @@
     <string name="search_to_arabic_desc">الحروف العربية</string>
     <string name="search_to_digits_desc">الأرقام والرموز</string>
     <string name="hint_type">كتابة</string>
+    <string name="library_recent">أضيفت حديثًا</string>
+    <string name="library_loading_films">جارٍ تحميل الأفلام…</string>
+    <string name="library_loading_series">جارٍ تحميل المسلسلات…</string>
+    <string name="library_empty_films">لا توجد أفلام هنا بعد</string>
+    <string name="library_empty_series">لا توجد مسلسلات هنا بعد</string>
+    <string name="library_empty_body">تأتي الأفلام والمسلسلات من اشتراكاتك. أضف اشتراكًا أو حدّثه من صفحة Telly على الويب.</string>
+    <string name="library_waiting">ما زال اشتراكك قيد التحميل</string>
+    <string name="library_waiting_body">تظهر أفلامه ومسلسلاته هنا عند وصول قائمته. قد تستغرق المرة الأولى بضع دقائق.</string>
+    <string name="library_failed">تعذّرت قراءة هذه القائمة</string>
+    <string name="library_retry">حاول مرة أخرى</string>
+    <string name="library_hours_minutes">%1$s س %2$s د</string>
+    <string name="library_minutes">%1$s د</string>
 </resources>

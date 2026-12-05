@@ -32,6 +32,8 @@ import com.ielali.simpletv.data.SourceType
 import com.ielali.simpletv.full.Digits
 import com.ielali.simpletv.full.FullPlayer
 import com.ielali.simpletv.full.FullShell
+import com.ielali.simpletv.full.Library
+import com.ielali.simpletv.full.LibraryTaps
 import com.ielali.simpletv.full.LiveTv
 import com.ielali.simpletv.full.MineEditView
 import com.ielali.simpletv.full.WindowVideo
@@ -130,6 +132,10 @@ class MainActivity : ComponentActivity() {
                 val editState by shellVm.live.editor.state.collectAsStateWithLifecycle()
                 val padState by shellVm.pad.state.collectAsStateWithLifecycle()
                 val searchState by shellVm.search.state.collectAsStateWithLifecycle()
+                val filmsState by shellVm.films.state.collectAsStateWithLifecycle()
+                val seriesState by shellVm.series.state.collectAsStateWithLifecycle()
+                val filmTaps = remember(shellVm) { libraryTaps(Tab.FILMS) }
+                val seriesTaps = remember(shellVm) { libraryTaps(Tab.SERIES) }
                 val searchTaps = remember(shellVm) { SearchTaps(shellVm.search::tapKey, shellVm.search::tapFilter, shellVm.shell::tapSearchResult) }
                 val hiddenShown by app.reveal.shown.collectAsStateWithLifecycle()
                 player?.let { p ->
@@ -151,6 +157,8 @@ class MainActivity : ComponentActivity() {
                         )
                     },
                     search = { SearchView(searchState, active = shellState.focus == ShellFocus.CONTENT, taps = searchTaps) },
+                    films = { Library(filmsState, filmTaps) },
+                    series = { Library(seriesState, seriesTaps) },
                     overlay = {
                         MineEditView(editState, choose = shellVm.live.editor::chooseAt)
                         padState?.let { PinPadView(it, address = { NetworkAddress.configUrl(app.page) }, press = shellVm.pad::press, back = shellVm.pad::back) }
@@ -199,6 +207,13 @@ class MainActivity : ComponentActivity() {
                 .collect { recreate() }
         }
     }
+
+    /** A touch in Films or Series: the shell lets it through on the open tab and focus follows it. */
+    private fun libraryTaps(tab: Tab) = LibraryTaps(
+        poster = { row, index -> shellVm.shell.touchLibrary(tab) { choose(row, index) } },
+        source = { i -> shellVm.shell.touchLibrary(tab) { chooseSource(i) } },
+        retry = { shellVm.shell.touchLibrary(tab) { retry() } },
+    )
 
     /** Every remote key comes through here first so nothing in the view tree can steal focus. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

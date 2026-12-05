@@ -1,11 +1,15 @@
 package com.ielali.simpletv.full
 
 import android.app.Application
+import android.content.Context
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ielali.simpletv.SimpleTvApp
+import com.ielali.simpletv.data.CatalogType
 import com.ielali.simpletv.data.Channel
 import com.ielali.simpletv.data.NowNext
+import com.ielali.simpletv.tv.LibraryController
 import com.ielali.simpletv.tv.LiveChannel
 import com.ielali.simpletv.tv.LiveController
 import com.ielali.simpletv.tv.PinPad
@@ -47,7 +51,21 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
     )
     /** Search (M4): every subscription's names, hidden categories left out unless shown. */
     val search = SearchController(viewModelScope, catalog)
-    val shell = ShellController(live, pad, tv.reveal, search)
+
+    /** Films and Series (M5): one subscription's titles as rows of posters, from the cache database. */
+    private val library = LibraryCatalog(
+        providers = tv.providers,
+        catalogs = tv.catalogs,
+        choices = { tv.settings.current().categoryChoices },
+        revealed = { tv.reveal.shown.value },
+        // Only what the TV already holds: resting on a poster asks the provider for nothing (plan Q2).
+        details = { provider, type, id -> tv.meta.cached(provider, type, id) },
+    )
+    /** The subscription each tab was last put on: this TV's own memory, in no backup. */
+    private val memory = app.getSharedPreferences("full", Context.MODE_PRIVATE)
+    val films = libraryTab(CatalogType.FILM, "films_source")
+    val series = libraryTab(CatalogType.SERIES, "series_source")
+    val shell = ShellController(live, pad, tv.reveal, search, films, series)
 
     /** The key of a channel Live TV was asked to play but cannot (gone from the catalog, no address). */
     val unplayable = MutableStateFlow<String?>(null)
@@ -63,13 +81,43 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             // The page shows or hides a category (F4): the TV's lists follow without a restart.
-            tv.settings.settings.map { it.categoryChoices }.distinctUntilChanged().drop(1).collect { live.refreshCategories(); search.refresh() }
+            tv.settings.settings.map { it.categoryChoices }.distinctUntilChanged().drop(1).collect { live.refreshCategories(); search.refresh(); recheckLibrary() }
         }
         viewModelScope.launch {
             // The PIN shows hidden categories, or they hide again: the lists follow at once.
-            tv.reveal.shown.drop(1).collect { live.refreshCategories(); search.refresh() }
+            tv.reveal.shown.drop(1).collect { shown ->
+                live.refreshCategories()
+                search.refresh()
+                // More to show: the rows fill in place. Less: what was shown leaves the screen first.
+                if (shown) refreshLibrary() else recheckLibrary()
+            }
+        }
+        viewModelScope.launch {
+            // A catalog has come, or a subscription has gone: Films and Series read their rows again.
+            // The subscription on screen clears first: a refresh may have moved a title it shows
+            // into a hidden category (F4).
+            var last: Map<String, Long>? = null
+            tv.catalogs.loadedAt.collect { now ->
+                last?.let { before ->
+                    val ids = LibraryController.changed(before, now)
+                    films.catalogChanged(ids)
+                    series.catalogChanged(ids)
+                }
+                last = now
+            }
         }
     }
+
+    private fun libraryTab(type: CatalogType, key: String) = LibraryController(
+        viewModelScope, library, type,
+        remembered = { memory.getString(key, null) },
+        remember = { memory.edit { putString(key, it) } },
+    )
+
+    private fun refreshLibrary() { films.refresh(); series.refresh() }
+
+    /** What may be shown has changed (F4): nothing read under the old rule stays on screen. */
+    private fun recheckLibrary() { films.visibilityChanged(); series.visibilityChanged() }
 
     /** Now and next for a My channels entry; other channels have none in M3 (the guide grid is M6). */
     fun nowNext(ch: LiveChannel?): NowNext? {

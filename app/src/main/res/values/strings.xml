@@ -173,4 +173,16 @@
     <string name="search_to_arabic_desc">Arabic letters</string>
     <string name="search_to_digits_desc">Numbers and signs</string>
     <string name="hint_type">Type</string>
+    <string name="library_recent">Added recently</string>
+    <string name="library_loading_films">Loading films…</string>
+    <string name="library_loading_series">Loading series…</string>
+    <string name="library_empty_films">No films here yet</string>
+    <string name="library_empty_series">No series here yet</string>
+    <string name="library_empty_body">Films and series come from your subscriptions. Add or update one on Telly\'s web page.</string>
+    <string name="library_waiting">Your subscription is still loading</string>
+    <string name="library_waiting_body">Its films and series show here when its list arrives. The first time can take a few minutes.</string>
+    <string name="library_failed">This list could not be read</string>
+    <string name="library_retry">Try again</string>
+    <string name="library_hours_minutes">%1$sh %2$sm</string>
+    <string name="library_minutes">%1$sm</string>
 </resources>
