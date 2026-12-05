@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -141,7 +143,11 @@ private fun seasonName(n: Int) = if (n == 0) stringResource(R.string.series_spec
 private fun Seasons(s: SeriesState, taps: SeriesTaps) {
     val list = rememberLazyListState()
     LaunchedEffect(s.season) { list.animateScrollToItem(s.season.coerceAtLeast(0)) }
-    LazyRow(state = list, modifier = Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    // A lazy row clips its items: room around them keeps the focused chip's scale whole, the offset keeps them in line.
+    LazyRow(
+        state = list, modifier = Modifier.padding(top = 8.dp).offset(x = (-8).dp),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         itemsIndexed(s.seasons) { i, n ->
             val name = seasonName(n)
             TellySurface(
@@ -231,11 +237,12 @@ private fun EpisodeRow(s: SeriesState, e: Episode, focused: Boolean, locked: Boo
     TellySurface(
         focused = focused,
         shape = RoundedCornerShape(TellyDimens.RadiusCard),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 62.dp).clip(RoundedCornerShape(TellyDimens.RadiusCard))
-            .background(if (focused) Color.Transparent else TellyColors.Card)
+        // No clip here: it would cut the focused row at its unscaled edges. The row clips inside the scale.
+        modifier = Modifier.fillMaxWidth().heightIn(min = 62.dp)
+            .background(if (focused) Color.Transparent else TellyColors.Card, RoundedCornerShape(TellyDimens.RadiusCard))
             .semantics { if (!locked) onClick(title) { tap(); true } },
     ) { ink ->
-        Box(Modifier.fillMaxWidth().heightIn(min = 62.dp)) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 62.dp).clip(RoundedCornerShape(TellyDimens.RadiusCard))) {
             Row(Modifier.align(Alignment.CenterStart).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(e.episode.toString(), color = muted, fontSize = TellyType.Section, fontWeight = FontWeight.Bold, modifier = Modifier.widthIn(min = 28.dp), style = LeftToRight)
                 Text(title, color = ink, fontSize = TellyType.Body, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
