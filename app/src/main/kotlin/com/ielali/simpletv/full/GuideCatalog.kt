@@ -19,4 +19,6 @@ class GuideCatalog(private val guide: GuideService) : GuideData {
     override fun keptUntil(): Long = guide.keptUntil()
 
     override fun limited(source: LiveSource): Boolean = guide.limited(source.id)
+
+    override suspend fun shortGuide(channel: LiveChannel): Boolean = guide.shortGuide(channel)
 }
