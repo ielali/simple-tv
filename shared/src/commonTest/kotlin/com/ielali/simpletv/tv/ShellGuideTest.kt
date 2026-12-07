@@ -105,6 +105,15 @@ class ShellGuideTest {
         assertNull(r.live.player.state.value)
     }
 
+    @Test fun `MENU drops a number typed in the Guide`() = runTest {
+        val r = rig()
+        inGuide(r)
+        press(r, RemoteKey.DIGIT_5, RemoteKey.MENU)
+        assertEquals("", r.live.player.digits.value)
+        advanceTimeBy(PlaybackController.DIGIT_TIMEOUT_MS + 1); runCurrent()
+        assertNull(r.live.player.state.value)
+    }
+
     @Test fun `a number during playback from the Guide hands full screen to Live TV`() = runTest {
         val r = rig()
         inGuide(r)

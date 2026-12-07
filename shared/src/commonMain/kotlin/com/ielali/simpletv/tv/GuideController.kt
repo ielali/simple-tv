@@ -92,6 +92,12 @@ class GuideController(
     private var ticker: Job? = null
     /** After paging back the focused time is the end of the window left; set it to its cell's start once read. */
     private var reanchor = false
+    /** After paging on: the programme focus was on, passed over to the next once the new cells are read. */
+    private var skip: Programme? = null
+    /** A list just opened focuses this row once its first page lands, unless the viewer has moved since. */
+    private var listFocus: Int? = null
+    /** Whether a page of the open list has been read: until then entering, moving and the clock ask again. */
+    private var listRead = false
 
     private var repeats = 0
     private var repeatKey: RemoteKey? = null
@@ -112,6 +118,7 @@ class GuideController(
             openList(row)
         } else {
             _state.value = s.copy(active = true)
+            if (!listRead && !loadingAny()) openList(s.row)
             if (!s.paged) rollOver()
         }
         tick()
@@ -150,8 +157,8 @@ class GuideController(
             RemoteKey.DOWN -> { focusRow(s.row + step); HANDLED }
             in PAGE_UP_KEYS -> { focusRow(s.row - VISIBLE_ROWS); HANDLED }
             in PAGE_DOWN_KEYS -> { focusRow(s.row + VISIBLE_ROWS); HANDLED }
-            forward -> { across(1); HANDLED }
-            backward -> { across(-1); HANDLED }
+            forward -> { across(step); HANDLED }
+            backward -> { across(-step); HANDLED }
             RemoteKey.OK -> { if (!repeat) s.focusedRow?.channel?.let(::play); HANDLED }
             RemoteKey.MENU -> { if (!repeat) openOptions(); HANDLED }
             RemoteKey.BACK, RemoteKey.ESCAPE -> { if (!repeat) leave(); GuideResult(true, toTabs = !repeat) }
@@ -174,7 +181,8 @@ class GuideController(
         val s = _state.value
         val now = clock()
         val sameList = s.source?.id == p.place.source.id && s.category?.id == p.place.category.id
-        val row = if (sameList) p.place.index else s.row
+        // Where the channel is now (My channels may have changed meanwhile), else where it was.
+        val row = if (!sameList) s.row else indexOf(p.channel) ?: p.place.index
         val from = GuideGrid.liveStart(now, zone())
         if (from != s.from) dropCells()
         _state.value = s.copy(active = true, row = row, time = now, now = now, from = from, paged = false)
@@ -210,29 +218,37 @@ class GuideController(
 
     private fun focusRow(to: Int) {
         val s = _state.value
-        if (s.total == 0) return
-        reanchor = false
+        listFocus = null
+        // Nothing to move through yet: a list never read is asked again, focus where it was.
+        if (s.total == 0) { if (!listRead && !loadingAny()) openList(s.row); return }
+        reanchor = false; skip = null
         showRows(to.coerceIn(0, s.total - 1))
     }
 
-    /** One programme across ([dir] 1 later, -1 earlier), paging the window past its ends. */
-    private fun across(dir: Int) {
+    /** [by] programmes across (positive later), paging the window once past its ends. */
+    private fun across(by: Int) {
+        val dir = if (by > 0) 1 else -1
         val s = _state.value
         // Not read yet: half-hour steps, so quick presses on a slow TV do not skip hours.
         val list = s.focusedRow?.cells ?: (0 until (GuideGrid.LENGTH / GuideGrid.SLOT).toInt()).map {
             GuideCell(s.from + it * GuideGrid.SLOT, s.from + (it + 1) * GuideGrid.SLOT, null)
         }
         val i = GuideGrid.cellAt(list, s.time)
-        val to = i + dir
-        if (to in list.indices) {
-            reanchor = false
+        val to = (i + by).coerceIn(0, list.lastIndex)
+        if (to != i) {
+            reanchor = false; skip = null
             _state.value = s.copy(time = GuideGrid.anchor(list[to], s.from))
             return
         }
-        // Past the window's end: what follows the last cell. Past its start: what precedes the first.
-        val edge = if (dir > 0) list.last().let { it.programme?.stop?.takeIf { stop -> stop > it.stop } ?: it.stop }
-        else list.first().let { it.programme?.start?.takeIf { start -> start < it.start }?.let { start -> start } ?: (it.start - 1) }
-        page(dir, edge)
+        // Past the window's end: the window's old end, and the programme there is passed over if it is
+        // the one left (shown once its cells are read). Past its start: what precedes the first.
+        if (dir > 0) {
+            val last = list.last()
+            page(dir, last.stop)
+            skip = last.programme
+        } else {
+            page(dir, list.first().let { it.programme?.start?.takeIf { start -> start < it.start } ?: (it.start - 1) })
+        }
     }
 
     /** The window an hour later or earlier; focus on the time [at] (default: the window's near edge). */
@@ -245,6 +261,7 @@ class GuideController(
         val end = GuideGrid.end(from)
         val time = (at ?: if (dir > 0) GuideGrid.end(s.from) else s.from - 1).coerceIn(from, end - 1)
         reanchor = dir < 0
+        skip = null
         dropCells()
         _state.value = s.copy(from = from, time = time, now = now, paged = from != GuideGrid.liveStart(now, tz))
         showRows(s.row)
@@ -264,6 +281,7 @@ class GuideController(
     private fun rollOver() {
         val s = _state.value
         if (s.category == null) return
+        if (!listRead && !loadingAny()) openList(s.row)
         val now = clock()
         val live = GuideGrid.liveStart(now, zone())
         if (!s.paged && live != s.from) {
@@ -294,6 +312,7 @@ class GuideController(
         jobs.forEach { it.cancel() }; jobs.clear()
         pages.clear(); loadingPages.clear()
         cells.clear(); loadingCells.clear()
+        listRead = false
     }
 
     /** The window moved: the cells read go, the rows stay. */
@@ -307,6 +326,7 @@ class GuideController(
     /** Starts the list over (opened, or My channels changed), focus on [focus]. */
     private fun openList(focus: Int) {
         drop()
+        listFocus = focus
         val s = _state.value
         val source = s.source ?: return
         val category = s.category ?: return
@@ -318,8 +338,11 @@ class GuideController(
             loadingPages -= focus.coerceAtLeast(0) / PAGE
             if (got == null) return@launch
             pages[got.offset / PAGE] = got.items
+            listRead = true
             _state.value = _state.value.copy(total = got.total)
-            showRows(focus)
+            // The row asked for, unless the viewer has moved since it was asked.
+            showRows(listFocus ?: _state.value.row)
+            listFocus = null
         }
         showRows(focus)
     }
@@ -336,11 +359,31 @@ class GuideController(
             time = GuideGrid.anchor(c[GuideGrid.cellAt(c, time)], s.from)
             reanchor = false
         }
+        skip?.let { left -> rows.getOrNull(i - first)?.cells?.let { c ->
+            val at = GuideGrid.cellAt(c, time)
+            if (c[at].programme == left && at < c.lastIndex) time = GuideGrid.anchor(c[at + 1], s.from)
+            skip = null
+        } }
         _state.value = s.copy(row = i, first = first, rows = rows, time = time)
         val wanted = buildSet { for (r in first until last) add(r / PAGE) }
         wanted.filter { it !in pages && it !in loadingPages }.forEach(::loadPage)
+        prune(first, last)
         loadCells(first, last)
     }
+
+    /** Keeps only the cells of rows near the screen: a long list visited row by row holds no more. */
+    private fun prune(first: Int, last: Int) {
+        if (cells.size <= KEPT_CELLS) return
+        val near = ((first - 2 * LOOKAHEAD).coerceAtLeast(0) until (last + 2 * LOOKAHEAD)).mapNotNull { r ->
+            pages[r / PAGE]?.getOrNull(r % PAGE)?.key
+        }.toSet()
+        cells.keys.retainAll(near)
+    }
+
+    private fun indexOf(ch: LiveChannel): Int? =
+        pages.entries.firstNotNullOfOrNull { (page, list) -> list.indexOfFirst { it.key == ch.key }.takeIf { it >= 0 }?.plus(page * PAGE) }
+
+    private fun loadingAny() = loadingPages.isNotEmpty()
 
     private fun channelAt(i: Int): LiveChannel? = pages[i / PAGE]?.let { p ->
         pages.remove(i / PAGE); pages[i / PAGE] = p
@@ -360,6 +403,7 @@ class GuideController(
             loadingPages -= page
             if (got == null) return@launch
             pages[page] = got.items
+            listRead = true
             while (pages.size > KEPT_PAGES) pages.remove(pages.keys.first())
             val cur = _state.value
             if (got.total != cur.total) _state.value = cur.copy(total = got.total)
@@ -403,6 +447,8 @@ class GuideController(
         const val VISIBLE_ROWS = 5
         /** Rows read ahead each side of the screen, so a moved focus rarely meets a row still empty. */
         const val LOOKAHEAD = 5
+        /** Cells kept before those far from the screen are let go. */
+        const val KEPT_CELLS = 4 * LOOKAHEAD + VISIBLE_ROWS
         const val TICK_MS = 60_000L
         private val PAGE_DOWN_KEYS = setOf(RemoteKey.CHANNEL_DOWN, RemoteKey.PAGE_DOWN)
         private val PAGE_UP_KEYS = setOf(RemoteKey.CHANNEL_UP, RemoteKey.PAGE_UP)

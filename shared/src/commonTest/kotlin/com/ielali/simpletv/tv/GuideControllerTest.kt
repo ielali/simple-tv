@@ -3,6 +3,8 @@ package com.ielali.simpletv.tv
 import com.ielali.simpletv.data.Programme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -26,13 +28,17 @@ class GuideControllerTest {
 
     /** My channels of [count] channels; each reads guide channel "g|<key>". */
     private class Data(count: Int) : LiveData {
-        val mine = (1..count).map { LiveChannel("m$it", "Mine $it", number = it, lineupId = "l$it") }
+        var mine = (1..count).map { LiveChannel("m$it", "Mine $it", number = it, lineupId = "l$it") }
         var reads = 0
+        var gate: CompletableDeferred<Unit>? = null
+        var failNext = false
         override suspend fun mine() = mine
         override suspend fun sources() = listOf(LiveSource("mine", SourceKind.MINE, "My channels", mine.size))
         override suspend fun categories(source: LiveSource) = emptyList<LiveCategory>()
         override suspend fun channels(source: LiveSource, category: LiveCategory, filter: String, offset: Int, limit: Int): LivePage {
             reads++
+            gate?.await()
+            if (failNext) { failNext = false; error("read failed") }
             return LivePage(mine.size, offset, mine.drop(offset).take(limit))
         }
     }
@@ -42,11 +48,17 @@ class GuideControllerTest {
         val noGuide = HashSet<String>()
         var gate: CompletableDeferred<Unit>? = null
         val asked = mutableListOf<Pair<Long, Long>>()
+        /** The rows each read asked for, by channel key. */
+        val rowsAsked = mutableListOf<List<String>>()
         var until = start + 24 * 60 * min
-        override suspend fun keys(rows: List<LiveChannel>) = rows.associate { it.key to if (it.key in noGuide) emptyList() else listOf("g|${it.key}") }
+        override suspend fun keys(rows: List<LiveChannel>): Map<String, List<String>> {
+            rowsAsked += rows.map { it.key }
+            return rows.associate { it.key to if (it.key in noGuide) emptyList() else listOf("g|${it.key}") }
+        }
         override suspend fun programmes(keys: Collection<String>, from: Long, to: Long): Map<String, List<Programme>> {
             asked += from to to
-            gate?.await()
+            // Not cancellable: a read for a window left behind still lands, and must be dropped then.
+            gate?.let { g -> withContext(NonCancellable) { g.await() } }
             return keys.associateWith { k -> programmes[k].orEmpty().filter { it.start < to && it.stop > from } }
         }
         override fun keptUntil() = until
@@ -179,6 +191,105 @@ class GuideControllerTest {
         assertEquals("m56 20:30", r.title)
         assertEquals(2, r.data.reads)
         assertTrue(r.s.rows.all { it?.cells != null })
+        // Each read asks only for rows near the screen, never a whole page of 50.
+        assertTrue(r.guide.rowsAsked.all { it.size <= GuideController.VISIBLE_ROWS + 2 * GuideController.LOOKAHEAD })
+    }
+
+    @Test fun `cells far from the screen are let go and read again when needed`() = runTest {
+        val r = Rig(this, count = 200); r.load(); r.enter()
+        repeat(30) { r.press(RemoteKey.CHANNEL_DOWN) }
+        repeat(30) { r.press(RemoteKey.CHANNEL_UP) }
+        assertEquals(0, r.s.row)
+        assertTrue(r.s.rows.all { it?.cells != null })
+        // Row 1 was read when the Guide opened, and again on the way back: its cells had been let go.
+        assertEquals(2, r.guide.rowsAsked.count { "m1" in it })
+    }
+
+    @Test fun `held across speeds up as up and down do`() = runTest {
+        val r = Rig(this); r.load()
+        // Five-minute programmes on the first row: thirty cells in the window.
+        r.guide.programmes["g|m1"] = (0 until 60).map { i -> Programme(at(20, 0) + i * 5 * min, at(20, 0) + (i + 1) * 5 * min, "p$i") }
+        r.enter()
+        assertEquals("p8", r.title)
+        r.press(RemoteKey.RIGHT)
+        repeat(LiveController.ACCEL_AFTER - 1) { r.press(RemoteKey.RIGHT, repeat = true) }
+        assertEquals("p${8 + LiveController.ACCEL_AFTER}", r.title)
+        r.press(RemoteKey.RIGHT, repeat = true)
+        assertEquals("p${8 + LiveController.ACCEL_AFTER + 3}", r.title)
+    }
+
+    @Test fun `paging on shows the first programme the new window reveals`() = runTest {
+        val r = Rig(this); r.load()
+        // A long programme past the window's end, overtaken at 22:30 by one that starts then.
+        r.guide.programmes["g|m1"] = listOf(
+            Programme(at(20, 0), at(21, 0), "Early"), Programme(at(21, 0), at(23, 15), "Long"),
+            Programme(at(22, 30), at(23, 0), "New"), Programme(at(23, 15), at(23, 45), "After"),
+        )
+        r.enter()
+        assertEquals("Early", r.title)
+        r.press(RemoteKey.RIGHT)
+        assertEquals("Long", r.title)
+        r.press(RemoteKey.RIGHT)
+        assertEquals(at(21, 0), r.s.from)
+        assertEquals("New", r.title)
+    }
+
+    @Test fun `paging on past a programme that runs on focuses the next one`() = runTest {
+        val r = Rig(this); r.load()
+        r.guide.programmes["g|m1"] = listOf(Programme(at(20, 0), at(21, 0), "Early"), Programme(at(21, 0), at(23, 15), "Long"), Programme(at(23, 15), at(23, 45), "After"))
+        r.enter()
+        assertEquals("Early", r.title)
+        r.press(RemoteKey.RIGHT)
+        assertEquals("Long", r.title)
+        r.press(RemoteKey.RIGHT)
+        assertEquals(at(21, 0), r.s.from)
+        assertEquals("After", r.title)
+    }
+
+    @Test fun `a late first page does not undo the viewer's moves`() = runTest {
+        val r = Rig(this); r.load()
+        val gate = CompletableDeferred<Unit>()
+        r.data.gate = gate
+        r.enter()
+        r.press(RemoteKey.DOWN, RemoteKey.DOWN)
+        assertEquals(2, r.s.row)
+        gate.complete(Unit); runCurrent()
+        assertEquals(2, r.s.row)
+        assertEquals("m3 20:30", r.title)
+    }
+
+    @Test fun `a first read that fails is asked again`() = runTest {
+        val r = Rig(this)
+        // My channels not loaded on Live TV yet, and the Guide's first read fails.
+        r.data.failNext = true
+        r.enter()
+        assertEquals(0, r.s.total)
+        r.press(RemoteKey.DOWN)
+        assertEquals(12, r.s.total)
+        assertEquals("m1 20:30", r.title)
+    }
+
+    @Test fun `BACK finds the channel where My channels has moved it`() = runTest {
+        val r = Rig(this, count = 3); r.load(); r.enter()
+        r.press(RemoteKey.DOWN, RemoteKey.OK)
+        assertEquals("m2", r.live.player.state.value?.channel?.key)
+        // Moved to the top on the page while it plays.
+        r.data.mine = listOf(r.data.mine[1], r.data.mine[0], r.data.mine[2])
+        r.ctl.refresh(); runCurrent()
+        val closed = assertNotNull(r.live.player.onKey(RemoteKey.BACK).closed)
+        r.ctl.returnTo(closed); runCurrent()
+        assertEquals(0, r.s.row)
+        assertEquals("m2 20:30", r.title)
+    }
+
+    @Test fun `MENU drops a number typed over full screen from the Guide`() = runTest {
+        val r = Rig(this); r.load(); r.enter()
+        r.press(RemoteKey.OK)
+        r.live.player.onKey(RemoteKey.DIGIT_7)
+        r.live.player.onKey(RemoteKey.MENU)
+        advanceTimeBy(PlaybackController.DIGIT_TIMEOUT_MS + 1); runCurrent()
+        assertEquals("m1", r.live.player.state.value?.channel?.key)
+        assertEquals(PlayOrigin.GUIDE, r.live.player.state.value?.origin)
     }
 
     @Test fun `a row without a guide is one gap OK still plays`() = runTest {

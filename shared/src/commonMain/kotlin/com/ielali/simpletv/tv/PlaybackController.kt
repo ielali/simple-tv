@@ -184,8 +184,10 @@ class PlaybackController(
                 pending -> { tuner.onCancel(); HANDLED }
                 else -> { close(); PlayerResult(true, closed = p) }
             }
+            // MENU drops a number being typed, as on Live TV's screens (M6 slice 2 review).
+            RemoteKey.MENU -> { if (pending && !repeat) tuner.onCancel(); HANDLED }
             // Kept for the channel list over the video and Options (boards Mini-list, Options), later.
-            RemoteKey.LEFT, RemoteKey.RIGHT, RemoteKey.MENU, RemoteKey.SETTINGS -> HANDLED
+            RemoteKey.LEFT, RemoteKey.RIGHT, RemoteKey.SETTINGS -> HANDLED
             else -> NOT_HANDLED
         }
     }

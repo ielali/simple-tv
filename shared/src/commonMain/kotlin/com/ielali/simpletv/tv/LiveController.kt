@@ -374,6 +374,8 @@ class LiveController(
         }
         // Number keys tune My channels from every Live TV screen (F3); OK tunes them at once, BACK drops them.
         key.digit?.let { if (!repeat) player.digit(it); return HANDLED }
+        // MENU drops them and still does what it does there (ADR-036 M4: a number typed just before MENU is dropped).
+        if (player.digits.value.isNotEmpty() && key == RemoteKey.MENU && !repeat) player.cancelDigits()
         if (player.digits.value.isNotEmpty() && (key == RemoteKey.OK || key == RemoteKey.BACK || key == RemoteKey.ESCAPE)) {
             if (!repeat) { if (key == RemoteKey.OK) player.confirmDigits() else player.cancelDigits() }
             return HANDLED
