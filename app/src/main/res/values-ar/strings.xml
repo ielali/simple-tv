@@ -275,4 +275,27 @@
     <string name="option_guide">افتح في الدليل</string>
     <string name="guide_limited">يُحفظ دليلك لقنواتي فقط، لذا لا توجد برامج لبعض القنوات هنا.</string>
     <string name="guide_categories">اعرض في الدليل</string>
+
+    <!-- Typing on the TV (M7, F1) -->
+    <string name="form_add_subscription">إضافة اشتراك</string>
+    <string name="form_add_subscription_desc">اكتب خادم الاشتراك واسم المستخدم وكلمة المرور بجهاز التحكم، أو امسح الرمز لكتابتها من هاتفك.</string>
+    <string name="form_address">عنوان الخادم</string>
+    <string name="form_username">اسم المستخدم</string>
+    <string name="form_password">كلمة المرور</string>
+    <string name="form_connect">اتصال</string>
+    <string name="form_connecting">جارٍ الاتصال…</string>
+    <string name="form_from_phone">تمت التعبئة من هاتفك</string>
+    <string name="form_or_phone">أو اكتب من هاتفك</string>
+    <string name="form_offline">هذا التلفاز غير متصل بشبكة. صِله بشبكة Wi-Fi لتكتب من هاتفك.</string>
+    <string name="form_page_off">صفحة الإعداد متوقفة. شغّلها من الإعدادات لتكتب من هاتفك.</string>
+    <string name="form_problem_address_missing">اكتب عنوان الخادم أولاً.</string>
+    <string name="form_problem_address_bad">لا يبدو هذا عنواناً. يكون مثل http://tv.example.com</string>
+    <string name="form_problem_login_missing">اكتب اسم المستخدم وكلمة المرور معاً. اتركهما فارغين لرابط قائمة تشغيل.</string>
+    <string name="form_problem_login">لم يُقبل اسم المستخدم أو كلمة المرور. تحقق منهما وحاول مجدداً.</string>
+    <string name="form_problem_address">لم يُعثر على شيء في هذا العنوان. تحقق من الأخطاء الإملائية.</string>
+    <string name="form_problem_unreachable">لم يستجب الخادم. تحقق من اتصال التلفاز بالإنترنت وحاول مجدداً.</string>
+    <string name="form_problem_expired">انتهى هذا الاشتراك. جدّده لدى مزوّدك.</string>
+    <string name="form_problem_account">يقول مزوّدك إن هذا الحساب غير نشط.</string>
+    <string name="form_problem_restoring">هناك استعادة قيد الانتظار. حاول مجدداً بعد انتهائها.</string>
+    <string name="form_problem_other">تعذّر تنزيل قائمة القنوات. حاول مجدداً.</string>
 </resources>

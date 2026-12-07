@@ -89,7 +89,9 @@ object PinGate {
         (method == HttpMethod.Get && path == "/api/auth") || (method == HttpMethod.Post && path == "/api/auth/login") ||
             // "Forgot PIN?" only makes the TV show a code to whoever is in the room (ADR-033).
             (method == HttpMethod.Post && path == "/api/auth/forgot") ||
-            (method == HttpMethod.Get && path == "/api/backup/result")
+            (method == HttpMethod.Get && path == "/api/backup/result") ||
+            // Typing on the TV (M7): the form's own token, from the QR code on the TV, is the key.
+            ((method == HttpMethod.Get || method == HttpMethod.Post) && path == TvFormRoutes.PATH)
 
     /**
      * With no PIN after first run, besides [isOpen]: the page's status (the address and what the TV

@@ -29,6 +29,9 @@ class ProviderRepository(context: Context) {
         ProviderList(version = 1, providers = merged)
     }
 
+    /** Adds one subscription to the list as it is then (the TV's Add subscription, M7). */
+    suspend fun add(p: Provider): ProviderList = store.update { stored -> stored.copy(providers = stored.providers + tidy(p)) }
+
     companion object {
         /** A subscription as it is saved: an id, a trimmed name (never blank) and address. Imports use it too. */
         fun tidy(p: Provider): Provider =

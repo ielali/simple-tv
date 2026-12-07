@@ -60,6 +60,9 @@ class PinGateTest {
                 post("/api/backup/cancel") { call.respondText("cancelled") }
                 get("/api/backup/result") { call.respondText("pending") }
                 post("/preview/{token}") { call.respondText("not api") }
+                get("/api/tv/form") { call.respondText("form") }
+                post("/api/tv/form") { call.respondText("filled") }
+                put("/api/tv/form") { call.respondText("not a route the page uses") }
             }
         }.start(wait = false)
         port = runBlocking { engine.resolvedConnectors().first().port }
@@ -131,6 +134,19 @@ class PinGateTest {
         assertEquals(200, status("GET", "/preview/abc/0.ts"))
         // Only the method that is open: posting to /api/auth is not signing in.
         assertNotEquals(200, status("POST", "/api/auth"))
+    }
+
+    @Test
+    fun `the TV's form is open to its token alone, also with no PIN after first run`() {
+        // TvFormRoutes checks the QR code's token; the PIN gate lets the phone reach it.
+        assertEquals(200, status("GET", "/api/tv/form"))
+        assertEquals(200, status("POST", "/api/tv/form"))
+        assertEquals(401, status("PUT", "/api/tv/form"))
+        pin = null; setupDone = true
+        assertEquals(200, status("POST", "/api/tv/form"))
+        // A restore waiting: the fill is a write like any other.
+        restoring = true
+        assertEquals(409, status("POST", "/api/tv/form"))
     }
 
     @Test

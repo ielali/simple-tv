@@ -257,4 +257,27 @@
     <string name="option_guide">Open in guide</string>
     <string name="guide_limited">Your guide is kept for My channels only, so some channels here have no listings.</string>
     <string name="guide_categories">Show in the guide</string>
+
+    <!-- Typing on the TV (M7, F1) -->
+    <string name="form_add_subscription">Add subscription</string>
+    <string name="form_add_subscription_desc">Type a subscription\'s server, username and password with the remote, or scan the code to type them on your phone.</string>
+    <string name="form_address">Server address</string>
+    <string name="form_username">Username</string>
+    <string name="form_password">Password</string>
+    <string name="form_connect">Connect</string>
+    <string name="form_connecting">Connecting…</string>
+    <string name="form_from_phone">Filled in from your phone</string>
+    <string name="form_or_phone">Or type on your phone</string>
+    <string name="form_offline">This TV is not on a network. Connect it to Wi-Fi to type on your phone.</string>
+    <string name="form_page_off">The setup page is off. Turn it on in Settings to type on your phone.</string>
+    <string name="form_problem_address_missing">Type the server address first.</string>
+    <string name="form_problem_address_bad">That doesn\'t look like an address. It looks like http://tv.example.com</string>
+    <string name="form_problem_login_missing">Type both the username and the password. Leave both empty for a playlist link.</string>
+    <string name="form_problem_login">That username or password wasn\'t accepted. Check them and try again.</string>
+    <string name="form_problem_address">Nothing was found at that address. Check it for typos.</string>
+    <string name="form_problem_unreachable">The server didn\'t answer. Check the TV\'s internet and try again.</string>
+    <string name="form_problem_expired">This subscription has expired. Renew it with your provider.</string>
+    <string name="form_problem_account">Your provider says this account isn\'t active.</string>
+    <string name="form_problem_restoring">A restore is waiting. Try again once it has finished.</string>
+    <string name="form_problem_other">The channel list could not be downloaded. Try again.</string>
 </resources>

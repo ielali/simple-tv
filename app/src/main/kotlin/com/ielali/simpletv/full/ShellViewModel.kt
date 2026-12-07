@@ -99,7 +99,7 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
     }
     /** The Guide (M6): My channels across time, from the guide the banner reads. */
     val guide = GuideController(viewModelScope, live, catalog, GuideCatalog(tv.guide), System::currentTimeMillis)
-    val shell = ShellController(live, pad, tv.reveal, search, films, series, details, film, show, guide = guide)
+    val shell = ShellController(live, pad, tv.reveal, search, films, series, details, film, show, guide = guide, form = tv.tvForm)
 
     /** The key of a channel Live TV was asked to play but cannot (gone from the catalog, no address). */
     val unplayable = MutableStateFlow<String?>(null)
@@ -111,6 +111,8 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
     private var placesWaiting = false
 
     init {
+        // Typing on the TV (M7): the filter's field opens its phone half, and hears what the phone sends.
+        live.form = tv.tvForm
         viewModelScope.launch {
             // A guide was read, or a match changed: the Guide reads its rows' programmes again.
             tv.guide.version.drop(1).collect { guide.guideChanged() }

@@ -48,6 +48,10 @@ import com.ielali.simpletv.full.LibraryTaps
 import com.ielali.simpletv.full.LiveTv
 import com.ielali.simpletv.full.MineEditView
 import com.ielali.simpletv.full.WindowVideo
+import com.ielali.simpletv.full.FormTaps
+import com.ielali.simpletv.full.PhoneLink
+import com.ielali.simpletv.full.TypingForm
+import com.ielali.simpletv.tv.FormKind
 import com.ielali.simpletv.player.PlaybackState
 import com.ielali.simpletv.tv.LibraryItem
 import com.ielali.simpletv.tv.LiveChannel
@@ -97,6 +101,12 @@ class MainActivity : ComponentActivity() {
             typing = live::typeFilter,
             hero = { shellVm.shell.focusLive(); live.chooseHero(it) },
         )
+    }
+
+    /** Taps on a form typed on the TV, and the system keyboard's text and Done. */
+    private val formTaps by lazy {
+        val form = app().tvForm
+        FormTaps(field = form::tapField, connect = form::tapConnect, type = form::type, done = form::doneTyping)
     }
 
     /** Keys whose press Full mode's shell took, so their release is not passed on either. */
@@ -164,6 +174,18 @@ class MainActivity : ComponentActivity() {
                 val detailsState by shellVm.details.state.collectAsStateWithLifecycle()
                 val showTitle by shellVm.show.details.collectAsStateWithLifecycle()
                 val showState by shellVm.show.state.collectAsStateWithLifecycle()
+                val formState by app.tvForm.state.collectAsStateWithLifecycle()
+                val appSettings by app.settings.settings.collectAsStateWithLifecycle()
+                // The phone's way in to the open form: its QR code, or where to turn the page on (Q6).
+                // Without a network address there is no QR code to give: the panel says so instead.
+                val phone = formState?.let { f ->
+                    val online = NetworkAddress.lanIp() != null
+                    PhoneLink(
+                        url = if (online && com.ielali.simpletv.data.ModeRules.pageRuns(appSettings)) app.formUrl(f.token) else null,
+                        address = NetworkAddress.configUrl(app.page).removePrefix("http://").trimEnd('/'),
+                        offline = !online,
+                    )
+                }
                 val live = player
                 val film = filmState
                 val details = detailsState
@@ -197,6 +219,7 @@ class MainActivity : ComponentActivity() {
                             noSignal = unplayable != null && unplayable == liveState.playing?.key,
                             nowNext = { ch -> guideVersion.let { shellVm.nowNext(ch) } },
                             actions = liveActions,
+                            filterPhone = phone.takeIf { formState?.kind == FormKind.FILTER },
                             video = { WindowVideo(vm.engine.player) },
                         )
                     },
@@ -214,6 +237,10 @@ class MainActivity : ComponentActivity() {
                         padState?.let { PinPadView(it, address = { NetworkAddress.configUrl(app.page) }, press = shellVm.pad::press, back = shellVm.pad::back) }
                     },
                 )
+                // A form typed on the TV covers the shell (Add subscription, M7).
+                formState?.takeIf { it.kind != FormKind.FILTER }?.let { f ->
+                    TypingForm(f, phone!!, formTaps)
+                }
                 if (player == null && digits.isNotEmpty()) {
                     Box(Modifier.fillMaxSize()) { Digits(digits, Modifier.align(Alignment.TopEnd)) }
                 }
@@ -390,8 +417,8 @@ class MainActivity : ComponentActivity() {
                 return true
             }
             // The page's Remote buttons card finds a spare button in Full mode too; never while the PIN
-            // pad is open (what is typed there is the PIN).
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && shellVm.pad.state.value == null) {
+            // pad is open (what is typed there is the PIN), nor a form (a password, a playlist link).
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && shellVm.pad.state.value == null && !app().tvForm.isOpen) {
                 KeyLog.shared.record(
                     KeyLogEntry(System.currentTimeMillis(), event.keyCode, KeyEvent.keyCodeToString(event.keyCode), "app", "HANDLED")
                 )

@@ -199,6 +199,53 @@ class SimpleTvApp : Application() {
 
     private val pageLock = Any()
 
+    /**
+     * Typing on the TV (M7, F1): the one form open on the screen, and its phone half through the page
+     * (config/TvFormRoutes). Its token is the QR code's, 128 random bits.
+     */
+    val tvForm: com.ielali.simpletv.tv.TvForm by lazy {
+        val random = java.security.SecureRandom()
+        com.ielali.simpletv.tv.TvForm(
+            appScope,
+            newToken = { ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) } },
+            submit = ::submitTvForm,
+        )
+    }
+
+    /** The address a phone opens to fill the TV's open form: the page at that form, with its token. */
+    fun formUrl(token: String): String = com.ielali.simpletv.config.NetworkAddress.configUrl(page).trimEnd('/') + "/#/tv-form?t=" + token
+
+    /** What Connect does with a form typed on the TV; null when it worked. */
+    private suspend fun submitTvForm(
+        kind: com.ielali.simpletv.tv.FormKind,
+        values: Map<com.ielali.simpletv.tv.FormField, String>,
+    ): com.ielali.simpletv.tv.FormProblem? {
+        if (kind != com.ielali.simpletv.tv.FormKind.ADD_SUBSCRIPTION) return null
+        // A restore would put back the subscriptions it found: nothing is added while one waits.
+        if (restoreJournal.pending()) return com.ielali.simpletv.tv.FormProblem.RESTORING
+        fun v(f: com.ielali.simpletv.tv.FormField) = values[f].orEmpty()
+        val d = when (
+            val c = com.ielali.simpletv.data.SubscriptionForm.check(
+                v(com.ielali.simpletv.tv.FormField.ADDRESS), v(com.ielali.simpletv.tv.FormField.USERNAME), v(com.ielali.simpletv.tv.FormField.PASSWORD),
+            )
+        ) {
+            is com.ielali.simpletv.data.SubscriptionForm.Check.Problem -> return c.problem
+            is com.ielali.simpletv.data.SubscriptionForm.Check.Ok -> c.details
+        }
+        val provider = com.ielali.simpletv.data.Provider(
+            id = java.util.UUID.randomUUID().toString(), name = d.name, kind = d.kind, url = d.url, username = d.username, password = d.password,
+        )
+        val tried = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { loader.test(provider) }
+        if (tried is ProviderLoader.Result.Failed) return com.ielali.simpletv.data.SubscriptionForm.problemOf(tried.message)
+        // A restore staged while the details were tried would put its own list back: nothing is added.
+        if (restoreJournal.pending()) return com.ielali.simpletv.tv.FormProblem.RESTORING
+        // Added to the list as it is when saved, under the store's lock: a subscription the page saved
+        // meanwhile stays.
+        providers.add(provider)
+        catalog.refreshAsync(provider.id)
+        return null
+    }
+
     /** When a backup was last downloaded (M7). */
     val backupHistory by lazy { com.ielali.simpletv.data.BackupHistory(java.io.File(filesDir, "backup_info.json")) }
 
@@ -325,7 +372,10 @@ class SimpleTvApp : Application() {
             androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         appScope.launch {
-            settings.settings.map { it.mode }.distinctUntilChanged().collect { if (it == com.ielali.simpletv.data.TvMode.SIMPLE) reveal.hide() }
+            settings.settings.map { it.mode }.distinctUntilChanged().collect {
+                // Simple mode has no form: one left open in Full mode closes, and its QR code's token with it.
+                if (it == com.ielali.simpletv.data.TvMode.SIMPLE) { reveal.hide(); tvForm.close() }
+            }
         }
         appScope.launch {
             secrets.secrets.map { it.pin }.distinctUntilChanged().drop(1).collect { reveal.pinChanged() }
