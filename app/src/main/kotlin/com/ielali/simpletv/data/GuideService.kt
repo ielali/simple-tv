@@ -386,6 +386,9 @@ class GuideService(
         return rows.associate { row -> row.key to GuideRows.keys(row, lineupKeys, sc) }
     }
 
+    /** Whether a guide was kept for My channels only (too big to keep whole, ADR-038). */
+    fun limited(): Boolean = statuses.current().sources.values.any { it.limited }
+
     /** How far ahead the guide reaches: a day after the latest guide read that worked (GuidePlan.window). */
     fun keptUntil(): Long =
         (statuses.current().sources.values.filter { it.ok }.maxOfOrNull { it.fetchedAt } ?: clock()) + 24 * HOUR

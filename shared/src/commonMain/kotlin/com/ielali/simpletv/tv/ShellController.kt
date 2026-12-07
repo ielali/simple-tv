@@ -69,6 +69,8 @@ class ShellController(
     private var fromSearch = false
 
     init {
+        // Live TV's channel options offer "Open in guide" when Full mode has the Guide (M6, Q7).
+        if (live != null && guide != null) live.openInGuide = ::openGuide
         // Films or Series lost everything it could focus (its categories hidden from the page while
         // focus was in its rows): the tab row has focus again.
         films?.lost = { contentLost(Tab.FILMS) }
@@ -134,6 +136,14 @@ class ShellController(
         val r = (if (seriesOpen) seriesDetails?.onKey(key, repeat, rtl) else details?.onKey(key, repeat, rtl)) ?: return NOT_HANDLED
         r.play?.let { playFilm(it, r.fromMs) }
         return ShellResult(r.handled)
+    }
+
+    /** "Open in guide" chosen in Live TV's options: the Guide's tab, focus in it, on [ch] in [place]'s list. */
+    private fun openGuide(ch: LiveChannel, place: Place) {
+        val guide = guide ?: return
+        leaveLibraries()
+        _state.value = _state.value.copy(tab = Tab.GUIDE, focus = ShellFocus.CONTENT, modeDialog = null)
+        guide.openAt(place, ch)
     }
 
     /** Live TV takes focus and the number [key], and plays that channel of My channels full screen (F3, Q2). */

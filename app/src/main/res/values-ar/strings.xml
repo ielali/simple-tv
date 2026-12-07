@@ -272,4 +272,7 @@
     <string name="guide_cell_description">%1$s، من %2$s إلى %3$s، %4$s</string>
     <string name="hint_watch_channel">شاهد القناة</string>
     <string name="hint_tabs">القائمة العلوية</string>
+    <string name="option_guide">افتح في الدليل</string>
+    <string name="guide_limited">يُحفظ دليلك لقنواتي فقط، لذا لا توجد برامج لبعض القنوات هنا.</string>
+    <string name="guide_categories">اعرض في الدليل</string>
 </resources>

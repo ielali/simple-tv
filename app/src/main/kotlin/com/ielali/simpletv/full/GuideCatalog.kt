@@ -16,4 +16,6 @@ class GuideCatalog(private val guide: GuideService) : GuideData {
         guide.programmesIn(keys, from, to)
 
     override fun keptUntil(): Long = guide.keptUntil()
+
+    override fun limited(): Boolean = guide.limited()
 }

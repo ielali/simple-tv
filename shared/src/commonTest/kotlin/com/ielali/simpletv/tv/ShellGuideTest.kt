@@ -159,7 +159,8 @@ class ShellGuideTest {
     @Test fun `leaving the Guide's tab leaves the Guide`() = runTest {
         val r = rig()
         inGuide(r)
-        press(r, RemoteKey.UP)
+        // UP from the top row reaches the category pill first (slice 4), then the tab row.
+        press(r, RemoteKey.UP, RemoteKey.UP)
         assertEquals(ShellFocus.TABS, r.shell.state.value.focus)
         press(r, RemoteKey.RIGHT)
         assertEquals(Tab.FILMS, r.shell.state.value.tab)
