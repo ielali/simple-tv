@@ -382,4 +382,5 @@
         <item quantity="many">اخترت %1$d قناة</item>
         <item quantity="other">اخترت %1$d قناة</item>
     </plurals>
+    <string name="run_failed">تعذّر على Telly حفظ انتهاء الإعداد. اضغط OK للمحاولة مرة أخرى.</string>
 </resources>

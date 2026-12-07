@@ -75,7 +75,7 @@ fun FirstRunView(state: FirstRunState, languages: List<String>, subscriptions: I
             RunStep.SUBSCRIPTION -> Subscription(subscriptions, phone, taps)
             RunStep.DOWNLOAD -> Download(state)
             RunStep.PICK -> state.pick?.let { Pick(it, taps) }
-            RunStep.WHO -> Who(state.who, taps)
+            RunStep.WHO -> Who(state.who, state.failed, taps)
             // The pad is drawn over this ground by the caller.
             RunStep.PIN -> Unit
         }
@@ -165,6 +165,7 @@ private fun Download(state: FirstRunState) {
             )
             KeyHint(stringResource(R.string.hint_ok), stringResource(R.string.library_retry))
         } else {
+            Spinner(64)
             Text(stringResource(R.string.run_download_body), color = TellyColors.Muted, fontSize = 20.sp)
         }
     }
@@ -181,13 +182,14 @@ private fun Pick(p: PickState, taps: FirstRunTaps) {
             }
             Text(pluralStringResource(R.plurals.run_picked, p.picked.size, p.picked.size), color = TellyColors.Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         }
+        val noCategory = stringResource(R.string.no_category)
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(TellyDimens.GapL)) {
             if (p.categories.isEmpty() && !p.loading) {
-                Text(stringResource(R.string.run_pick_none), color = TellyColors.Muted, fontSize = 20.sp)
+                Text(stringResource(R.string.run_pick_none), color = TellyColors.Muted, fontSize = 20.sp, modifier = Modifier.weight(1f))
             } else {
                 PickList(
-                    p.categories.map { it.name }, p.category, focused = p.column == PickColumn.CATEGORIES,
-                    modifier = Modifier.width(300.dp), tap = taps.category,
+                    p.categories.map { it.name.ifBlank { noCategory } }, p.category, focused = p.column == PickColumn.CATEGORIES,
+                    modifier = Modifier.width(280.dp), tap = taps.category,
                 )
                 PickList(
                     p.channels.map { it.name }, p.channel, focused = p.column == PickColumn.CHANNELS,
@@ -195,15 +197,18 @@ private fun Pick(p: PickState, taps: FirstRunTaps) {
                     numbers = p.channels.map { p.picked[FirstRunController.pickKeyOf(it)] },
                 )
             }
+            // Done and Skip for now on the end side, one arrow away from any channel.
+            Column(Modifier.width(200.dp), verticalArrangement = Arrangement.spacedBy(TellyDimens.GapM)) {
+                val onButtons = p.column == PickColumn.BUTTONS
+                Choice(onButtons && p.button == 0, taps.button, Modifier.fillMaxWidth(), primary = true) { ink, _ ->
+                    Text(stringResource(R.string.run_pick_done), color = ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                }
+                Choice(onButtons && p.button == 1, taps.button, Modifier.fillMaxWidth()) { ink, _ ->
+                    Text(stringResource(R.string.run_pick_skip), color = ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                }
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(TellyDimens.GapL), verticalAlignment = Alignment.CenterVertically) {
-            val onButtons = p.column == PickColumn.BUTTONS
-            Choice(onButtons && p.button == 0, taps.button, primary = true) { ink, _ ->
-                Text(stringResource(R.string.run_pick_done), color = ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            }
-            Choice(onButtons && p.button == 1, taps.button) { ink, _ ->
-                Text(stringResource(R.string.run_pick_skip), color = ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            }
             Spacer(Modifier.weight(1f))
             KeyHint(stringResource(R.string.hint_ok), stringResource(R.string.hint_pick))
             KeyHint(stringResource(R.string.hint_back), stringResource(R.string.hint_previous))
@@ -243,13 +248,18 @@ private fun PickList(names: List<String>, focus: Int, focused: Boolean, modifier
 }
 
 @Composable
-private fun Who(who: TvMode, taps: FirstRunTaps) {
+private fun Who(who: TvMode, failed: Boolean, taps: FirstRunTaps) {
     Step(R.string.run_who_title) {
+        if (failed) Text(stringResource(R.string.run_failed), color = TellyColors.Alert, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         Row(horizontalArrangement = Arrangement.spacedBy(TellyDimens.GapL)) {
             WhoCard(who == TvMode.FULL, R.string.run_who_me, R.string.run_who_me_desc) { taps.who(TvMode.FULL) }
             WhoCard(who == TvMode.SIMPLE, R.string.run_who_simple, R.string.run_who_simple_desc) { taps.who(TvMode.SIMPLE) }
         }
         Text(stringResource(R.string.run_who_later), color = TellyColors.Muted, fontSize = 18.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(TellyDimens.GapL)) {
+            KeyHint(stringResource(R.string.hint_ok), stringResource(R.string.hint_choose))
+            KeyHint(stringResource(R.string.hint_back), stringResource(R.string.hint_previous))
+        }
     }
 }
 

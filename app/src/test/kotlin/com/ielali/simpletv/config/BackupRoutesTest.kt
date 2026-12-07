@@ -418,7 +418,7 @@ class BackupRoutesTest {
     @Test
     fun `an import keeps the rules an edit on the page keeps`() {
         val files = sampleBackup + mapOf(
-            "settings.json" to """{"firstRunDone":false,"previewMinutes":99999,"guardPausedUntil":9999999999999,"guideSources":["ftp://x","https://a","https://a"],"catalogRefreshTime":"99:99"}""",
+            "settings.json" to """{"firstRunDone":false,"firstRunStep":"PIN","firstRunMode":"SIMPLE","previewMinutes":99999,"guardPausedUntil":9999999999999,"guideSources":["ftp://x","https://a","https://a"],"catalogRefreshTime":"99:99"}""",
             "channels.json" to """{"channels":[{"id":"","number":0,"name":"Tom &amp; Jerry","url":" http://x "},{"id":"b","number":0,"name":"","url":"u"}]}""",
             "providers.json" to """{"providers":[{"id":"p","name":"  ","url":" http://h ","password":"pw"}]}""",
             "secrets.json" to """{"pin":""}""",
@@ -442,6 +442,9 @@ class BackupRoutesTest {
         assertEquals(AppSettings.MAX_PREVIEW_MINUTES, st.previewMinutes)
         assertEquals(0L, st.guardPausedUntil)
         assertEquals(true, st.firstRunDone)
+        // A backup taken mid first run brings none of it back.
+        assertEquals(null, st.firstRunStep)
+        assertEquals(null, st.firstRunMode)
         assertEquals(listOf("https://a"), st.guideSources)
         val lineup = JsonStore(File(dir, "channels.json"), ChannelList.serializer()) { ChannelList() }.current().channels
         assertEquals(listOf(1, 2), lineup.map { it.number })

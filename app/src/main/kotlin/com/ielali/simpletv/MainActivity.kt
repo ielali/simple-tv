@@ -512,6 +512,9 @@ class MainActivity : ComponentActivity() {
         return true
     }
 
+    /** A key first run leaves to the system (volume, the keyboard's own): one call, as lint flags each. */
+    private fun system(event: KeyEvent): Boolean = super.dispatchKeyEvent(event)
+
     /** Whether first run is on screen (set in onCreate). */
     private var running: kotlinx.coroutines.flow.StateFlow<Boolean>? = null
 
@@ -521,12 +524,12 @@ class MainActivity : ComponentActivity() {
      */
     private fun firstRunKey(key: RemoteKey?, event: KeyEvent): Boolean {
         val form = app().tvForm
-        if (key == RemoteKey.OK && form.typing) return super.dispatchKeyEvent(event)
-        if (event.action == KeyEvent.ACTION_UP) return shellKeys.remove(event.keyCode) || super.dispatchKeyEvent(event)
-        if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
+        if (key == RemoteKey.OK && form.typing) return system(event)
+        if (event.action == KeyEvent.ACTION_UP) return shellKeys.remove(event.keyCode) || system(event)
+        if (event.action != KeyEvent.ACTION_DOWN) return system(event)
         val repeat = event.repeatCount > 0
         val handled = if (form.hasKeys) form.onKey(key, repeat) else shellVm.firstRun.onKey(key, rightToLeft(), repeat)
-        if (!handled) return super.dispatchKeyEvent(event)
+        if (!handled) return system(event)
         shellKeys += event.keyCode
         return true
     }
@@ -631,6 +634,8 @@ class MainActivity : ComponentActivity() {
         // Telly closed, or another app in front: hidden categories hide again (ADR-036), the pad goes.
         if (!isChangingConfigurations) {
             app().reveal.hide(); shellVm.pad.close()
+            // First run's PIN half typed leaves memory too; its pad starts again when Telly is back.
+            if (running?.value == true) shellVm.firstRun.screenGone()
             // What the PIN's reveal allowed ends here, not when word of it gets round: Telly may be
             // back in front before a read of the database answers (F4). A channel tuned under it
             // leaves Live TV's screens; a film's details opened under it close, the film with them,

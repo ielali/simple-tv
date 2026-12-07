@@ -172,7 +172,8 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
                 statuses.any { it.lastGood > 0 } -> true
                 ps.any { tv.catalog.isRunning(it.id) } -> null
                 statuses.any { it.lastRefresh > 0 } -> false
-                else -> null
+                // Never tried (a restart cut the first try short): try now rather than wait for the schedule.
+                else -> { ps.forEach { tv.catalog.refreshAsync(it.id) }; null }
             }
         }
 
@@ -184,6 +185,8 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
 
         override fun openForm() = tv.tvForm.open(FormKind.ADD_SUBSCRIPTION)
 
+        override fun closeForm() { if (tv.tvForm.hasKeys) tv.tvForm.close() }
+
         override suspend fun save(step: RunStep, mode: TvMode?) {
             // A write that fails only means a restart resumes a step earlier.
             runCatching { tv.settings.update { it.copy(firstRunStep = step.name, firstRunMode = mode) } }
@@ -192,7 +195,7 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         // A write that fails is the pad's to say (PinNote.FAILED).
         override suspend fun setPin(pin: String): PinChange = tv.setFirstPin(pin)
 
-        override suspend fun finish(mode: TvMode) = tv.finishFirstRun(mode)
+        override suspend fun finish(mode: TvMode): Boolean = tv.finishFirstRun(mode)
     }
 
     /** The key of a channel Live TV was asked to play but cannot (gone from the catalog, no address). */

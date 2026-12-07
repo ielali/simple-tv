@@ -1,6 +1,7 @@
 package com.ielali.simpletv.tv
 
 import com.ielali.simpletv.data.TvMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,7 +13,7 @@ import kotlinx.coroutines.launch
 /** First run's steps, in order (boards Run-language to Run-pin2, M7 slice 5). */
 enum class RunStep { LANGUAGE, SUBSCRIPTION, DOWNLOAD, PICK, WHO, PIN }
 
-/** Run-pick's columns, and its two buttons below them. */
+/** Run-pick's columns, and its two buttons beside them on the end side (Done above Skip for now). */
 enum class PickColumn { CATEGORIES, CHANNELS, BUTTONS }
 
 /**
@@ -35,7 +36,8 @@ data class PickState(
 
 /**
  * First run on screen. [focus] is the focused language (LANGUAGE). [downloadFailed]: the subscription's
- * channels did not come (DOWNLOAD). [who] is the focused card (WHO). The PIN step draws [FirstRunController.pad].
+ * channels did not come (DOWNLOAD). [who] is the focused card (WHO). [failed]: the end could not be
+ * saved, OK on a card tries again. The PIN step draws [FirstRunController.pad].
  */
 data class FirstRunState(
     val step: RunStep = RunStep.LANGUAGE,
@@ -44,6 +46,7 @@ data class FirstRunState(
     val downloadFailed: Boolean = false,
     val pick: PickState? = null,
     val who: TvMode = TvMode.FULL,
+    val failed: Boolean = false,
 )
 
 /** What first run reads from and does to the TV; the app answers. */
@@ -59,22 +62,24 @@ interface FirstRunHost {
     fun retryDownload()
     fun hasLineup(): Boolean
     fun pinSet(): Boolean
-    /** Opens the TV's Add subscription form (slice 3). */
+    /** Opens the TV's Add subscription form (slice 3), and closes it once the phone did the step. */
     fun openForm()
+    fun closeForm()
     /** Saves where first run is, so a restart resumes there; [mode] once chosen. */
     suspend fun save(step: RunStep, mode: TvMode?)
     /** Saves the first PIN: Done, or Restoring while a restore waits. A PIN set on the page meanwhile is kept. */
     suspend fun setPin(pin: String): PinChange
-    /** First run is over: the chosen mode, then done (Q8). */
-    suspend fun finish(mode: TvMode)
+    /** First run is over: the chosen mode, then done (Q8). False when that could not be saved. */
+    suspend fun finish(mode: TvMode): Boolean
 }
 
 /**
  * First run (M7 slice 5, boards Run-language, First-run, Run-wrong, Run-download, Run-pick, Run-who,
  * Run-pin, Run-pin2): language, the subscription (from the phone's page or the TV's form), its
  * download, picking My channels or skipping (Q4), who the TV is for, then the PIN twice with no skip.
- * Steps the phone already did are skipped on the way in; BACK goes to the previous step. Each step is
- * saved, so a restart resumes there. The mode is switched only once the PIN is saved (Q8).
+ * Steps the phone does are skipped, on the way in and while the TV waits on them (a subscription, its
+ * channels, channels picked, the PIN); BACK goes to the previous step. Each step is saved, so a
+ * restart resumes there. The mode is switched only once the PIN is saved (Q8).
  * App-scoped: a language change rebuilds the screen, not this. Pure: the screen draws [state].
  */
 class FirstRunController(
@@ -98,19 +103,30 @@ class FirstRunController(
     private var subsAtEntry = 0
     private var loading: Job? = null
     private var ended = false
+    /** Channels picked here, by key: any other in My channels was picked on the phone. */
+    private val pickedHere = mutableSetOf<String>()
 
     /** Where first run starts or resumes: the saved step, past whatever the phone did meanwhile. */
-    fun start() = go(_state.value.step, skip = true)
+    fun start() {
+        val saved = _state.value.step
+        // A restart on Run-pick stays there: the channels in My channels may be the ones picked here.
+        go(saved, skip = true, keepPick = saved == RunStep.PICK)
+    }
 
-    private fun go(step: RunStep, skip: Boolean) {
+    private fun go(step: RunStep, skip: Boolean, keepPick: Boolean = false) {
         var s = step
         if (skip) {
             if (s == RunStep.SUBSCRIPTION && host.subscriptions() > 0) s = RunStep.DOWNLOAD
+            // Only YouTube channels, from the phone's wizard: nothing to download or pick.
+            if (s == RunStep.SUBSCRIPTION && host.hasLineup()) s = RunStep.WHO
+            if (s == RunStep.DOWNLOAD && host.subscriptions() == 0 && host.hasLineup()) s = RunStep.WHO
             if (s == RunStep.DOWNLOAD && host.downloaded() == true) s = RunStep.PICK
-            if (s == RunStep.PICK && host.hasLineup()) s = RunStep.WHO
+            if (s == RunStep.PICK && !keepPick && host.hasLineup()) s = RunStep.WHO
             if (s == RunStep.WHO && mode != null) s = RunStep.PIN
         }
         if (s == RunStep.PIN && host.pinSet()) { end(); return }
+        // The phone did the subscription step: the TV's form for it goes.
+        if (s != RunStep.SUBSCRIPTION) host.closeForm()
         subsAtEntry = host.subscriptions()
         loading?.cancel()
         pad.close()
@@ -119,7 +135,7 @@ class FirstRunController(
             focus = host.languages.indexOf(host.language()).coerceAtLeast(0),
             downloading = host.downloadingName(),
             downloadFailed = host.downloaded() == false,
-            who = mode ?: TvMode.FULL,
+            who = mode ?: _state.value.who,
         )
         when (s) {
             RunStep.PICK -> openPick()
@@ -132,19 +148,31 @@ class FirstRunController(
 
     /**
      * Something the phone or the TV did: a subscription added (the subscription step moves on), its
-     * channels in or failed (the download step moves on or says so).
+     * channels in or failed (the download step moves on or says so), channels picked on the phone
+     * (Run-pick moves on), the PIN set on the page (first run ends).
      */
     fun changed() {
+        if (ended) return
         val s = _state.value
         when (s.step) {
-            RunStep.SUBSCRIPTION -> if (host.subscriptions() > subsAtEntry) go(RunStep.DOWNLOAD, skip = true)
+            RunStep.SUBSCRIPTION -> if (host.subscriptions() > subsAtEntry || host.hasLineup()) go(RunStep.DOWNLOAD, skip = true)
             RunStep.DOWNLOAD -> when (host.downloaded()) {
                 true -> go(RunStep.PICK, skip = true)
                 false -> _state.value = s.copy(downloadFailed = true, downloading = host.downloadingName())
                 null -> _state.value = s.copy(downloadFailed = false, downloading = host.downloadingName())
             }
+            RunStep.PICK -> scope.launch {
+                val mine = safe { data.mine() } ?: return@launch
+                if (_state.value.step == RunStep.PICK && mine.any { pickKeyOf(it) !in pickedHere }) go(RunStep.WHO, skip = true)
+            }
+            RunStep.PIN -> if (host.pinSet()) end()
             else -> Unit
         }
+    }
+
+    /** Telly left the screen: a PIN half typed leaves memory, and the pad starts again when it is back. */
+    fun screenGone() {
+        if (_state.value.step == RunStep.PIN && !ended && pad.isOpen) pad.openSet()
     }
 
     /** Every named key is first run's; keys Telly has no name for (volume) go on to the system (A1). */
@@ -153,16 +181,18 @@ class FirstRunController(
         val s = _state.value
         if (s.step == RunStep.PIN) {
             val handled = pad.onKey(key, repeat)
-            // BACK closed the pad: back to who the TV is for.
-            if (!pad.isOpen && !ended) go(RunStep.WHO, skip = false)
+            // BACK closed the pad: back to who the TV is for, to choose again.
+            if (!pad.isOpen && !ended) { mode = null; go(RunStep.WHO, skip = false) }
             return handled || key == RemoteKey.BACK
         }
         if (repeat && key !in ARROWS) return true
         val back = key == RemoteKey.BACK || key == RemoteKey.ESCAPE
+        val toEnd = if (rtl) RemoteKey.LEFT else RemoteKey.RIGHT
+        val toStart = if (rtl) RemoteKey.RIGHT else RemoteKey.LEFT
         when (s.step) {
             RunStep.LANGUAGE -> when (key) {
-                RemoteKey.UP, RemoteKey.LEFT -> _state.value = s.copy(focus = (s.focus - 1).coerceAtLeast(0))
-                RemoteKey.DOWN, RemoteKey.RIGHT -> _state.value = s.copy(focus = (s.focus + 1).coerceAtMost(host.languages.lastIndex))
+                RemoteKey.UP, toStart -> _state.value = s.copy(focus = (s.focus - 1).coerceAtLeast(0))
+                RemoteKey.DOWN, toEnd -> _state.value = s.copy(focus = (s.focus + 1).coerceAtMost(host.languages.lastIndex))
                 RemoteKey.OK -> chooseLanguage(s.focus)
                 // The first step: BACK has nowhere to go, and never leaves Telly.
                 else -> Unit
@@ -175,11 +205,11 @@ class FirstRunController(
                 key == RemoteKey.OK && s.downloadFailed -> { host.retryDownload(); _state.value = s.copy(downloadFailed = false) }
                 back -> go(RunStep.SUBSCRIPTION, skip = false)
             }
-            RunStep.PICK -> if (back) go(RunStep.SUBSCRIPTION, skip = false) else onPickKey(key, rtl)
+            RunStep.PICK -> if (back) go(RunStep.SUBSCRIPTION, skip = false) else onPickKey(key, toEnd, toStart)
             RunStep.WHO -> when {
                 // The cards sit side by side, Full at the start: the arrows mirror right to left.
-                key == RemoteKey.UP || key == (if (rtl) RemoteKey.RIGHT else RemoteKey.LEFT) -> _state.value = s.copy(who = TvMode.FULL)
-                key == RemoteKey.DOWN || key == (if (rtl) RemoteKey.LEFT else RemoteKey.RIGHT) -> _state.value = s.copy(who = TvMode.SIMPLE)
+                key == RemoteKey.UP || key == toStart -> _state.value = s.copy(who = TvMode.FULL)
+                key == RemoteKey.DOWN || key == toEnd -> _state.value = s.copy(who = TvMode.SIMPLE)
                 key == RemoteKey.OK -> chooseWho(s.who)
                 back -> go(RunStep.PICK, skip = false)
             }
@@ -194,13 +224,21 @@ class FirstRunController(
         go(RunStep.SUBSCRIPTION, skip = true)
     }
 
-    /** "Come back here and press OK": on with a subscription the phone added, else the TV's own form. */
+    /**
+     * "Come back here and press OK": on with a subscription the phone added, else the TV's own form.
+     * After a download that failed, OK opens the form for a better one (Run-wrong).
+     */
     private fun okOnSubscription() {
-        if (host.subscriptions() > 0) go(RunStep.DOWNLOAD, skip = true) else host.openForm()
+        when {
+            host.subscriptions() > 0 && host.downloaded() != false -> go(RunStep.DOWNLOAD, skip = true)
+            host.subscriptions() == 0 && host.hasLineup() -> go(RunStep.WHO, skip = true)
+            else -> host.openForm()
+        }
     }
 
     private fun chooseWho(m: TvMode) {
         mode = m
+        if (_state.value.failed && host.pinSet()) { _state.value = _state.value.copy(failed = false); end(); return }
         go(RunStep.PIN, skip = false)
     }
 
@@ -209,7 +247,23 @@ class FirstRunController(
         if (ended) return
         ended = true
         val m = mode ?: TvMode.FULL
-        scope.launch { host.finish(m) }
+        scope.launch {
+            if (safe { host.finish(m) } == true) return@launch
+            // Not saved (a full disk): back to who the TV is for, saying so; OK there tries again.
+            ended = false
+            mode = m
+            pad.close()
+            _state.value = FirstRunState(step = RunStep.WHO, who = m, failed = true)
+        }
+    }
+
+    /** A call to the TV's data that failed (a database error) leaves the screen up: null instead. */
+    private suspend fun <T> safe(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
     }
 
     // Run-pick (Q4).
@@ -217,11 +271,18 @@ class FirstRunController(
     private fun openPick() {
         _state.update { it.copy(pick = PickState()) }
         loading = scope.launch {
-            val source = data.sources().firstOrNull { it.kind == SourceKind.SUBSCRIPTION }
-            val cats = source?.let { data.categories(it) }.orEmpty()
-            val mine = data.mine()
+            // The subscription whose channels came: the first with categories to pick from. Only the
+            // provider's groups: My channels and Search are not Run-pick's.
+            var source: LiveSource? = null
+            var cats = emptyList<LiveCategory>()
+            for (src in safe { data.sources() }.orEmpty().filter { it.kind == SourceKind.SUBSCRIPTION }) {
+                val groups = safe { data.categories(src) }.orEmpty().filter { it.kind == CategoryKind.GROUP }
+                if (groups.isNotEmpty()) { source = src; cats = groups; break }
+            }
+            val mine = safe { data.mine() }.orEmpty()
             // Channels already picked (a restart mid-pick) keep their numbers.
-            val picked = mine.mapNotNull { m -> m.number?.let { n -> pickKey(m)?.let { it to n } } }.toMap()
+            val picked = mine.mapNotNull { m -> m.number?.let { n -> pickKeyOf(m) to n } }.toMap()
+            pickedHere += picked.keys
             pickSource = source
             _state.update { s -> s.copy(pick = PickState(categories = cats, picked = picked, loading = cats.isNotEmpty())) }
             if (cats.isNotEmpty()) loadPage(0, 0)
@@ -231,15 +292,12 @@ class FirstRunController(
 
     private var pickSource: LiveSource? = null
 
-    /** A lineup entry's subscription channel, as the picker keys it. */
-    private fun pickKey(ch: LiveChannel): String? = if (ch.providerId != null && ch.itemId != null) "${ch.providerId}/${ch.itemId}" else null
-
     private fun loadPage(category: Int, offset: Int, focus: Int = 0) {
         val source = pickSource ?: return
         val cat = _state.value.pick?.categories?.getOrNull(category) ?: return
         loading?.cancel()
         loading = scope.launch {
-            val page = data.channels(source, cat, "", offset, PAGE)
+            val page = safe { data.channels(source, cat, "", offset, PAGE) } ?: LivePage(0, offset, emptyList())
             _state.update { s ->
                 val p = s.pick ?: return@update s
                 if (p.category != category) s
@@ -248,17 +306,15 @@ class FirstRunController(
         }
     }
 
-    private fun onPickKey(key: RemoteKey, rtl: Boolean) {
+    private fun onPickKey(key: RemoteKey, toEnd: RemoteKey, toStart: RemoteKey) {
         val p = _state.value.pick ?: return
-        val toEnd = if (rtl) RemoteKey.LEFT else RemoteKey.RIGHT
-        val toStart = if (rtl) RemoteKey.RIGHT else RemoteKey.LEFT
         fun set(np: PickState) = _state.update { it.copy(pick = np) }
         when (p.column) {
             PickColumn.CATEGORIES -> when (key) {
                 RemoteKey.UP -> if (p.category > 0) { set(p.copy(category = p.category - 1, channels = emptyList(), loading = true)); loadPage(p.category - 1, 0) }
                 RemoteKey.DOWN -> if (p.category < p.categories.lastIndex) { set(p.copy(category = p.category + 1, channels = emptyList(), loading = true)); loadPage(p.category + 1, 0) }
-                    else set(p.copy(column = PickColumn.BUTTONS))
-                toEnd, RemoteKey.OK -> if (p.channels.isNotEmpty()) set(p.copy(column = PickColumn.CHANNELS))
+                // Toward the end side: the channels, or with none, the buttons.
+                toEnd, RemoteKey.OK -> set(p.copy(column = if (p.channels.isNotEmpty()) PickColumn.CHANNELS else PickColumn.BUTTONS))
                 RemoteKey.CHANNEL_DOWN -> set(p.copy(column = PickColumn.BUTTONS))
                 else -> Unit
             }
@@ -270,18 +326,19 @@ class FirstRunController(
                 RemoteKey.DOWN -> when {
                     p.channel < p.channels.lastIndex -> set(p.copy(channel = p.channel + 1))
                     p.offset + p.channels.size < p.total -> loadPage(p.category, p.offset + PAGE)
-                    else -> set(p.copy(column = PickColumn.BUTTONS))
                 }
                 RemoteKey.CHANNEL_DOWN -> if (p.offset + p.channels.size < p.total) loadPage(p.category, p.offset + PAGE)
                 RemoteKey.CHANNEL_UP -> if (p.offset > 0) loadPage(p.category, (p.offset - PAGE).coerceAtLeast(0))
                 toStart -> set(p.copy(column = PickColumn.CATEGORIES))
+                // The buttons are one step away from any channel, so Done never needs a long walk.
+                toEnd -> set(p.copy(column = PickColumn.BUTTONS))
                 RemoteKey.OK -> p.channels.getOrNull(p.channel)?.let(::togglePick)
                 else -> Unit
             }
             PickColumn.BUTTONS -> when (key) {
-                RemoteKey.UP -> if (p.categories.isNotEmpty()) set(p.copy(column = if (p.channels.isNotEmpty()) PickColumn.CHANNELS else PickColumn.CATEGORIES))
-                toStart -> set(p.copy(button = 0))
-                toEnd -> set(p.copy(button = 1))
+                RemoteKey.UP -> set(p.copy(button = 0))
+                RemoteKey.DOWN -> set(p.copy(button = 1))
+                toStart -> if (p.categories.isNotEmpty()) set(p.copy(column = if (p.channels.isNotEmpty()) PickColumn.CHANNELS else PickColumn.CATEGORIES))
                 RemoteKey.OK -> go(RunStep.WHO, skip = false)
                 else -> Unit
             }
@@ -294,10 +351,15 @@ class FirstRunController(
         scope.launch {
             val p = _state.value.pick ?: return@launch
             if (key in p.picked) {
-                data.mine().firstOrNull { pickKey(it) == key || it.number == p.picked[key] }?.let { data.remove(it) }
+                // By what the channel is, never by its number: the phone may have renumbered them.
+                val entry = safe { data.mine() }?.firstOrNull { pickKeyOf(it) == key } ?: return@launch
+                safe { data.remove(entry) } ?: return@launch
+                pickedHere -= key
                 _state.update { s -> s.copy(pick = s.pick?.copy(picked = s.pick.picked - key)) }
             } else {
-                val n = data.add(ch) ?: return@launch
+                // A channel listed while it was in My channels carries that entry's id: added afresh.
+                val n = safe { data.add(ch.copy(lineupId = null, number = null)) } ?: return@launch
+                pickedHere += key
                 _state.update { s -> s.copy(pick = s.pick?.copy(picked = s.pick.picked + (key to n))) }
             }
         }

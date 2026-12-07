@@ -22,6 +22,8 @@ class FirstRunControllerTest {
         var lineup = false
         var pin: String? = null
         var forms = 0
+        var formsClosed = 0
+        var finishOk = true
         val saves = mutableListOf<Pair<RunStep, TvMode?>>()
         var finished: TvMode? = null
         var restoring = false
@@ -35,24 +37,32 @@ class FirstRunControllerTest {
         override fun hasLineup() = lineup
         override fun pinSet() = pin != null
         override fun openForm() { forms++ }
+        override fun closeForm() { formsClosed++ }
         override suspend fun save(step: RunStep, mode: TvMode?) { saves += step to mode }
         override suspend fun setPin(pin: String): PinChange = if (restoring) PinChange.Restoring else { this.pin = pin; PinChange.Done }
-        override suspend fun finish(mode: TvMode) { finished = mode }
+        override suspend fun finish(mode: TvMode): Boolean { if (finishOk) finished = mode; return finishOk }
     }
 
     private val source = LiveSource("p1", SourceKind.SUBSCRIPTION, "Harbour IPTV", 120, 2)
 
     private class Data(val source: LiveSource) : LiveData {
         val mine = mutableListOf<LiveChannel>()
-        val cats = listOf(LiveCategory("news", "News", 60), LiveCategory("kids", "Kids", 3))
+        // As LiveCatalog answers: My channels' row first, unnamed, then the provider's groups.
+        val cats = listOf(LiveCategory("mine", "", 0, CategoryKind.MINE), LiveCategory("news", "News", 60), LiveCategory("kids", "Kids", 3))
         override suspend fun mine() = mine.toList()
         override suspend fun sources() = listOf(LiveSource("mine", SourceKind.MINE, "", mine.size), source)
         override suspend fun categories(source: LiveSource) = cats
         override suspend fun channels(source: LiveSource, category: LiveCategory, filter: String, offset: Int, limit: Int): LivePage {
-            val all = (0 until category.count).map { LiveChannel("item:p1:${category.id}$it", "${category.name} $it", providerId = "p1", itemId = "${category.id}$it") }
+            // A channel already in My channels is listed with that entry's id, as LiveCatalog lists it.
+            val all = (0 until category.count).map { i ->
+                val inMine = mine.firstOrNull { it.itemId == "${category.id}$i" }
+                LiveChannel("item:p1:${category.id}$i", "${category.name} $i", providerId = "p1", itemId = "${category.id}$i", lineupId = inMine?.lineupId)
+            }
             return LivePage(all.size, offset, all.drop(offset).take(limit))
         }
         override suspend fun add(channel: LiveChannel): Int? {
+            // LiveCatalog: a channel carrying an entry's id is that entry, or nothing once it is gone.
+            channel.lineupId?.let { id -> return mine.firstOrNull { it.lineupId == id }?.number }
             val n = (mine.maxOfOrNull { it.number ?: 0 } ?: 0) + 1
             mine += channel.copy(key = "lineup:$n", number = n, lineupId = "l$n")
             return n
@@ -159,16 +169,81 @@ class FirstRunControllerTest {
         assertEquals(FirstRunController.PAGE - 1, r.c.state.value.pick!!.channel)
     }
 
-    @Test fun `Done or Skip for now goes on to who the TV is for`() = runTest {
+    @Test fun `Done and Skip for now are one arrow from the channels and both go on`() = runTest {
         val r = rig(RunStep.PICK) { subs = 1; down = true }
-        r.c.press(RemoteKey.DOWN, RemoteKey.DOWN)
+        r.c.press(RemoteKey.RIGHT, RemoteKey.RIGHT)
         assertEquals(PickColumn.BUTTONS, r.c.state.value.pick!!.column)
-        r.c.press(RemoteKey.RIGHT, RemoteKey.OK); runCurrent()
+        assertEquals(0, r.c.state.value.pick!!.button)
+        r.c.press(RemoteKey.DOWN)
+        assertEquals(1, r.c.state.value.pick!!.button)
+        r.c.press(RemoteKey.OK); runCurrent()
         assertEquals(RunStep.WHO, r.c.state.value.step)
     }
 
-    @Test fun `channels picked on the phone skip picking`() = runTest {
+    @Test fun `channels picked on the phone before Run-pick skip it`() = runTest {
         val r = rig(RunStep.DOWNLOAD) { subs = 1; down = true; lineup = true }
+        assertEquals(RunStep.WHO, r.c.state.value.step)
+    }
+
+    @Test fun `channels picked on the phone during Run-pick move it on - the TV's own do not`() = runTest {
+        val r = rig(RunStep.PICK) { subs = 1; down = true }
+        r.c.press(RemoteKey.RIGHT, RemoteKey.OK); runCurrent()
+        r.c.changed(); runCurrent()
+        assertEquals(RunStep.PICK, r.c.state.value.step)
+        r.data.mine += LiveChannel("lineup:9", "Phone pick", number = 9, lineupId = "l9", providerId = "p1", itemId = "kids0")
+        r.c.changed(); runCurrent()
+        assertEquals(RunStep.WHO, r.c.state.value.step)
+    }
+
+    @Test fun `taking a channel out finds it by what it is after the phone renumbered`() = runTest {
+        val r = rig(RunStep.PICK) { subs = 1; down = true }
+        r.c.press(RemoteKey.RIGHT, RemoteKey.OK); runCurrent()
+        r.c.press(RemoteKey.DOWN, RemoteKey.OK); runCurrent()
+        // The phone swaps their numbers: news0 is 2 now, news1 is 1.
+        for (i in r.data.mine.indices) r.data.mine[i] = r.data.mine[i].let { it.copy(number = if (it.itemId == "news0") 2 else 1) }
+        r.data.mine.sortBy { it.number }
+        r.c.press(RemoteKey.UP, RemoteKey.OK); runCurrent()
+        assertEquals(listOf("news1"), r.data.mine.map { it.itemId })
+    }
+
+    @Test fun `a channel taken out can be picked again after its category was read anew`() = runTest {
+        val r = rig(RunStep.PICK) { subs = 1; down = true }
+        r.c.press(RemoteKey.RIGHT, RemoteKey.OK); runCurrent()
+        r.c.tapCategory(0); runCurrent()
+        assertTrue(r.c.state.value.pick!!.channels[0].lineupId != null)
+        r.c.tapChannel(0); runCurrent()
+        assertTrue(r.data.mine.isEmpty())
+        r.c.tapChannel(0); runCurrent()
+        assertEquals(listOf("news0"), r.data.mine.map { it.itemId })
+        assertEquals(setOf("p1/news0"), r.c.state.value.pick!!.picked.keys)
+    }
+
+    @Test fun `a restart on Run-pick stays there with what was picked`() = runTest {
+        val r = rig(RunStep.PICK) { subs = 1; down = true; lineup = true }
+        assertEquals(RunStep.PICK, r.c.state.value.step)
+    }
+
+    @Test fun `the phone adding the subscription closes the TV's form`() = runTest {
+        val r = rig(RunStep.SUBSCRIPTION)
+        r.c.press(RemoteKey.OK)
+        r.host.subs = 1
+        r.c.changed(); runCurrent()
+        assertEquals(RunStep.DOWNLOAD, r.c.state.value.step)
+        assertTrue(r.host.formsClosed > 0)
+    }
+
+    @Test fun `after a failed download BACK then OK opens the TV's form for another`() = runTest {
+        val r = rig(RunStep.DOWNLOAD) { subs = 1; down = false }
+        r.c.press(RemoteKey.BACK)
+        assertEquals(RunStep.SUBSCRIPTION, r.c.state.value.step)
+        r.c.press(RemoteKey.OK)
+        assertEquals(1, r.host.forms)
+    }
+
+    @Test fun `YouTube channels added on the phone go on to who the TV is for`() = runTest {
+        val r = rig(RunStep.SUBSCRIPTION)
+        r.host.lineup = true
+        r.c.changed(); runCurrent()
         assertEquals(RunStep.WHO, r.c.state.value.step)
     }
 
@@ -196,6 +271,30 @@ class FirstRunControllerTest {
         assertEquals(TvMode.FULL, r.c.state.value.who)
         r.c.onKey(RemoteKey.RIGHT, rtl = false)
         assertEquals(TvMode.SIMPLE, r.c.state.value.who)
+    }
+
+    @Test fun `a PIN set on the page while the TV asks for one ends first run`() = runTest {
+        val r = rig(RunStep.PIN, TvMode.SIMPLE)
+        r.host.pin = "1111"
+        r.c.changed(); runCurrent()
+        assertEquals(TvMode.SIMPLE, r.host.finished)
+    }
+
+    @Test fun `an end that could not be saved says so and OK tries again`() = runTest {
+        val r = rig(RunStep.PIN, TvMode.FULL) { finishOk = false }
+        r.c.pad.typeIn("2468"); runCurrent()
+        r.c.pad.typeIn("2468"); runCurrent()
+        assertEquals(RunStep.WHO, r.c.state.value.step)
+        assertTrue(r.c.state.value.failed)
+        r.host.finishOk = true
+        r.c.press(RemoteKey.OK); runCurrent()
+        assertEquals(TvMode.FULL, r.host.finished)
+    }
+
+    @Test fun `BACK from the PIN forgets the mode so a restart asks again`() = runTest {
+        val r = rig(RunStep.PIN, TvMode.SIMPLE)
+        r.c.press(RemoteKey.BACK); runCurrent()
+        assertEquals(RunStep.WHO to null, r.host.saves.last())
     }
 
     @Test fun `two PINs that differ start the PIN again and there is no skip`() = runTest {
