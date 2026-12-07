@@ -54,6 +54,8 @@ class GuidePlanTest {
         assertEquals(a, GuidePlan.shortFrom("http://a", "u", "1"))
         assertNotEquals(a, GuidePlan.shortFrom("http://b", "u", "1"))
         assertNotEquals(a, GuidePlan.shortFrom("http://a", "v", "1"))
+        // Two accounts whose names share a 32-bit hash are still told apart.
+        assertNotEquals(GuidePlan.shortFrom("http://a", "Aa", "1234"), GuidePlan.shortFrom("http://a", "BB", "1234"))
         assertTrue(GuidePlan.shortKey("ch", a).startsWith(GuidePlan.shortPrefix("ch")))
     }
 }

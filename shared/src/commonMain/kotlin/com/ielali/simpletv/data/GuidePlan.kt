@@ -24,8 +24,15 @@ object GuidePlan {
      * Where a short guide comes from: the provider's address, account and stream. A cached one is
      * only shown for the same, so a subscription moved to another server never shows the old titles.
      */
-    fun shortFrom(url: String, username: String?, streamId: String): String =
-        "$url|${username.orEmpty()}|$streamId".hashCode().toUInt().toString(16)
+    fun shortFrom(url: String, username: String?, streamId: String): String {
+        // FNV-1a over 64 bits: String.hashCode's 32 bits let two accounts collide ("Aa" and "BB").
+        var h = 0xcbf29ce484222325uL
+        for (c in "$url|${username.orEmpty()}|$streamId") {
+            h = h xor c.code.toULong()
+            h *= 0x100000001b3uL
+        }
+        return h.toString(16)
+    }
 
     /** The guide sources a subscription publishes itself: Xtream's xmltv.php, or an M3U header's guide. */
     fun providerSources(providerId: String): List<String> = listOf("xt:$providerId", "m3u:$providerId")

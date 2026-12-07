@@ -98,6 +98,8 @@ class GuideService(
     }
     /** One request per stream, the Guide's one at a time, backing off on failures (shared with the sweep). */
     private val shortGate = ShortGuideGate(clock)
+    /** Stream ids read off the addresses of playlist-loaded subscription rows, by row key. */
+    private val itemStreams = ConcurrentHashMap<String, String>()
     private val overrides = ConcurrentHashMap<String, String>()
     private val refreshLock = Mutex()
     private val overridesLock = Mutex()
@@ -426,31 +428,36 @@ class GuideService(
      * lineup's sweep uses; whether it has programmes.
      */
     suspend fun shortGuide(row: LiveChannel): Boolean {
-        val key = itemShortKey(row) ?: return false
-        val provider = row.providerId?.let(providers::find) ?: return false
-        val streamId = XtreamGuide.streamId(row.itemId, "") ?: return false
-        val at = clock()
-        synchronized(itemShort) { itemShort[key] }?.let { (when_, list) ->
-            if (fresh(when_, list, at)) return list.isNotEmpty()
+        if (row.lineupId != null) return false
+        val pid = row.providerId ?: return false
+        val itemId = row.itemId ?: return false
+        // A playlist-loaded channel's id is made up: its stream id is at the end of its address (ADR-020).
+        if (XtreamGuide.streamId(itemId, "") == null && !itemStreams.containsKey(row.key)) {
+            val url = runCatching { catalogs.item(pid, CatalogType.LIVE, itemId)?.url }.getOrNull()
+            XtreamGuide.streamId(null, url.orEmpty())?.let { itemStreams[row.key] = it }
         }
+        val key = itemShortKey(row) ?: return false
+        val provider = providers.find(pid) ?: return false
+        val streamId = streamIdOf(row) ?: return false
         val list = shortGate.queued(GuidePlan.shortFrom(provider.url, provider.username, streamId)) {
             fetchShort(provider, streamId, ProviderLoader.agentsFor(provider).first())
         } ?: return false
-        synchronized(itemShort) { itemShort[key] = at to list }
+        // The subscription's server or account changed while it was asked: the answer is not its.
+        if (itemShortKey(row) != key) return false
+        synchronized(itemShort) { itemShort[key] = clock() to list }
         return list.isNotEmpty()
     }
+
+    /** A subscription row's Xtream stream id: its item id, or the one read off its address. */
+    private fun streamIdOf(row: LiveChannel): String? = XtreamGuide.streamId(row.itemId, "") ?: itemStreams[row.key]
 
     /** Where [row]'s short guide is kept: by its key, and the server, account and stream it comes from. */
     private fun itemShortKey(row: LiveChannel): String? {
         if (row.lineupId != null) return null
         val provider = row.providerId?.let(providers::find)?.takeIf { it.kind == ProviderKind.XTREAM } ?: return null
-        val streamId = XtreamGuide.streamId(row.itemId, "") ?: return null
+        val streamId = streamIdOf(row) ?: return null
         return GuidePlan.shortKey(row.key, GuidePlan.shortFrom(provider.url, provider.username, streamId))
     }
-
-    /** Fetched within 30 minutes and still covering now (or empty then): not asked again yet. */
-    private fun fresh(fetchedAt: Long, list: List<Programme>, at: Long) =
-        at - fetchedAt < 30 * MINUTE && (list.isEmpty() || list.any { it.start <= at && at < it.stop })
 
     private suspend fun fetchShort(provider: Provider, streamId: String, agent: String): List<Programme>? = withContext(Dispatchers.IO) {
         fetcher.get(
@@ -469,11 +476,17 @@ class GuideService(
         if (provider.kind != ProviderKind.XTREAM) return
         val cached = short[ch.id]
         val at = clock()
-        if (cached != null && fresh(cached.first, cached.second, at)) return
-        val list = shortGate.fetch(GuidePlan.shortFrom(provider.url, provider.username, streamId)) {
+        if (cached != null && ShortGuideGate.fresh(cached.first, cached.second, at)) return
+        val keyBefore = shortKeyFor(ch)
+        val from = GuidePlan.shortFrom(provider.url, provider.username, streamId)
+        // Shared with the Guide: a stream it has just read is not asked again (no back-off here, so
+        // tuning asks as it always has, ADR-020).
+        val list = shortGate.fetch(from) {
             fetchShort(provider, streamId, ch.headers["User-Agent"] ?: ProviderLoader.agentsFor(provider).first())
         } ?: return
-        short[ch.id] = at to list
+        // The subscription's server or account changed while it was asked: the answer is not its.
+        if (shortKeyFor(ch) != keyBefore) return
+        short[ch.id] = (shortGate.kept(from)?.first ?: at) to list
         // Kept with the rest of the guide, so it is on screen straight away after a restart.
         runCatching { dao.replaceChannel(shortKeyFor(ch) ?: return@runCatching, list, GuidePlan.shortPrefix(ch.id)) }
         _version.value++

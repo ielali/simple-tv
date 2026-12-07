@@ -1,6 +1,7 @@
 package com.ielali.simpletv.tv
 
 import com.ielali.simpletv.data.Programme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -144,9 +145,9 @@ class GuideController(
     private var checkGen = 0
     /** Asks the provider's short guide for the rows on screen once focus rests (slice 5). */
     private var shortJob: Job? = null
-    /** The screen ([first] row and [gen]) [shortJob] is for: another one starts it over. */
-    private var shortAnchor: Pair<Int, Int>? = null
-    /** Rows of this list already asked for: one with no answer is not asked again for the list. */
+    /** Where focus rested ([GuideState.row], [GuideState.first] and [gen]) for [shortJob]: a move starts it over. */
+    private var shortAnchor: Triple<Int, Int, Int>? = null
+    /** Rows asked for while focus has rested there: each is asked once per rest. */
     private val shortTried = HashSet<String>()
     /** Counts the plays asked for: a subscription's channel checked (F4) plays only if nothing has happened since. */
     private var playGen = 0
@@ -179,12 +180,15 @@ class GuideController(
             if (!s.paged) rollOver()
         }
         tick()
+        restShort()
     }
 
     /** Focus leaves the Guide's content (to the tab row, full screen); the grid stays drawn and on time. */
     fun leave() {
         switcherGen++
         playGen++
+        // Focus no longer rests on the grid: no short guide is asked (Q5).
+        shortJob?.cancel(); shortAnchor = null
         _state.value = _state.value.copy(active = false, pill = false, switcher = null)
     }
 
@@ -238,7 +242,7 @@ class GuideController(
         val forward = if (rtl) RemoteKey.LEFT else RemoteKey.RIGHT
         val backward = if (rtl) RemoteKey.RIGHT else RemoteKey.LEFT
         return when (key) {
-            RemoteKey.UP -> if (s.row == 0) { if (!repeat) _state.value = s.copy(pill = true); HANDLED } else { focusRow(s.row - step); HANDLED }
+            RemoteKey.UP -> if (s.row == 0) { if (!repeat) { _state.value = s.copy(pill = true); restShort() }; HANDLED } else { focusRow(s.row - step); HANDLED }
             RemoteKey.DOWN -> { focusRow(s.row + step); HANDLED }
             in PAGE_UP_KEYS -> { focusRow(s.row - VISIBLE_ROWS); HANDLED }
             in PAGE_DOWN_KEYS -> { focusRow(s.row + VISIBLE_ROWS); HANDLED }
@@ -253,7 +257,7 @@ class GuideController(
 
     /** The category pill (Q2): OK opens the list, DOWN returns to the grid, UP and BACK go to the tab row. */
     private fun pillKey(key: RemoteKey, repeat: Boolean): GuideResult = when (key) {
-        RemoteKey.DOWN -> { _state.value = _state.value.copy(pill = false); HANDLED }
+        RemoteKey.DOWN -> { _state.value = _state.value.copy(pill = false); restShort(); HANDLED }
         RemoteKey.OK -> { if (!repeat) openSwitcher(); HANDLED }
         RemoteKey.UP, RemoteKey.BACK, RemoteKey.ESCAPE -> { if (!repeat) leave(); GuideResult(true, toTabs = !repeat) }
         RemoteKey.LEFT, RemoteKey.RIGHT, RemoteKey.MENU -> HANDLED
@@ -668,29 +672,29 @@ class GuideController(
         wanted.filter { it !in pages && it !in loadingPages }.forEach(::loadPage)
         prune(first, last)
         loadCells(first, last)
-        restShort(first)
+        restShort()
     }
 
     /**
-     * Once the rows on screen have rested [SHORT_REST_MS], asks the provider's short guide, one row at
-     * a time, for each subscription's channel the XMLTV guides left empty (Q5). Another screen (a move
-     * that scrolls, another list or window) drops the wait and whatever answers after it.
+     * Once focus has rested on a row of the grid for [SHORT_REST_MS], asks the provider's short guide,
+     * one row at a time, for each subscription's channel on screen the XMLTV guides left empty (Q5).
+     * Any move, another list or window, or focus leaving the grid drops the wait and whatever answers
+     * after it. A row whose answer failed is asked again at a later rest (the service backs off).
      */
-    private fun restShort(first: Int) {
-        val anchor = first to gen
+    private fun restShort() {
+        val s0 = _state.value
+        if (!s0.active || s0.pill || s0.switcher != null || s0.checking) { shortJob?.cancel(); shortAnchor = null; return }
+        val anchor = Triple(s0.row, s0.first, gen)
         if (anchor == shortAnchor && shortJob?.isActive == true) return
-        if (anchor != shortAnchor) { shortJob?.cancel(); shortAnchor = anchor }
-        if (_state.value.rows.none { it != null && wantsShort(it) } && _state.value.rows.all { it != null && it.channel.key in cells }) return
-        val g = gen
+        if (anchor != shortAnchor) { shortJob?.cancel(); shortAnchor = anchor; shortTried.clear() }
         shortJob = scope.launch {
             delay(SHORT_REST_MS)
             while (true) {
-                val s = _state.value
-                if (g != gen || s.checking || s.first != first) return@launch
-                val ch = s.rows.firstOrNull { it != null && wantsShort(it) }?.channel ?: return@launch
+                if (!resting(anchor)) return@launch
+                val ch = _state.value.rows.firstOrNull { it != null && wantsShort(it) }?.channel ?: return@launch
                 shortTried += ch.key
-                val found = runCatching { guide.shortGuide(ch) }.getOrDefault(false)
-                if (g != gen || _state.value.first != first) return@launch
+                val found = try { guide.shortGuide(ch) } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
+                if (!resting(anchor)) return@launch
                 if (found) {
                     // Read again with the short guide among its keys.
                     cells.remove(ch.key); stale.remove(ch.key)
@@ -700,6 +704,11 @@ class GuideController(
         }
     }
 
+    /** Focus still rests where [anchor] says, in the grid. */
+    private fun resting(anchor: Triple<Int, Int, Int>): Boolean {
+        val s = _state.value
+        return anchor == shortAnchor && Triple(s.row, s.first, gen) == anchor && s.active && !s.pill && s.switcher == null && !s.checking
+    }
     /** A subscription's own channel whose programmes are read and empty, not yet asked for. */
     private fun wantsShort(r: GuideRow): Boolean {
         val ch = r.channel

@@ -20,6 +20,6 @@ object GuideRows {
     ): List<String> = when {
         row.youtube || row.queue -> emptyList()
         row.lineupId != null -> lineupKeys(row.lineupId)
-        else -> listOfNotNull(scoped?.match(row.epgId, row.rawName ?: row.name, row.providerId), short(row))
+        else -> scoped?.matches(row.epgId, row.rawName ?: row.name, row.providerId).orEmpty() + listOfNotNull(short(row))
     }
 }

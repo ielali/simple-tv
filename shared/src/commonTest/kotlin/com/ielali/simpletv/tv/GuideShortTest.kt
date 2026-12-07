@@ -74,10 +74,10 @@ class GuideShortTest {
         fun title(row: Int) = ctl.state.value.rows[row - ctl.state.value.first]?.cells?.firstOrNull { it.programme != null }?.programme?.title
     }
 
-    @Test fun `once the rows rest the empty subscription rows on screen are asked one at a time`() = runTest {
+    @Test fun `once focus rests 0_7 s the empty subscription rows on screen are asked one at a time`() = runTest {
         val r = Rig(this); r.openNews()
         assertEquals(emptyList(), r.guide.asked)
-        advanceTimeBy(GuideController.SHORT_REST_MS - 1); runCurrent()
+        advanceTimeBy(699); runCurrent()
         assertEquals(emptyList(), r.guide.asked)
         advanceTimeBy(2); runCurrent()
         // Rows 0 to 4: n1 and n2 have XMLTV listings and n3 is My channels' entry; n4 and n5 are asked.
@@ -89,37 +89,82 @@ class GuideShortTest {
     @Test fun `one request at a time and none for rows scrolled past before the rest`() = runTest {
         val r = Rig(this); r.openNews()
         val gate = CompletableDeferred<Unit>().also { r.guide.gate = it }
-        advanceTimeBy(GuideController.SHORT_REST_MS + 1); runCurrent()
+        advanceTimeBy(701); runCurrent()
         assertEquals(listOf("item:s1:n4"), r.guide.asked)
         // Scrolled on while the first is out: its answer is dropped and the old rows are not asked again.
         repeat(10) { r.ctl.onKey(RemoteKey.DOWN, rtl = false) }; runCurrent()
         gate.complete(Unit); r.guide.gate = null; runCurrent()
         assertEquals(listOf("item:s1:n4"), r.guide.asked)
-        advanceTimeBy(GuideController.SHORT_REST_MS + 1); runCurrent()
+        advanceTimeBy(701); runCurrent()
         val first = r.ctl.state.value.first
         assertEquals((first until first + 5).map { "item:s1:n${it + 1}" }, r.guide.asked.drop(1))
     }
 
-    @Test fun `a row with no short guide is not asked again in the same list`() = runTest {
+    @Test fun `a row with no answer is asked once per rest and again at the next`() = runTest {
         val r = Rig(this)
         r.guide.provider -= "item:s1:n4"
         r.openNews()
-        advanceTimeBy(GuideController.SHORT_REST_MS + 1); runCurrent()
-        r.ctl.onKey(RemoteKey.DOWN, rtl = false); runCurrent()
         advanceTimeBy(60_000); runCurrent()
         assertEquals(1, r.guide.asked.count { it == "item:s1:n4" })
+        // Focus moves and rests again: asked again (the service holds a failed stream back).
+        r.ctl.onKey(RemoteKey.DOWN, rtl = false); runCurrent()
+        advanceTimeBy(60_000); runCurrent()
+        assertEquals(2, r.guide.asked.count { it == "item:s1:n4" })
+    }
+
+    @Test fun `a move before 0_7 s starts the wait over`() = runTest {
+        val r = Rig(this); r.openNews()
+        advanceTimeBy(650); runCurrent()
+        // Down a row: the screen does not scroll, but focus has moved.
+        r.ctl.onKey(RemoteKey.DOWN, rtl = false); runCurrent()
+        // 0.7 s after opening, but only 50 ms after the move: nothing yet.
+        advanceTimeBy(50); runCurrent()
+        assertEquals(emptyList(), r.guide.asked)
+        advanceTimeBy(649); runCurrent()
+        assertEquals(emptyList(), r.guide.asked)
+        advanceTimeBy(2); runCurrent()
+        assertEquals("item:s1:n4", r.guide.asked.first())
+    }
+
+    @Test fun `an answer after a move within the screen is dropped`() = runTest {
+        val r = Rig(this); r.openNews()
+        val gate = CompletableDeferred<Unit>().also { r.guide.gate = it }
+        advanceTimeBy(701); runCurrent()
+        assertEquals(listOf("item:s1:n4"), r.guide.asked)
+        r.ctl.onKey(RemoteKey.DOWN, rtl = false); runCurrent()
+        gate.complete(Unit); r.guide.gate = null; runCurrent()
+        // Not drawn from the dropped answer: the row is read again only at the next rest.
+        assertEquals(null, r.title(3))
+        advanceTimeBy(701); runCurrent()
+        assertEquals("short|item:s1:n4 on", r.title(3))
+    }
+
+    @Test fun `nothing is asked once focus leaves the grid or before it comes in`() = runTest {
+        val r = Rig(this); r.openNews()
+        advanceTimeBy(300); runCurrent()
+        // Full screen, or the tab row: focus is no longer on the grid.
+        r.ctl.leave()
+        advanceTimeBy(60_000); runCurrent()
+        assertEquals(emptyList(), r.guide.asked)
+        // The tab drawn with focus on the tab row asks nothing either.
+        r.ctl.open(); runCurrent()
+        advanceTimeBy(60_000); runCurrent()
+        assertEquals(emptyList(), r.guide.asked)
+        r.ctl.enter(); runCurrent()
+        advanceTimeBy(701); runCurrent()
+        assertEquals(listOf("item:s1:n4", "item:s1:n5"), r.guide.asked)
     }
 
     @Test fun `an answer after the list changed is dropped`() = runTest {
         val r = Rig(this); r.openNews()
         val gate = CompletableDeferred<Unit>().also { r.guide.gate = it }
-        advanceTimeBy(GuideController.SHORT_REST_MS + 1); runCurrent()
+        advanceTimeBy(701); runCurrent()
         r.ctl.openAt(Place(sub, LiveCategory("Sport", "Sport", 2), "", 0, 2), r.data.sport[0]); runCurrent()
         gate.complete(Unit); r.guide.gate = null; runCurrent()
         assertEquals("Sport", r.ctl.state.value.category?.id)
         assertTrue(r.ctl.state.value.rows.none { it?.channel?.key == "item:s1:n4" })
         // Sport's own rows are asked once they rest.
-        advanceTimeBy(GuideController.SHORT_REST_MS + 1); runCurrent()
+        advanceTimeBy(701); runCurrent()
         assertEquals(listOf("item:s1:n4", "item:s1:s1", "item:s1:s2"), r.guide.asked)
     }
 

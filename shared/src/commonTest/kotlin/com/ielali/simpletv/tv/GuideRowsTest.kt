@@ -26,6 +26,8 @@ class GuideRowsTest {
         // The tidied name on screen matches a different guide channel than the raw one.
         assertNotEquals(GuideMatch.normalise(raw), GuideMatch.normalise(shown))
         val row = LiveChannel("item:p1:9", shown, providerId = "p1", itemId = "9", rawName = raw)
+        // Its own guide's channel, then a free guide's for the same name.
+        assertEquals(listOf("xt:p1|news", "free|one"), keys(row.copy(rawName = "News One HD", epgId = "news")))
         assertEquals(listOf("xt:p1|news"), keys(row))
         // Without the raw name (an older row), the name shown is used.
         assertEquals(listOf("free|one"), keys(row.copy(rawName = null)))
@@ -37,6 +39,19 @@ class GuideRowsTest {
         assertEquals(listOf("g|chosen", "short|l1|f"), keys(inCategory))
         // Its guide turned off on the page: nothing, not a match of its own.
         assertEquals(emptyList(), keys(inCategory.copy(lineupId = "l2")))
+    }
+
+    @Test
+    fun `a subscription's channel reads the XMLTV guides before the provider's short guide`() {
+        val row = LiveChannel("item:p1:9", "News One", providerId = "p1", itemId = "9", rawName = "NEWS | News One", epgId = "news")
+        val short = { r: LiveChannel -> "short|${r.key}|f" }
+        assertEquals(listOf("xt:p1|news", "short|item:p1:9|f"), GuideRows.keys(row, { lineup[it].orEmpty() }, scoped, short))
+        // With no XMLTV match, the short guide alone.
+        val unmatched = row.copy(rawName = "Unknown", name = "Unknown", epgId = null)
+        assertEquals(listOf("short|item:p1:9|f"), GuideRows.keys(unmatched, { lineup[it].orEmpty() }, scoped, short))
+        // My channels' entries keep their banner's order: the short guide is never added for them.
+        val entry = LiveChannel("lineup:l1", "News One", lineupId = "l1", providerId = "p1", itemId = "9")
+        assertEquals(listOf("g|chosen", "short|l1|f"), GuideRows.keys(entry, { lineup[it].orEmpty() }, scoped, short))
     }
 
     @Test

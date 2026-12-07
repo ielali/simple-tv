@@ -259,6 +259,23 @@ object GuideMatch {
             return find(order.filter { it in own }.mapNotNull(bySource::get))
                 ?: find(order.filter { !GuidePlan.isProviderSource(it) }.mapNotNull(bySource::get))
         }
+
+        /**
+         * As [match], but both: its own guide's channel, then the free guides' (the Guide grid reads
+         * the first with programmes, so an own match a guide kept for My channels only left empty
+         * falls back to a free guide's listings).
+         */
+        fun matches(epgId: String?, name: String, providerId: String?): List<String> {
+            val own = providerId?.let(GuidePlan::providerSources).orEmpty()
+            val id = epgId?.lowercase()?.takeIf { it.isNotEmpty() }
+            val n = normalise(name).takeIf { it.isNotEmpty() }
+            fun find(sources: List<Pair<Map<String, String>, Map<String, String>>>): String? =
+                id?.let { i -> sources.firstNotNullOfOrNull { it.first[i] } } ?: n?.let { k -> sources.firstNotNullOfOrNull { it.second[k] } }
+            return listOfNotNull(
+                find(order.filter { it in own }.mapNotNull(bySource::get)),
+                find(order.filter { !GuidePlan.isProviderSource(it) }.mapNotNull(bySource::get)),
+            ).distinct()
+        }
     }
 }
 
