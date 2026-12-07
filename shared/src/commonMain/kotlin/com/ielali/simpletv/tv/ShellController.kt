@@ -140,7 +140,7 @@ class ShellController(
     private fun tune(key: RemoteKey, s: ShellState): ShellResult {
         val live = live ?: return NOT_HANDLED
         leaveLibraries()
-        guide?.leave()
+        guide?.hide()
         live.enter()
         _state.value = s.copy(tab = Tab.LIVE, focus = ShellFocus.CONTENT, modeDialog = null)
         return ShellResult(live.onKey(key, rtl = false).handled)
@@ -485,7 +485,7 @@ class ShellController(
 
     private fun move(tab: Tab) {
         leaveLibraries()
-        guide?.leave()
+        if (tab == Tab.GUIDE) guide?.open() else guide?.hide()
         _state.value = _state.value.copy(tab = tab, focus = ShellFocus.TABS)
         // Films and Series read their rows as the tab is chosen, and again each time it is.
         library(tab)?.open()

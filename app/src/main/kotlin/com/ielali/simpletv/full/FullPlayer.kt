@@ -50,23 +50,23 @@ fun FullPlayer(p: Player, digits: String, nowNext: NowNext?, video: @Composable 
         when (p.stage) {
             PlayerStage.LOADING -> Loading(p.channel)
             PlayerStage.PLAYING -> if (p.banner) Banner {
-                if (p.channel.queue) QueueBanner(p, backTo(p)) else PlayingBanner(p.channel, nowNext, backTo(p))
+                if (p.channel.queue) QueueBanner(p, backTo(p, digits)) else PlayingBanner(p.channel, nowNext, backTo(p, digits))
             }
             PlayerStage.NO_SIGNAL -> {
                 Box(Modifier.fillMaxSize().background(TellyColors.Scrim))
-                Banner { Notice(p.channel, R.string.player_no_signal, R.string.player_no_signal_body, spinner = true, backTo(p)) }
+                Banner { Notice(p.channel, R.string.player_no_signal, R.string.player_no_signal_body, spinner = true, backTo(p, digits)) }
             }
             PlayerStage.EMPTY -> {
                 // Nothing to play yet: the tile above the banner, and the TV looks again each minute (A2).
                 Box(Modifier.fillMaxSize().background(TellyColors.Ground).padding(bottom = 200.dp), contentAlignment = Alignment.Center) { LogoTile(p.channel, 160.dp) }
                 Banner {
-                    Notice(p.channel, if (p.checking) R.string.checking_films else R.string.no_films, R.string.queue_empty_body, spinner = p.checking, backTo(p))
+                    Notice(p.channel, if (p.checking) R.string.checking_films else R.string.no_films, R.string.queue_empty_body, spinner = p.checking, backTo(p, digits))
                 }
             }
             PlayerStage.ELSEWHERE -> {
                 // The tile in the space above the banner.
                 Box(Modifier.fillMaxSize().background(TellyColors.Ground).padding(bottom = 200.dp), contentAlignment = Alignment.Center) { LogoTile(p.channel, 160.dp) }
-                Banner { Notice(p.channel, R.string.player_elsewhere, R.string.player_elsewhere_body, spinner = false, backTo(p)) }
+                Banner { Notice(p.channel, R.string.player_elsewhere, R.string.player_elsewhere_body, spinner = false, backTo(p, digits)) }
             }
         }
         if (digits.isNotEmpty()) Digits(digits, Modifier.align(Alignment.TopEnd))
@@ -74,7 +74,9 @@ fun FullPlayer(p: Player, digits: String, nowNext: NowNext?, video: @Composable 
 }
 
 /** Where BACK goes: Search for a channel played from its results, Live TV otherwise. */
-private fun backTo(p: Player): Int = when {
+/** What BACK does on the banner: cancels typed digits first (Q6), then returns where playback came from. */
+private fun backTo(p: Player, digits: String): Int = when {
+    digits.isNotEmpty() -> R.string.hint_cancel
     p.origin == PlayOrigin.GUIDE -> R.string.tab_guide
     p.place.category.kind == CategoryKind.SEARCH -> R.string.tab_search
     else -> R.string.tab_live

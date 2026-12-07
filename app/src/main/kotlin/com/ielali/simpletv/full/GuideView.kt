@@ -18,10 +18,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
@@ -56,6 +59,8 @@ import com.ielali.simpletv.tv.GuideState
 private val ChannelColumn = 196.dp
 private val CellGap = 4.dp
 private val CellShape = RoundedCornerShape(12.dp)
+/** The most a focused cell grows across, both sides together: a 30-minute cell's 6%. */
+private val MaxLift = 16.dp
 
 /**
  * The Guide (M6, board Guide / Guide-AR): half-hour columns across, five channels down, the gold now
@@ -70,6 +75,8 @@ fun GuideView(state: GuideState, onCell: (row: Int, cell: Int) -> Unit = { _, _ 
             Text(stringResource(R.string.my_channels_empty), color = TellyColors.Text, fontSize = TellyType.Section, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(10.dp))
             Text(stringResource(R.string.my_channels_empty_hint), color = TellyColors.Muted, fontSize = TellyType.Body, modifier = Modifier.width(560.dp))
+            Spacer(Modifier.weight(1f))
+            Hints(state)
         }
         return
     }
@@ -121,6 +128,7 @@ private fun GuideRowView(state: GuideState, index: Int, row: GuideRow?, timeline
     Row(Modifier.fillMaxSize().semantics { isTraversalGroup = true }, verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.width(ChannelColumn).padding(end = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             row?.channel?.number?.let { Pill(it.toString(), TellyColors.Gold, TellyColors.Ground, ltr = true, small = true) }
+            row?.channel?.let { LogoTile(it, 32.dp) }
             Text(
                 row?.channel?.name.orEmpty(), color = if (focusedRow) TellyColors.Text else Color(0xFFD9DFEB),
                 fontSize = 18.sp, fontWeight = if (focusedRow) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -159,7 +167,14 @@ private fun Cell(state: GuideState, channel: String, cell: GuideCell, focused: B
             .offset(x = x)
             .width(w.coerceAtLeast(1.dp))
             .fillMaxHeight()
-            .scale(if (focused) TellyDimens.FocusScale else 1f)
+            // The one lift (ADR-036), but no more than a short cell's across: a cell the width of the
+            // window would otherwise grow into the channel names.
+            .graphicsLayer {
+                if (focused) {
+                    scaleY = TellyDimens.FocusScale
+                    scaleX = minOf(TellyDimens.FocusScale, 1f + MaxLift.toPx() / size.width.coerceAtLeast(1f))
+                }
+            }
             .background(fill, CellShape)
             .then(
                 when {
@@ -177,7 +192,11 @@ private fun Cell(state: GuideState, channel: String, cell: GuideCell, focused: B
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
-        Text(title, color = ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // Laid out in the title's own direction: Android places a cut-short left-to-right line in a
+        // right-to-left layout by its uncut width, so its start fell outside the cell in Arabic.
+        OwnDirection(title) {
+            Text(title, color = ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
+        }
     }
 }
 
@@ -191,7 +210,7 @@ private fun Detail(state: GuideState) {
         Modifier.fillMaxWidth().padding(top = 12.dp).background(TellyColors.Card, RoundedCornerShape(TellyDimens.RadiusCard))
             .heightIn(min = 84.dp).padding(horizontal = 20.dp, vertical = 10.dp),
     ) {
-        if (row == null || !state.active) return@Column
+        if (row == null) return@Column
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
                 p?.title ?: stringResource(R.string.guide_no_data), color = if (p == null) TellyColors.Muted else TellyColors.Text,
@@ -202,16 +221,23 @@ private fun Detail(state: GuideState) {
         val span = if (p != null) stringResource(R.string.guide_span, clock(p.start), clock(p.stop), row.channel.name) else row.channel.name
         Text(span, color = TellyColors.Muted, fontSize = captionSize(), maxLines = 1, overflow = TextOverflow.Ellipsis)
         p?.desc?.takeIf { it.isNotBlank() }?.let {
-            Text(it, color = Color(0xFFD9DFEB), fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            OwnDirection(it) { Text(it, color = Color(0xFFD9DFEB), fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth()) }
         }
     }
 }
 
-/** What each key does now: OK watches (the channel, on a later programme: Q3), OK held opens options, BACK goes up (Q6). */
+/**
+ * What each key does now (Q6): in the grid, OK watches (the channel, on a later programme: Q3), OK
+ * held opens options and BACK goes to the tab row; on the tab row, BACK goes to Live TV.
+ */
 @Composable
 private fun Hints(state: GuideState) {
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            if (!state.active) {
+                KeyHint(stringResource(R.string.hint_back), stringResource(R.string.tab_live))
+                return@Row
+            }
             if (state.focusedRow != null) {
                 val later = state.focusedCell?.let { it.start > state.now } == true
                 KeyHint(stringResource(R.string.hint_ok), stringResource(if (later) R.string.hint_watch_channel else R.string.hint_watch))
@@ -221,3 +247,12 @@ private fun Hints(state: GuideState) {
         }
     }
 }
+
+/** [content] laid out in [text]'s own direction (see Cell). */
+@Composable
+private fun OwnDirection(text: String, content: @Composable () -> Unit) =
+    CompositionLocalProvider(LocalLayoutDirection provides if (ltr(text)) LayoutDirection.Ltr else LayoutDirection.Rtl, content = content)
+
+/** Whether [text] reads left to right: by its first letter, Latin when it has none. */
+private fun ltr(text: String): Boolean =
+    text.firstOrNull { it.isLetter() }?.let { Character.getDirectionality(it) == Character.DIRECTIONALITY_LEFT_TO_RIGHT } ?: true
