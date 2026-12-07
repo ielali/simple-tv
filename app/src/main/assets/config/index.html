@@ -2916,10 +2916,11 @@ screens.settings = (() => {
     paint();
     // Signed in with the TV's code: the new-PIN form is far down the page, so take the household to it.
     if (changeNote) { const pi = $('#pinIn'); if (pi) { pi.closest('section').scrollIntoView({ block: 'center' }); pi.focus(); } }
-    loadGuideCard(); loadYtAccount(); (state.providers ? Promise.resolve() : loadCore()).then(loadCatsCount).catch(() => {});
+    loadGuideCard(); loadYtAccount();
     const [guard, keys, qr] = await Promise.all([GET('/api/guard').catch(() => null), GET('/api/keys').catch(() => []), state.qr ? state.qr : GET('/api/qr').catch(() => null), loadRatings(true)]);
     if (stale(seq)) return;
-    state.guard = guard; state.keys = keys; state.qr = qr; paint();
+    // A sub-screen (Mode, Backup, This setup page) is not painted again: it may be mid-typing.
+    state.guard = guard; state.keys = keys; state.qr = qr; if (!SUBS[route.parts[0]]) paint();
   }
   const S = () => state.settings;
   async function setSetting(patch, done) {
@@ -3061,17 +3062,8 @@ screens.settings = (() => {
     ['FULL', 'Full mode', 'Live TV, a guide, films, series and search, all with the remote. For a household that wants to browse.'],
   ];
   const modeNow = () => (S().mode === 'FULL' ? 'FULL' : 'SIMPLE');
-  /** The Settings row's caption: shown of all live categories, over every subscription. */
-  let catsCount = null;
-  const catsLine = () => catsCount ? `${fmtN(catsCount.shown)} of ${fmtN(catsCount.total)} shown` : 'Choose which categories show when browsing in Full mode';
-  async function loadCatsCount() {
-    const ps = (state.providers && state.providers.providers) || [];
-    const all = await Promise.all(ps.map((p) => GET(`/api/catalog/${encodeURIComponent(p.id)}/visibility?type=live`).catch(() => null)));
-    const got = all.filter((r) => r && r.loaded);
-    // One that could not be read would make a subtotal look like the whole: then no count at all.
-    catsCount = got.length && !all.includes(null) ? { shown: got.reduce((a, r) => a + r.shown, 0), total: got.reduce((a, r) => a + r.total, 0) } : null;
-    if (route.name === 'settings') paint();
-  }
+  /** The Settings row's caption: shown of all live categories, over every subscription (/api/status). */
+  const catsLine = () => { const st = state.status || {}; return st.categoriesTotal != null ? `${fmtN(st.categoriesShown)} of ${fmtN(st.categoriesTotal)} shown` : 'Choose which categories show when browsing in Full mode'; };
   function modeCard() {
     const m = modeNow(), name = m === 'FULL' ? 'Full' : 'Simple';
     return `<section class="card col g12" id="modeCard">
@@ -3384,7 +3376,7 @@ screens.settings = (() => {
     return `<section class="card col g8"><h2 class="sec">More for this TV</h2><div class="list">
       ${row('#/settings/mode', 'Mode', modeNow() === 'FULL' ? 'Full mode' : 'Simple mode')}
       ${row('#/cats', 'Categories on the TV', catsLine())}
-      ${row('#/settings/backup', 'Back up and restore', last)}
+      ${row('#/settings/backup', 'Back up and restore', st.restorePending ? (st.restoreStuck ? 'The TV could not finish restoring' : 'A restore is waiting') : last)}
       ${row('#/settings/page', 'This setup page', st.pageServer === false && st.mode === 'FULL' ? 'Off' : 'On')}
     </div></section>`;
   }
@@ -3510,7 +3502,6 @@ screens.settings = (() => {
         setTimeout(() => { try { localStorage.clear(); } catch (x) { /* private mode */ } location.href = location.pathname; }, 7000);
       } catch (e) { if (e.status !== 401) toast(e.message, null, 6000); }
     };
-    bindBackup(el);
     paintGuideCard(); paintYtAccount();
   }
   function bind(el) {
@@ -3711,7 +3702,7 @@ screens.first = (() => {
         <a class="opt" href="#/first/sub" style="color:inherit;text-decoration:none"><span class="icobox pr">${ico('server', 22)}</span><div class="grow"><div class="sec">I have a TV subscription</div><div class="muted">Add the details your provider gave you.</div></div>${ico('right')}</a>
         <a class="opt" href="#/add/youtube" style="color:inherit;text-decoration:none"><span class="icobox pr">${ico('yt', 22)}</span><div class="grow"><div class="sec">I want YouTube channels</div><div class="muted">Paste a link to a live channel.</div></div>${ico('right')}</a>
       </div>
-      <div class="hint">Both can be added later too. Moving from another box? <a href="#/settings">Restore a backup</a> in Settings.</div>`);
+      <div class="hint">Both can be added later too. Moving from another box? <a href="#/settings/backup">Restore a backup</a> in Settings.</div>`);
   }
   function step1Form() {
     const xt = form.kind === 'XTREAM';

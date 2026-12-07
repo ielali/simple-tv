@@ -18,6 +18,13 @@ class SettingsMergeTest {
     }
 
     @Test
+    fun `the page switch and first run have their own routes`() {
+        val current = AppSettings(mode = TvMode.SIMPLE, pageServer = true, firstRunDone = true)
+        val merged = SettingsMerge.merge(current, patch("""{"pageServer": false, "firstRunDone": false, "mode": "FULL"}"""))
+        assertEquals(current, merged)
+    }
+
+    @Test
     fun `unknown fields are ignored`() {
         val merged = SettingsMerge.merge(AppSettings(), patch("""{"nope": 1, "youtubePlayback": "YOUTUBE_APP"}"""))
         assertEquals(YouTubePlayback.YOUTUBE_APP, merged.youtubePlayback)
