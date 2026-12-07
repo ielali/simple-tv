@@ -56,9 +56,20 @@ object ModeRules {
     /** Whether the setup page runs: always in Simple mode, in Full mode as the household chose (M7). */
     fun pageRuns(s: AppSettings): Boolean = s.mode == TvMode.SIMPLE || s.pageServer
 
-    /** The page can be turned off only in Full mode: in Simple mode it is the only way to set the TV up. */
-    fun canTurnPageOff(mode: TvMode): Boolean = mode == TvMode.FULL
+    /**
+     * Why the page cannot be turned [on] or off now, or null when it can. Off only in Full mode: in
+     * Simple mode it is the only way to set the TV up. Not while a restore waits either way: its
+     * progress and Cancel are on the page, and the restore turns it on itself (Q6).
+     */
+    fun pageSwitch(mode: TvMode, on: Boolean, restorePending: Boolean): PageRefusal? = when {
+        restorePending -> PageRefusal.RESTORING
+        !on && mode == TvMode.SIMPLE -> PageRefusal.SIMPLE
+        else -> null
+    }
 }
+
+/** Why the setup page's switch was refused. */
+enum class PageRefusal { SIMPLE, RESTORING }
 
 /** The platform's side of a mode switch. Each step reports whether it worked; none throws but [save]. */
 interface ModeEffects {

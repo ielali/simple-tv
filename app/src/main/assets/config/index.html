@@ -2210,7 +2210,7 @@ screens.subs = (() => {
       <div class="divider"></div>
       <div class="col g8">
         <h3 class="sec">Remove this subscription</h3>
-        <p>${mine.length ? `This also removes its ${plural(mine.length, 'channel')} from My channels (${mine.length === 1 ? 'number' : 'numbers'} ${esc(ranges(mine.map((c) => c.number)))}). The TV will skip those numbers until you fill them. This can't be undone.` : 'None of its channels are in your lineup. This can’t be undone.'}</p>
+        <p>${mine.length ? `This also removes its ${plural(mine.length, 'channel')} from My channels (${mine.length === 1 ? 'number' : 'numbers'} ${esc(ranges(mine.map((c) => c.number)))}). The TV will skip those numbers until you fill them. This can't be undone.` : 'None of its channels are in My channels. This can’t be undone.'}</p>
         <div><button class="btn dng" id="sRemove">Remove ${esc(p.name)}${mine.length ? ' and ' + plural(mine.length, 'channel') : ''}</button></div>
       </div>` : ''}
     </section>`;
@@ -3068,7 +3068,8 @@ screens.settings = (() => {
     const ps = (state.providers && state.providers.providers) || [];
     const all = await Promise.all(ps.map((p) => GET(`/api/catalog/${encodeURIComponent(p.id)}/visibility?type=live`).catch(() => null)));
     const got = all.filter((r) => r && r.loaded);
-    catsCount = got.length ? { shown: got.reduce((a, r) => a + r.shown, 0), total: got.reduce((a, r) => a + r.total, 0) } : null;
+    // One that could not be read would make a subtotal look like the whole: then no count at all.
+    catsCount = got.length && !all.includes(null) ? { shown: got.reduce((a, r) => a + r.shown, 0), total: got.reduce((a, r) => a + r.total, 0) } : null;
     if (route.name === 'settings') paint();
   }
   function modeCard() {
@@ -3178,13 +3179,21 @@ screens.settings = (() => {
         <div><button class="btn pri" id="bkExport" ${problem || bk.busy ? 'disabled' : ''}>${bk.busy === 'export' ? '<span class="spin"></span>Making the backup…' : 'Download backup'}</button></div>`;
     const s = bk.summary;
     const made = s ? new Date(s.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
-    const cmp = (label, now, then) => `<tr><td>${label}</td><td style="text-align:end">${fmtN(now)}</td><td style="text-align:end;font-weight:700">${fmtN(then)}</td></tr>`;
+    const cmp = (label, note, now, then) => `<tr><td><div>${label}</div><div class="cap">${note}</div></td><td style="text-align:end">${now}</td><td style="text-align:end;font-weight:700">${then}</td></tr>`;
+    const nw = (s && s.now) || null;
+    const has = (f) => s && s.files.includes(f);
+    const nn = (v) => (nw ? fmtN(v) : '–');
+    const titles = (n) => plural(n, 'title');
     const inn = s
       ? `<div class="card col g8" style="padding:12px"><div style="font-weight:600" dir="auto">${esc(bk.checkedName || 'The backup')}</div><div class="cap">Made on ${esc(made)}</div>
           <div style="font-weight:600">This will replace what is on the TV now</div>
           <table class="cmp" style="width:100%;border-collapse:collapse"><thead><tr><th></th><th class="cap" style="text-align:end">Now</th><th class="cap" style="text-align:end">Backup</th></tr></thead><tbody>
-            ${s.files.includes('channels.json') ? cmp('My channels', st.channelCount, s.channels) : ''}
-            ${s.files.includes('providers.json') ? cmp('Subscriptions', st.providerCount, s.subscriptions) : ''}
+            ${has('channels.json') ? cmp('My channels', 'Numbers and order', nn(nw && nw.channels - nw.filmChannels), fmtN(s.channels - s.filmChannels)) : ''}
+            ${has('providers.json') ? cmp('Subscriptions', 'With their passwords', nn(nw && nw.subscriptions), fmtN(s.subscriptions)) : ''}
+            ${has('channels.json') ? cmp('Film and series channels', 'And their queues', nn(nw && nw.filmChannels), fmtN(s.filmChannels)) : ''}
+            ${has('settings.json') ? cmp('Settings', 'Language, update time, YouTube, hidden categories', 'kept', 'replaced') : ''}
+            ${has('watch_progress.json') ? cmp('Where everyone stopped', 'Films and episodes in progress', nw ? titles(nw.filmPlaces + nw.seriesPlaces) : '–', titles(s.filmPlaces + s.seriesPlaces)) : ''}
+            ${has('guide/overrides.json') ? cmp('Guide matches', 'Which guide listing belongs to which channel', nn(nw && nw.guideMatches), fmtN(s.guideMatches)) : ''}
           </tbody></table>
           <p class="muted">${esc(bkSummaryText(s))}</p>
           <p class="hint">Nothing changes until you confirm. ${st.pinSet ? 'The PIN stays as it is now.' : s.hasPin ? 'Afterwards this page asks for the backup’s PIN.' : ''} The TV restarts Telly when the restore finishes.</p>
@@ -3430,6 +3439,13 @@ screens.settings = (() => {
         <section class="card col g12"><h2 class="sec">TV language</h2>
           <div class="seg full" role="radiogroup">${[['', 'Same as the TV'], ['en', 'English'], ['ar', 'العربية']].map(([k, l]) => `<button data-lang="${k}" class="${lang === k ? 'on' : ''}" role="radio" aria-checked="${lang === k}" ${k === 'ar' ? 'lang="ar" dir="rtl"' : ''}>${l}</button>`).join('')}</div>
           <p class="hint">Changes the words on the TV screen, like the channel banner. This page stays in English.</p></section>
+        <section class="card col g12"><h2 class="sec">Appearance of this page</h2>
+          <div class="seg full" role="radiogroup">${[['system', 'Same as my device'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button data-theme="${k}" class="${theme === k ? 'on' : ''}" role="radio" aria-checked="${theme === k}">${l}</button>`).join('')}</div>
+          <p class="hint">Applies on this phone or computer only.</p></section>
+        <section class="card col g12"><h2 class="sec">Daily channel list update</h2>
+        <p class="muted">The TV refreshes your subscriptions' channel lists once a day.</p>
+        <label class="field"><span>Update at</span><span class="inp" style="max-width:200px"><input id="rTime" type="time" value="${esc(s.catalogRefreshTime || '04:00')}" step="300"></span></label>
+        <p class="hint">Pick a time when nobody is watching. You can also refresh any subscription now.${st.nextRefresh ? ' Next update ' + esc(whenNext(st.nextRefresh)) + '.' : ''}</p></section>
         <section class="card col g12"><h2 class="sec">On the TV</h2>
           <div class="col g8"><div><div style="font-weight:600" id="clockH">Clock in the corner</div><div class="cap">The time over the top corner of the picture while watching. It has no box behind it, so it covers very little.</div></div>
             <div class="seg full" role="radiogroup" aria-labelledby="clockH">${[['off', 'Off'], ['SMALL', 'Small'], ['LARGE', 'Large']].map(([k, l]) => `<button data-clock="${k}" class="${clockNow === k ? 'on' : ''}" role="radio" aria-checked="${clockNow === k}">${l}</button>`).join('')}</div></div>
@@ -3453,18 +3469,11 @@ screens.settings = (() => {
           <p class="muted">How long a channel plays here after you press the eye in a channel list. The time counts from the first picture, so a channel that is slow to start still plays for all of it.</p>
           <div class="seg full" role="radiogroup" aria-labelledby="pvH">${PREVIEW_TIMES.map(([k, l]) => `<button data-pvmin="${k}" class="${pvMin === k ? 'on' : ''}" role="radio" aria-checked="${pvMin === k}">${l}</button>`).join('')}</div>
           <p class="hint">Whatever you choose, a preview stops when the TV needs the same subscription, and when this page is out of sight.</p></section>
-        <section class="card col g12"><h2 class="sec">Appearance of this page</h2>
-          <div class="seg full" role="radiogroup">${[['system', 'Same as my device'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button data-theme="${k}" class="${theme === k ? 'on' : ''}" role="radio" aria-checked="${theme === k}">${l}</button>`).join('')}</div>
-          <p class="hint">Applies on this phone or computer only.</p></section>
       </div>
     </div>
-    <details class="advanced" ${adv ? 'open' : ''}><summary>${ico('right', 18)}<span class="grow">Advanced</span><span class="cap">Keys, film details, TV guide, daily update, erase</span></summary>
+    <details class="advanced" ${adv ? 'open' : ''}><summary>${ico('right', 18)}<span class="grow">Advanced</span><span class="cap">Keys, film details, TV guide, erase</span></summary>
       <div class="g2" style="margin-top:16px">
         <div class="col g24">
-          <section class="card col g12"><h2 class="sec">Daily channel list update</h2>
-          <p class="muted">The TV refreshes your subscriptions' channel lists once a day.</p>
-          <label class="field"><span>Update at</span><span class="inp" style="max-width:200px"><input id="rTime" type="time" value="${esc(s.catalogRefreshTime || '04:00')}" step="300"></span></label>
-          <p class="hint">Pick a time when nobody is watching. You can also refresh any subscription now.${st.nextRefresh ? ' Next update ' + esc(whenNext(st.nextRefresh)) + '.' : ''}</p></section>
           ${guideCard()}
         </div>
         <div class="col g24">

@@ -113,6 +113,18 @@ class BackupRoutes(
         val guideMatches: Int,
         val hasPin: Boolean,
         val expiresInSeconds: Int,
+        /** The same counts for what the TV holds now, for the page's Now / Backup comparison. */
+        val now: Now? = null,
+    )
+
+    /** What the TV holds now, counted as a backup's are. Counts only. */
+    @Serializable data class Now(
+        val channels: Int,
+        val filmChannels: Int,
+        val subscriptions: Int,
+        val filmPlaces: Int,
+        val seriesPlaces: Int,
+        val guideMatches: Int,
     )
 
     /**
@@ -216,6 +228,9 @@ class BackupRoutes(
                     is BackupContents.Prepared.Ready -> p.files
                 }
                 val counts = BackupContents.counts(ready)
+                val own = HashMap<String, ByteArray>()
+                for (slot in files) if (slot.name in Backup.FILES) slot.snapshot()?.let { own[slot.name] = it }
+                val mine = BackupContents.counts(own)
                 val token = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
                 hold(Pending(token, ready, counts.hasPin, clock() + pendingMs))
                 call.respond(
@@ -225,6 +240,7 @@ class BackupRoutes(
                         channels = counts.channels, filmChannels = counts.filmChannels, subscriptions = counts.subscriptions,
                         filmResumePoints = counts.filmResumePoints, filmPlaces = counts.filmPlaces, seriesPlaces = counts.seriesPlaces, youtubeResumePoints = counts.youtubeResumePoints,
                         guideMatches = counts.guideMatches, hasPin = counts.hasPin, expiresInSeconds = (pendingMs / 1000).toInt(),
+                        now = Now(mine.channels, mine.filmChannels, mine.subscriptions, mine.filmPlaces, mine.seriesPlaces, mine.guideMatches),
                     ),
                 )
             } finally {
@@ -244,7 +260,10 @@ class BackupRoutes(
                     ?: return@post call.problem(HttpStatusCode.BadRequest, "This check has run out. Check the file again.", "expired")
                 val id = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
                 try {
-                    withContext(Dispatchers.IO) { journal.stage(id, BackupContents.keepPin(p.files, pin())) }
+                    withContext(Dispatchers.IO) {
+                        val own = files.firstOrNull { it.name == "settings.json" }?.snapshot()
+                        journal.stage(id, BackupContents.withSettings(BackupContents.keepPin(p.files, pin()), own))
+                    }
                 } catch (e: IllegalStateException) {
                     return@post call.problem(HttpStatusCode.Conflict, RESTORE_WAITING, "restoring")
                 } catch (e: Exception) {
