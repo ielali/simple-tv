@@ -1,5 +1,6 @@
 package com.ielali.simpletv.tv
 
+import com.ielali.simpletv.data.CatalogType
 import com.ielali.simpletv.data.TvMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -11,8 +12,8 @@ enum class Tab { LIVE, GUIDE, FILMS, SERIES, SEARCH, SETTINGS }
 /** Where focus is: the tab row, or the open tab's content. */
 enum class ShellFocus { TABS, CONTENT }
 
-/** Settings' rows. M3 has only the TV mode; M7 brings the rest of the Settings board. */
-enum class SettingsItem { TV_MODE }
+/** Settings' rows: the TV mode (M3) and hidden categories (M4); M7 brings the rest of the Settings board. */
+enum class SettingsItem { TV_MODE, HIDDEN_CATEGORIES }
 
 /** The TV mode dialog (board Mode): the focused card, and whether Simple waits for a second OK. */
 data class ModeDialog(val focused: TvMode, val confirming: Boolean = false, val failed: Boolean = false)
@@ -41,9 +42,120 @@ data class ShellResult(val handled: Boolean, val action: ShellAction? = null)
 class ShellController(
     /** Live TV's content (slice 4); without it the tab says "later", as the other tabs do. */
     private val live: LiveController? = null,
+    /** The PIN pad that shows hidden categories (M4); without it Settings has only the TV mode. */
+    private val pad: PinPad? = null,
+    private val reveal: HiddenReveal? = null,
+    /** Search (M4); without it the tab says "later". */
+    private val search: SearchController? = null,
+    /** Films and Series (M5); without them the tabs say "later". */
+    private val films: LibraryController? = null,
+    private val series: LibraryController? = null,
+    /** A film's details, and the film playing full screen (M5 slice 2); without them a film says "later". */
+    private val details: FilmDetailsController? = null,
+    private val film: FilmPlayerController? = null,
+    /** A series' seasons and episodes (M5 slice 4); its episodes play in [film]. */
+    private val seriesDetails: SeriesController? = null,
 ) {
+    /** Settings' rows, top to bottom. */
+    val settingsItems: List<SettingsItem> =
+        if (pad != null && reveal != null) SettingsItem.entries else listOf(SettingsItem.TV_MODE)
+
     private val _state = MutableStateFlow(ShellState())
     val state: StateFlow<ShellState> = _state.asStateFlow()
+
+    /** Full screen was opened from Search: its BACK returns to Search, not to Live TV. */
+    private var fromSearch = false
+
+    init {
+        // Films or Series lost everything it could focus (its categories hidden from the page while
+        // focus was in its rows): the tab row has focus again.
+        films?.lost = { contentLost(Tab.FILMS) }
+        series?.lost = { contentLost(Tab.SERIES) }
+        // OK on a film's poster or search result opens its details over Films or Search, which stay
+        // as they are underneath: BACK returns to that poster or result.
+        films?.opens = ::openTitle
+        series?.opens = ::openTitle
+        search?.opens = { openTitle(it.toTitle()) }
+        // The film playing turned out to be one that is not played now (Q8), or may no longer be
+        // shown (F4): it stops. So does an episode, for its series.
+        details?.locked = { film?.close() }
+        details?.gone = { film?.close() }
+        seriesDetails?.locked = { film?.close() }
+        seriesDetails?.gone = { film?.close() }
+        // An episode ended: the next one of its series plays after "Next" (plan Q5).
+        if (seriesDetails != null) film?.nextOf = seriesDetails::next
+    }
+
+    /**
+     * A film's details or the film itself cover the shell: nothing under them takes a key or a touch.
+     * So it is while a film just asked for is still being checked (F4), before its details show.
+     */
+    private val covered: Boolean
+        get() = details?.state?.value != null || details?.opening == true || film?.state?.value != null || seriesOpen
+
+    /** A series' screen is open, or a series asked for is still being checked. */
+    private val seriesOpen: Boolean get() = seriesDetails != null && (seriesDetails.state.value != null || seriesDetails.details.value != null || seriesDetails.opening)
+
+    /** Opens [title]: a film's details or a series' screen; false for one this shell cannot open. */
+    private fun openTitle(title: LibraryItem): Boolean {
+        val opener: (LibraryItem) -> Unit = when (title.type) {
+            CatalogType.FILM -> details?.let { it::open }
+            CatalogType.SERIES -> seriesDetails?.let { it::open }
+            else -> null
+        } ?: return false
+        // A number typed just before would tune a moment later, full screen over the details.
+        live?.player?.cancelDigits()
+        opener(title)
+        return true
+    }
+
+    private fun closeTitles() { film?.close(); details?.close(); seriesDetails?.close() }
+
+    private fun playFilm(title: LibraryItem, fromMs: Long) {
+        if (film == null || film.state.value != null) return
+        live?.player?.cancelDigits()
+        film.open(title, fromMs)
+    }
+
+    /**
+     * A film's details, or the film playing over them, have every key. A number closes both and tunes
+     * My channels (F3), also when they were opened from Search, where a number would otherwise type.
+     */
+    private fun onTitleKey(key: RemoteKey?, s: ShellState, repeat: Boolean, rtl: Boolean): ShellResult {
+        if (live != null && key?.digit != null) {
+            if (repeat) return HANDLED
+            closeTitles()
+            return tune(key, s)
+        }
+        // BACK over the film closes it: its details are still open underneath.
+        if (film != null && film.state.value != null) return ShellResult(film.onKey(key, repeat).handled)
+        val r = (if (seriesOpen) seriesDetails?.onKey(key, repeat, rtl) else details?.onKey(key, repeat, rtl)) ?: return NOT_HANDLED
+        r.play?.let { playFilm(it, r.fromMs) }
+        return ShellResult(r.handled)
+    }
+
+    /** Live TV takes focus and the number [key], and plays that channel of My channels full screen (F3, Q2). */
+    private fun tune(key: RemoteKey, s: ShellState): ShellResult {
+        val live = live ?: return NOT_HANDLED
+        leaveLibraries()
+        live.enter()
+        _state.value = s.copy(tab = Tab.LIVE, focus = ShellFocus.CONTENT, modeDialog = null)
+        return ShellResult(live.onKey(key, rtl = false).handled)
+    }
+
+    private fun library(tab: Tab): LibraryController? = when (tab) {
+        Tab.FILMS -> films
+        Tab.SERIES -> series
+        else -> null
+    }
+
+    private fun contentLost(tab: Tab) {
+        val s = _state.value
+        if (s.tab == tab && s.focus == ShellFocus.CONTENT) _state.value = s.copy(focus = ShellFocus.TABS)
+    }
+
+    /** Focus is going somewhere other than Films' or Series' rows. */
+    private fun leaveLibraries() { films?.leave(); series?.leave() }
 
     /**
      * [rtl]: the TV reads right to left, so the arrows mirror. [repeat]: the key is held and this is
@@ -51,11 +163,28 @@ class ShellController(
      * and holding BACK cannot run all the way out of Telly.
      */
     fun onKey(key: RemoteKey?, rtl: Boolean, repeat: Boolean = false): ShellResult {
+        // Another key while OK is down (BACK closing the PIN pad...): that OK's release does nothing,
+        // so it cannot act on whatever screen the other key opened.
+        if (okDown && !okActed && key != RemoteKey.OK) okActed = true
         var s = _state.value
+        // The PIN pad has every key while it is open: number keys type, and tune nothing (ADR-036).
+        if (pad != null && pad.isOpen) return ShellResult(pad.onKey(key, repeat))
+        if (covered) return onTitleKey(key, s, repeat, rtl)
+        if (live?.player?.state?.value == null) fromSearch = false
+        // Full screen from Search: up and down move through the live results; BACK returns to Search.
+        if (live != null && fromSearch) {
+            if (s.tab != Tab.SEARCH || s.focus != ShellFocus.CONTENT || s.modeDialog != null) {
+                _state.value = s.copy(tab = Tab.SEARCH, focus = ShellFocus.CONTENT, modeDialog = null)
+            }
+            val r = live.player.onKey(key, repeat)
+            r.closed?.let { fromSearch = false; search?.returnTo(it.channel.key) }
+            return ShellResult(r.handled)
+        }
         // Full screen has every key, wherever focus was when it opened (a number typed just before UP
         // took focus to the tab row tunes a moment later): BACK must close it, never leave Telly.
         if (live != null && live.player.state.value != null) {
             if (s.tab != Tab.LIVE || s.focus != ShellFocus.CONTENT || s.modeDialog != null) {
+                leaveLibraries()
                 s = s.copy(tab = Tab.LIVE, focus = ShellFocus.CONTENT, modeDialog = null)
                 _state.value = s
             }
@@ -67,14 +196,32 @@ class ShellController(
             if (r.toTabs) _state.value = s.copy(focus = ShellFocus.TABS)
             return ShellResult(r.handled)
         }
+        // Search's content takes every key: number keys type there and tune nothing.
+        if (search != null && s.modeDialog == null && s.focus == ShellFocus.CONTENT && s.tab == Tab.SEARCH) {
+            val r = search.onKey(key, rtl, repeat)
+            if (r.toTabs) _state.value = s.copy(focus = ShellFocus.TABS)
+            playFromSearch(r)
+            return ShellResult(r.handled)
+        }
+        // A number on the Search tab's own tab types there too: Search shows its grid, and tunes nothing.
+        if (search != null && s.modeDialog == null && s.tab == Tab.SEARCH && key?.digit != null) {
+            if (repeat) return HANDLED
+            search.enter(rtl)
+            _state.value = s.copy(focus = ShellFocus.CONTENT)
+            return ShellResult(search.onKey(key, rtl).handled)
+        }
         // A number from anywhere else in Full mode (the tab row, another tab) tunes My channels too
         // (F3, Q2): Live TV takes focus and the number, and plays the channel full screen. The TV mode
         // dialog has no typing, so a number closes it too.
         if (live != null && key?.digit != null) {
             if (repeat) return HANDLED
-            live.enter()
-            _state.value = s.copy(tab = Tab.LIVE, focus = ShellFocus.CONTENT, modeDialog = null)
-            return ShellResult(live.onKey(key, rtl = false).handled)
+            return tune(key, s)
+        }
+        // Films' and Series' rows take every other key, repeats included: a held arrow speeds up there.
+        library(s.tab)?.takeIf { s.modeDialog == null && s.focus == ShellFocus.CONTENT }?.let { lib ->
+            val r = lib.onKey(key, rtl, repeat)
+            if (r.toTabs) _state.value = s.copy(focus = ShellFocus.TABS)
+            return ShellResult(r.handled)
         }
         if (repeat && key !in ARROWS) return if (key == null) NOT_HANDLED else ShellResult(onKeyDryRun(key, s))
         s.modeDialog?.let { return onDialogKey(key, it, rtl) }
@@ -92,8 +239,13 @@ class ShellController(
             next -> { move(tabs[(s.tab.ordinal + 1).coerceAtMost(tabs.lastIndex)]); HANDLED }
             previous -> { move(tabs[(s.tab.ordinal - 1).coerceAtLeast(0)]); HANDLED }
             RemoteKey.DOWN, RemoteKey.OK -> {
-                if (hasContent(s.tab)) {
+                val lib = library(s.tab)
+                if (lib != null) {
+                    // Nothing to focus while it loads, or with no films: focus stays on the tab row.
+                    if (lib.enter()) _state.value = s.copy(focus = ShellFocus.CONTENT)
+                } else if (hasContent(s.tab)) {
                     if (s.tab == Tab.LIVE) live?.enter()
+                    if (s.tab == Tab.SEARCH) search?.enter(rtl)
                     _state.value = s.copy(focus = ShellFocus.CONTENT)
                 }
                 HANDLED
@@ -105,17 +257,35 @@ class ShellController(
         }
     }
 
-    private fun onContentKey(key: RemoteKey?, s: ShellState): ShellResult = when (key) {
-        // Settings' list has one row in M3: up from its top goes back to the tab row.
-        RemoteKey.UP, RemoteKey.BACK, RemoteKey.ESCAPE -> { _state.value = s.copy(focus = ShellFocus.TABS); HANDLED }
-        RemoteKey.OK -> {
-            if (s.tab == Tab.SETTINGS && s.settingsItem == SettingsItem.TV_MODE) {
-                _state.value = s.copy(modeDialog = ModeDialog(focused = TvMode.FULL))
+    private fun onContentKey(key: RemoteKey?, s: ShellState): ShellResult {
+        val i = settingsItems.indexOf(s.settingsItem).coerceAtLeast(0)
+        return when (key) {
+            // Up from Settings' top row, or BACK, goes back to the tab row.
+            RemoteKey.UP -> {
+                _state.value = if (i > 0) s.copy(settingsItem = settingsItems[i - 1]) else s.copy(focus = ShellFocus.TABS)
+                HANDLED
             }
-            HANDLED
+            RemoteKey.BACK, RemoteKey.ESCAPE -> { _state.value = s.copy(focus = ShellFocus.TABS); HANDLED }
+            RemoteKey.DOWN -> { _state.value = s.copy(settingsItem = settingsItems[(i + 1).coerceAtMost(settingsItems.lastIndex)]); HANDLED }
+            RemoteKey.OK -> { if (s.tab == Tab.SETTINGS) openItem(s.settingsItem, s); HANDLED }
+            RemoteKey.LEFT, RemoteKey.RIGHT -> HANDLED
+            else -> NOT_HANDLED
         }
-        RemoteKey.DOWN, RemoteKey.LEFT, RemoteKey.RIGHT -> HANDLED
-        else -> NOT_HANDLED
+    }
+
+    /**
+     * OK on a Settings row. Hidden categories: the PIN pad while they are hidden; once shown, OK hides
+     * them again, which needs no PIN.
+     */
+    private fun openItem(item: SettingsItem, s: ShellState) {
+        when (item) {
+            SettingsItem.TV_MODE -> _state.value = s.copy(modeDialog = ModeDialog(focused = TvMode.FULL))
+            SettingsItem.HIDDEN_CATEGORIES -> if (reveal?.shown?.value == true) reveal.hide() else {
+                // A number typed just before would tune a moment later, full screen over the pad.
+                live?.player?.cancelDigits()
+                pad?.open()
+            }
+        }
     }
 
     /** The dialog keeps every named key while it is open; two cards, Full first. */
@@ -141,12 +311,72 @@ class ShellController(
         }
     }
 
+    /** OK is down and has not acted yet, or has (a long press). */
+    private var okDown = false
+    private var okActed = false
+
+    /**
+     * OK pressed (ADR-039). Full mode's OK acts on release, so that holding it can mean MENU on remotes
+     * without one, like the Kogan's: [onOkHeld] at the platform's long press, [onOkUp] on release.
+     */
+    fun onOkDown(): Boolean {
+        // While the filter's field is open OK is the field's and the system keyboard's.
+        if (live?.editingFilter == true && _state.value.tab == Tab.LIVE && _state.value.focus == ShellFocus.CONTENT) {
+            okDown = false
+            return false
+        }
+        okDown = true
+        okActed = false
+        return true
+    }
+
+    /** The platform cancelled the press (focus left the window mid-press): its release does nothing. */
+    fun onOkCancel(): Boolean { val had = okDown; okDown = false; return had }
+
+    /**
+     * OK held past the long-press time: a channel's options where MENU opens them, else plain OK, once.
+     * Later repeats are swallowed, so holding OK cannot pass the Simple confirmation.
+     */
+    fun onOkHeld(rtl: Boolean): ShellResult {
+        if (!okDown) return NOT_HANDLED
+        if (okActed) return HANDLED
+        okActed = true
+        if (openOptionsByHold()) return HANDLED
+        return onKey(RemoteKey.OK, rtl)
+    }
+
+    /** OK let go: OK, unless the hold already acted. */
+    fun onOkUp(rtl: Boolean): ShellResult {
+        if (!okDown) return NOT_HANDLED
+        okDown = false
+        if (okActed) return HANDLED
+        okActed = true
+        return onKey(RemoteKey.OK, rtl)
+    }
+
+    /** MENU where Live TV's content would open a channel's options, or a film's tracks; whether they opened. */
+    private fun openOptionsByHold(): Boolean {
+        // Over a playing film: its subtitles and soundtrack (plan Q6).
+        if (pad?.isOpen != true && film?.state?.value != null) return film.openTracks()
+        val s = _state.value
+        if (live == null || pad?.isOpen == true || fromSearch || live.player.state.value != null) return false
+        if (s.modeDialog != null || s.tab != Tab.LIVE || s.focus != ShellFocus.CONTENT) return false
+        val edit = live.editor.state.value
+        if (edit.options != null || edit.reorder != null) return false
+        live.onKey(RemoteKey.MENU, rtl = false)
+        return live.editor.state.value.options != null
+    }
+
     /** Whether [key] is one the shell would take, without acting on it (for a held key's repeats). */
     private fun onKeyDryRun(key: RemoteKey, s: ShellState): Boolean =
         s.modeDialog != null || key in setOf(RemoteKey.OK, RemoteKey.BACK, RemoteKey.ESCAPE)
 
     /** Full mode opens again (after Simple mode): on Live TV, the tab row focused, no dialog. */
-    fun reset() { _state.value = ShellState(); live?.reset() }
+    fun reset() {
+        _state.value = ShellState(); fromSearch = false; okDown = false
+        closeTitles()
+        pad?.close(); live?.reset(); search?.reset(); films?.reset(); series?.reset()
+    }
 
     /** The switch to Simple did not save: the dialog comes back on Simple, saying so. */
     fun switchFailed() {
@@ -155,22 +385,67 @@ class ShellController(
 
     // Touch and accessibility actions (ADR-035): what a tap, or TalkBack's activate, does.
 
+    /** A touch on a button in a film's details: 0 Resume (or Play), 1 Start over. */
+    fun tapPlay(button: Int = 0) {
+        val r = details?.tapButton(button) ?: return
+        r.play?.let { playFilm(it, r.fromMs) }
+    }
+
+    /** A touch on a series' button (Resume, Play or Try again), or [episode] of the chosen season. */
+    fun tapSeries(episode: Int? = null) {
+        val c = seriesDetails ?: return
+        if (film?.state?.value != null) return
+        val r = if (episode == null) c.tapButton() else c.tapEpisode(episode)
+        r.play?.let { playFilm(it, r.fromMs) }
+    }
+
+    /** A touch on a series' season chip [i]. */
+    fun tapSeason(i: Int) { if (film?.state?.value == null) seriesDetails?.tapSeason(i) }
+
+    /** A touch on Search's [i]-th result: a live one plays full screen, a film opens its details; BACK returns to Search. */
+    fun tapSearchResult(i: Int) {
+        val s = _state.value
+        if (search == null || s.tab != Tab.SEARCH || s.modeDialog != null || pad?.isOpen == true || covered) return
+        _state.value = s.copy(focus = ShellFocus.CONTENT)
+        playFromSearch(search.tapResult(i))
+    }
+
+    private fun playFromSearch(r: SearchResult) {
+        val (ch, place) = r.play ?: return
+        if (live != null) { fromSearch = true; live.play(ch, place) }
+    }
+
     /** Opens [tab]; focus stays on the tab row, as after moving to it with the arrows. */
-    fun selectTab(tab: Tab) { if (_state.value.modeDialog == null) move(tab) }
+    fun selectTab(tab: Tab) { if (_state.value.modeDialog == null && pad?.isOpen != true && !covered) move(tab) }
+
+    /**
+     * A touch in Films or Series, while it is the open tab: [act] is what was touched (a poster, a
+     * subscription's chip, Try again), and focus follows it into the rows.
+     */
+    fun touchLibrary(tab: Tab, act: LibraryController.() -> Unit) {
+        val lib = library(tab) ?: return
+        val s = _state.value
+        if (s.tab != tab || s.modeDialog != null || pad?.isOpen == true || live?.player?.state?.value != null || covered) return
+        lib.act()
+        if (lib.state.value.active) _state.value = _state.value.copy(focus = ShellFocus.CONTENT)
+    }
 
     /** A tap or TalkBack's activate in Live TV's content puts focus there. */
     fun focusLive() {
         val s = _state.value
-        if (live == null || s.modeDialog != null) return
+        if (live == null || s.modeDialog != null || pad?.isOpen == true || covered) return
         if (s.tab != Tab.LIVE || s.focus != ShellFocus.CONTENT) live.enter()
+        leaveLibraries()
         _state.value = s.copy(tab = Tab.LIVE, focus = ShellFocus.CONTENT)
     }
 
-    /** Opens a Settings row: in M3, the TV mode dialog. */
+    /** Opens a Settings row (a tap): the TV mode dialog, or the hidden categories' PIN pad. */
     fun openSettingsItem(item: SettingsItem) {
-        if (item == SettingsItem.TV_MODE) {
-            _state.value = ShellState(tab = Tab.SETTINGS, focus = ShellFocus.CONTENT, modeDialog = ModeDialog(TvMode.FULL))
-        }
+        if (item !in settingsItems || _state.value.modeDialog != null || pad?.isOpen == true || covered) return
+        val s = ShellState(tab = Tab.SETTINGS, focus = ShellFocus.CONTENT, settingsItem = item)
+        leaveLibraries()
+        _state.value = s
+        openItem(item, s)
     }
 
     /** A mode card chosen directly: Full closes the dialog, Simple asks for the same confirmation. */
@@ -181,11 +456,14 @@ class ShellController(
     }
 
     private fun move(tab: Tab) {
+        leaveLibraries()
         _state.value = _state.value.copy(tab = tab, focus = ShellFocus.TABS)
+        // Films and Series read their rows as the tab is chosen, and again each time it is.
+        library(tab)?.open()
     }
 
-    /** Tabs with something to focus in M3: Settings, and Live TV (slice 4); the rest in their milestones. */
-    private fun hasContent(tab: Tab) = tab == Tab.SETTINGS || (tab == Tab.LIVE && live != null)
+    /** Tabs with something to focus besides Films and Series: Settings, Live TV and Search; the Guide in M6. */
+    private fun hasContent(tab: Tab) = tab == Tab.SETTINGS || (tab == Tab.LIVE && live != null) || (tab == Tab.SEARCH && search != null)
 
     private companion object {
         val ARROWS = setOf(RemoteKey.UP, RemoteKey.DOWN, RemoteKey.LEFT, RemoteKey.RIGHT)

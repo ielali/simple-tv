@@ -1,6 +1,7 @@
 package com.ielali.simpletv.data
 
 import com.ielali.simpletv.guard.ButtonRoles
+import com.ielali.simpletv.player.TrackPicker
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -14,14 +15,20 @@ object SettingsMerge {
 
     fun merge(current: AppSettings, patch: JsonObject): AppSettings {
         val base = json.encodeToJsonElement(AppSettings.serializer(), current).jsonObject
-        // The mode changes only through ModeSwitcher, which also moves the guard and the home screen.
-        val merged = JsonObject(base + patch.filterKeys { it in base && it != "mode" })
+        // The mode changes only through ModeSwitcher, which also moves the guard and the home screen;
+        // the category choices only through their own route.
+        val merged = JsonObject(base + patch.filterKeys { it in base && it !in OWN_ROUTES })
         return sanitize(json.decodeFromJsonElement(AppSettings.serializer(), merged))
     }
 
     fun sanitize(settings: AppSettings): AppSettings {
-        val buttons = ButtonRoles.sanitize(settings.listButtons, settings.previousButtons, settings.guardBlockedKeys)
-        return sanitizeRest(settings.copy(listButtons = buttons.list, previousButtons = buttons.previous, guardBlockedKeys = buttons.blocked))
+        val buttons = ButtonRoles.sanitize(settings.listButtons, settings.previousButtons, settings.guardBlockedKeys, settings.menuButtons)
+        return sanitizeRest(
+            settings.copy(
+                listButtons = buttons.list, previousButtons = buttons.previous,
+                menuButtons = buttons.menu, guardBlockedKeys = buttons.blocked,
+            )
+        )
     }
 
     private fun sanitizeRest(settings: AppSettings): AppSettings = settings.copy(
@@ -33,5 +40,10 @@ object SettingsMerge {
         }?.distinct()?.take(6),
         ratingCountry = settings.ratingCountry.trim().uppercase().takeIf { it.length == 2 && it.all(Char::isLetter) }.orEmpty(),
         previewMinutes = settings.previewMinutes.coerceIn(0, AppSettings.MAX_PREVIEW_MINUTES),
+        categoryChoices = CategoryVisibility.sanitize(settings.categoryChoices),
+        filmSubtitles = TrackPicker.cleanWish(settings.filmSubtitles, allowAny = true),
+        filmAudio = TrackPicker.cleanWish(settings.filmAudio, allowAny = false),
     )
+
+    private val OWN_ROUTES = setOf("mode", "categoryChoices")
 }

@@ -15,6 +15,9 @@ import com.ielali.simpletv.data.QueuePlayback
 import com.ielali.simpletv.data.RestoreJournal
 import com.ielali.simpletv.data.SecretsStore
 import com.ielali.simpletv.data.SourceType
+import com.ielali.simpletv.data.WatchFile
+import com.ielali.simpletv.data.WatchPlace
+import com.ielali.simpletv.data.CatalogType
 import com.ielali.simpletv.data.YouTubeProgress
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.install
@@ -75,6 +78,7 @@ class BackupRoutesTest {
     private val providers = JsonStore(File(dir, "providers.json"), ProviderList.serializer()) { ProviderList() }
     private val settings = JsonStore(File(dir, "settings.json"), AppSettings.serializer()) { AppSettings() }
     private val queue = JsonStore(File(dir, "queue_progress.json"), QueuePlayback.ProgressFile.serializer()) { QueuePlayback.ProgressFile() }
+    private val watch = JsonStore(File(dir, "watch_progress.json"), WatchFile.serializer()) { WatchFile() }
     private val ytPlaylists = JsonStore(
         File(dir, "youtube_playlists.json"),
         MapSerializer(String.serializer(), YouTubeProgress.Spot.serializer()),
@@ -90,6 +94,7 @@ class BackupRoutesTest {
         providers.backup("providers.json"),
         settings.backup("settings.json"),
         queue.backup("queue_progress.json"),
+        watch.backup("watch_progress.json"),
         ytPlaylists.backup("youtube_playlists.json"),
         secrets.backup("secrets.json"),
         overrides.backup("guide/overrides.json"),
@@ -238,6 +243,7 @@ class BackupRoutesTest {
         providers.replace(ProviderList(providers = listOf(provider)))
         settings.replace(AppSettings(guardEnabled = false))
         queue.replace(QueuePlayback.ProgressFile(mapOf("c3" to QueuePlayback.Progress("9", 1000))))
+        watch.replace(WatchFile(places = listOf(WatchPlace("p1", CatalogType.FILM, "9", positionMs = 600_000, updatedAt = 1))))
         secrets.replace(SecretsStore.Secrets(pin = pin, tmdbKey = "tmdb-key-123", ytRefreshToken = "refresh-tok-456"))
         overrides.replace(mapOf("c1" to "bbc.uk|BBC", "c2" to ""))
         // youtube_playlists.json is left out: this TV never played a YouTube playlist.
@@ -253,6 +259,13 @@ class BackupRoutesTest {
             "providers.json" to json.encodeToString(ProviderList.serializer(), ProviderList(providers = listOf(provider, provider.copy(id = "p2", name = "Other")))),
             "settings.json" to """{"guardEnabled":true}""",
             "queue_progress.json" to """{"byChannel":{"c3":{"itemId":"9","positionMs":1000},"c4":{"itemId":"e2"}}}""",
+            // Two films to resume, one watched to its end, and two episodes of one series (counted once, not as films).
+            "watch_progress.json" to """{"version":1,"places":[""" +
+                """{"provider":"p1","type":"FILM","id":"9","positionMs":600000,"durationMs":6000000,"watched":false,"updatedAt":30},""" +
+                """{"provider":"p2","type":"FILM","id":"4","positionMs":0,"durationMs":5000000,"watched":true,"updatedAt":20},""" +
+                """{"provider":"p1","type":"FILM","id":"5","positionMs":90000,"durationMs":0,"watched":false,"updatedAt":10},""" +
+                """{"provider":"p1","type":"SERIES","id":"s2","episode":"e7","positionMs":90000,"durationMs":0,"watched":false,"updatedAt":7},""" +
+                """{"provider":"p1","type":"SERIES","id":"s2","positionMs":90000,"durationMs":0,"watched":false,"updatedAt":5,"episode":"e6"}]}""",
             "youtube_playlists.json" to """{"c2":{"index":3,"videoId":"abc","seconds":40}}""",
             "secrets.json" to """{"pin":"4321","tmdbKey":"tmdb-key-123","ytRefreshToken":"refresh-tok-456"}""",
             "guide/overrides.json" to """{"c1":"bbc.uk|BBC","c2":"","c3":"x|Y"}""",
@@ -351,6 +364,8 @@ class BackupRoutesTest {
         assertEquals(2, s.filmChannels)
         assertEquals(2, s.subscriptions)
         assertEquals(2, s.filmResumePoints)
+        assertEquals(2, s.filmPlaces)
+        assertEquals(1, s.seriesPlaces)
         assertEquals(1, s.youtubeResumePoints)
         assertEquals(3, s.guideMatches)
         assertTrue(s.hasPin)
@@ -377,6 +392,7 @@ class BackupRoutesTest {
             "providers.json" to "a damaged subscription list",
             "settings.json" to "damaged settings",
             "queue_progress.json" to "damaged film and series places",
+            "watch_progress.json" to "damaged places where films and episodes stopped",
             "youtube_playlists.json" to "damaged YouTube playlist places",
             "secrets.json" to "damaged keys",
             "guide/overrides.json" to "damaged guide matches",
@@ -404,6 +420,15 @@ class BackupRoutesTest {
             "channels.json" to """{"channels":[{"id":"","number":0,"name":"Tom &amp; Jerry","url":" http://x "},{"id":"b","number":0,"name":"","url":"u"}]}""",
             "providers.json" to """{"providers":[{"id":"p","name":"  ","url":" http://h ","password":"pw"}]}""",
             "secrets.json" to """{"pin":""}""",
+            // The same film twice (the first listed is the newest), a live channel, a place past the end,
+            // a time below zero, an address for an id.
+            "watch_progress.json" to """{"places":[""" +
+                """{"provider":"p1","type":"FILM","id":"9","positionMs":120000,"updatedAt":5},""" +
+                """{"provider":"p1","type":"FILM","id":"9","positionMs":60000,"updatedAt":1},""" +
+                """{"provider":"p1","type":"FILM","id":"http://h/x","positionMs":60000,"updatedAt":1},""" +
+                """{"provider":"p1","type":"LIVE","id":"c","positionMs":60000,"updatedAt":4},""" +
+                """{"provider":"p1","type":"FILM","id":"past","positionMs":7000000,"durationMs":6000000,"updatedAt":3},""" +
+                """{"provider":"p1","type":"FILM","id":"neg","positionMs":-1,"updatedAt":2}]}""",
         )
         val a = inspect(backupOf(files))
         assertEquals(a.text, 200, a.status)
@@ -426,6 +451,21 @@ class BackupRoutesTest {
         assertEquals("http://h", subs.single().url)
         assertEquals("pw", subs.single().password)
         assertEquals(null, JsonStore(File(dir, "secrets.json"), SecretsStore.Secrets.serializer()) { SecretsStore.Secrets() }.current().pin)
+        val places = JsonStore(File(dir, "watch_progress.json"), WatchFile.serializer()) { WatchFile() }.current().places
+        assertEquals(listOf("9" to 120_000L, "past" to 0L), places.map { it.id to it.positionMs })
+        assertTrue(places[1].watched)
+    }
+
+    @Test
+    fun `a backup without places where films stopped leaves the TVs own`() {
+        setUpTv(pin = "1234")
+        val session = auth.issue()
+        val mine = """{"version":1,"places":[{"provider":"p1","type":"FILM","id":"1","positionMs":60000,"updatedAt":1}]}"""
+        File(dir, "watch_progress.json").writeText(mine)
+        val token = summary(inspect(backupOf(sampleBackup - "watch_progress.json"), token = session)).token
+        assertEquals(200, apply(token, session).status)
+        journal.complete()
+        assertEquals(mine, File(dir, "watch_progress.json").readText())
     }
 
     @Test
@@ -584,6 +624,7 @@ class BackupRoutesTest {
         assertEquals(sent("providers.json", ProviderList.serializer()), stored("providers.json", ProviderList.serializer(), ProviderList()))
         assertEquals(sent("settings.json", AppSettings.serializer()), stored("settings.json", AppSettings.serializer(), AppSettings()))
         assertEquals(sent("queue_progress.json", QueuePlayback.ProgressFile.serializer()), stored("queue_progress.json", QueuePlayback.ProgressFile.serializer(), QueuePlayback.ProgressFile()))
+        assertEquals(sent("watch_progress.json", WatchFile.serializer()), stored("watch_progress.json", WatchFile.serializer(), WatchFile()))
         assertEquals(sent("secrets.json", SecretsStore.Secrets.serializer()), stored("secrets.json", SecretsStore.Secrets.serializer(), SecretsStore.Secrets()))
         val matches = MapSerializer(String.serializer(), String.serializer())
         assertEquals(sent("guide/overrides.json", matches), stored("guide/overrides.json", matches, emptyMap()))

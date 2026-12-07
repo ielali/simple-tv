@@ -185,10 +185,10 @@ class BackupFormatTest {
     }
 
     @Test
-    fun `the file list is the one ADR-033 names`() {
+    fun `the file list is the one ADR-033 names with M5s places`() {
         assertEquals(
             listOf(
-                "channels.json", "providers.json", "settings.json", "queue_progress.json",
+                "channels.json", "providers.json", "settings.json", "queue_progress.json", "watch_progress.json",
                 "youtube_playlists.json", "secrets.json", "guide/overrides.json",
             ),
             Backup.FILES,

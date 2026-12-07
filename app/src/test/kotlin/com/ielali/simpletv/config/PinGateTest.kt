@@ -51,6 +51,8 @@ class PinGateTest {
                 put("/api/auth/pin") { call.respondText("pin set") }
                 post("/api/erase") { call.respondText("erased") }
                 get("/api/channels/{id}") { call.respondText("channel") }
+                get("/api/catalog/{pid}/visibility") { call.respondText("categories") }
+                put("/api/catalog/{pid}/visibility") { call.respondText("hidden or shown") }
                 get("/preview/{token}/{name}") { call.respondText("preview") }
                 post("/api/auth/logout") { call.respondText("out") }
                 post("/api/backup/cancel") { call.respondText("cancelled") }
@@ -84,6 +86,11 @@ class PinGateTest {
         assertEquals(401, status("GET", "/api/channels/7"))
         assertEquals(401, status("POST", "/api/backup/export", token = "made-up"))
         assertEquals(200, status("POST", "/api/backup/export", token = auth.issue()))
+        // Which categories the TV hides (F4) is the household's to change.
+        assertEquals(401, status("GET", "/api/catalog/p1/visibility"))
+        assertEquals(401, status("PUT", "/api/catalog/p1/visibility"))
+        assertEquals(401, status("PUT", "/%61pi/catalog/p1/visibility"))
+        assertEquals(200, status("PUT", "/api/catalog/p1/visibility", token = auth.issue()))
     }
 
     @Test
@@ -135,7 +142,7 @@ class PinGateTest {
     fun `while a restore waits, every api write is refused and reads still work`() {
         restoring = true
         val session = auth.issue()
-        for ((method, path) in listOf("POST" to "/api/backup/export", "PUT" to "/api/auth/pin", "POST" to "/api/erase", "POST" to "//api/erase", "POST" to "/%61pi/erase")) {
+        for ((method, path) in listOf("POST" to "/api/backup/export", "PUT" to "/api/auth/pin", "PUT" to "/api/catalog/p1/visibility", "POST" to "/api/erase", "POST" to "//api/erase", "POST" to "/%61pi/erase")) {
             assertEquals("$method $path", 409, status(method, path, session))
         }
         assertEquals(200, status("GET", "/api/status", session))

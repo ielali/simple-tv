@@ -63,8 +63,11 @@ object XtreamApi {
     }
 
     /** category_id -> category name. Empty when the body is not a category list. */
-    fun parseCategories(body: String): Map<String, String> {
-        val arr = runCatching { json.parseToJsonElement(body) as? JsonArray }.getOrNull() ?: return emptyMap()
+    fun parseCategories(body: String): Map<String, String> = parseCategoriesOrNull(body).orEmpty()
+
+    /** category_id -> category name; null when the body is not a category list (an empty list is one). */
+    fun parseCategoriesOrNull(body: String): Map<String, String>? {
+        val arr = runCatching { json.parseToJsonElement(body) as? JsonArray }.getOrNull() ?: return null
         return arr.mapNotNull { el ->
             val o = el as? JsonObject ?: return@mapNotNull null
             val id = o["category_id"].asString() ?: return@mapNotNull null
@@ -153,6 +156,7 @@ object XtreamApi {
             genres = list(o["genre"].asString()),
             year = (o["releasedate"] ?: o["releaseDate"] ?: o["release_date"]).asString()?.take(4)?.takeIf { it.length == 4 && it.all(Char::isDigit) },
             score = score,
+            minutes = if (type == CatalogType.FILM) minutesOf(o) else null,
             trailer = trailer,
             providerRating = (o["age"] ?: o["mpaa_rating"] ?: o["mpaa"]).asString()?.trim(),
             imdbId = TmdbApi.imdbId(o["imdb_id"].asString()),
@@ -225,6 +229,15 @@ object XtreamApi {
         }.sortedBy { it.first }.map { it.second }
     }
 
+    /** A film's or episode's length from its details: `duration_secs`, else `duration` as "01:52:10"; null when neither says. */
+    private fun minutesOf(info: JsonObject): Int? {
+        val seconds = info["duration_secs"].asInt()?.takeIf { it > 0 }
+            ?: info["duration"].asString()?.trim()?.split(':')?.takeIf { it.size == 3 }
+                ?.map { it.toIntOrNull()?.takeIf { n -> n >= 0 } }
+                ?.let { (h, m, s) -> if (h == null || m == null || s == null) null else h * 3600 + m * 60 + s }
+        return seconds?.let { (it + 30) / 60 }?.takeIf { it > 0 }
+    }
+
     /** Episodes of one series (`get_series_info`), in season and episode order. */
     fun parseSeriesEpisodes(body: String): List<Episode> {
         val root = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return emptyList()
@@ -234,14 +247,13 @@ object XtreamApi {
                 val o = el as? JsonObject ?: return@mapNotNull null
                 val id = o["id"].asString() ?: return@mapNotNull null
                 val info = o["info"] as? JsonObject
-                val seconds = info?.get("duration_secs").asInt()
                 Episode(
                     id = id,
                     season = o["season"].asInt() ?: seasonKey.toIntOrNull() ?: 1,
                     episode = o["episode_num"].asInt() ?: 0,
                     title = o["title"].asString()?.trim().orEmpty(),
                     ext = o["container_extension"].asString(),
-                    minutes = seconds?.let { (it + 30) / 60 },
+                    minutes = info?.let(::minutesOf),
                 )
             }
         }.sortedWith(compareBy({ it.season }, { it.episode }))

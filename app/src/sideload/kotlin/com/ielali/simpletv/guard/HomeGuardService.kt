@@ -181,16 +181,40 @@ class HomeGuardService : AccessibilityService() {
             allowedExternalPackages = GuardState.allowedExternalPackages,
             listKeys = s.listButtons.toSet(),
             previousKeys = s.previousButtons.toSet(),
+            menuKeys = s.menuButtons.toSet(),
+            panelOpen = SystemClock.elapsedRealtime() < panelDeadline,
         )
+    }
+
+    /** Until when (elapsedRealtime) Google TV's quick-settings panel, opened by a Settings hold, may stay up. */
+    @Volatile private var panelDeadline = 0L
+    private var panelEnd: Job? = null
+    /** What each Settings/gear press got on its down, so its release gets the same even if the panel's time ran out between. */
+    private val panelPress = mutableMapOf<Int, KeyAction>()
+
+    private fun stockHomeInFront(): Boolean =
+        runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull() == HomeGuardPolicy.STOCK_LAUNCHER
+
+    private fun openPanelTime() {
+        panelDeadline = SystemClock.elapsedRealtime() + HomeGuardPolicy.PANEL_MS
+        panelEnd?.cancel()
+        // When the time is up, a panel still on screen is covered, even if no window changed meanwhile.
+        panelEnd = scope.launch {
+            delay(HomeGuardPolicy.PANEL_MS)
+            if (stockHomeInFront() && HomeGuardPolicy.onWindow(HomeGuardPolicy.STOCK_LAUNCHER, config(), System.currentTimeMillis()) == WindowAction.GO_HOME) {
+                goHome("panel time up")
+            }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val pkg = event.packageName?.toString()
+        val cls = event.className?.toString()
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            HomeGuardPolicy.onWindow(pkg, config(), System.currentTimeMillis()) == WindowAction.GO_HOME
+            HomeGuardPolicy.onWindow(pkg, config(), System.currentTimeMillis(), cls) == WindowAction.GO_HOME
         ) {
-            goHome("window $pkg")
+            goHome("window $pkg $cls")
             return
         }
         if (pkg in HomeGuardPolicy.YOUTUBE_PACKAGES) handleYouTubeScreen(pkg!!)
@@ -338,22 +362,32 @@ class HomeGuardService : AccessibilityService() {
         // The 5 s BACK hold is Simple mode's way to the TV's settings; in Full mode BACK is the app's own.
         if (code == KeyEvent.KEYCODE_BACK && config().enabled) watchBackHold(event)
         val now = System.currentTimeMillis()
-        val action = if (tv.isExternalFront()) {
-            HomeGuardPolicy.onKeyDuringExternal(code, config(), now, tv.tuner.pendingDigits.value.isNotEmpty())
-        } else {
-            HomeGuardPolicy.onKey(code, config(), now)
-        }
+        val cfg = config()
         val firstDown = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
-        // A MENU hold over YouTube: Telly comes forward with the leave-PIN band when it reaches 5 s.
-        val leave = (application as SimpleTvApp).leave
-        if (HomeGuardPolicy.watchesMenuHold(code, config(), tv.isExternalFront(), now)) {
-            if (event.action == KeyEvent.ACTION_DOWN) leave.onMenuDown()
-            else if (event.action == KeyEvent.ACTION_UP) leave.onMenuUp(event.eventTime - event.downTime)
+        var action = when {
+            // The panel a Settings hold opened is in front (over YouTube too): its keys are its own.
+            cfg.panelOpen && stockHomeInFront() -> HomeGuardPolicy.onKeyOverPanel(code, cfg, now)
+            tv.isExternalFront() -> HomeGuardPolicy.onKeyDuringExternal(code, cfg, now, tv.tuner.pendingDigits.value.isNotEmpty())
+            else -> HomeGuardPolicy.onKey(code, cfg, now)
         }
+        // A Settings/gear press keeps the action its down got, so a down and its release always agree.
+        if (code in HomeGuardPolicy.PANEL_KEYS) {
+            if (firstDown) panelPress[code] = action
+            else panelPress[code]?.let { action = it }
+            if (event.action == KeyEvent.ACTION_UP) panelPress.remove(code)
+        }
+        // An OK or MENU hold over YouTube: Telly comes forward with the leave-PIN band when it reaches 4 s.
+        val leave = (application as SimpleTvApp).leave
+        val overPanel = cfg.panelOpen && stockHomeInFront()
+        if (firstDown && HomeGuardPolicy.watchesMenuHold(code, cfg, tv.isExternalFront() && !overPanel, now)) leave.onMenuDown(code)
+        // Every release ends the hold its button started, even if its job changed mid-press.
+        if (event.action == KeyEvent.ACTION_UP) leave.onMenuUp(if (event.isCanceled) 0L else event.eventTime - event.downTime, code)
         // While the leave-PIN band is up every key is the band's, on Telly's screen: no shortcut runs,
         // and nothing typed is kept in the key log (it would be the PIN).
         if (leave.isOpen) return false
-        if (firstDown) {
+        // Full mode logs its own presses, and never those typed into its PIN pad; a service Android
+        // left running there must not log them either.
+        if (firstDown && (application as SimpleTvApp).settings.current().mode == com.ielali.simpletv.data.TvMode.SIMPLE) {
             KeyLog.shared.record(
                 KeyLogEntry(System.currentTimeMillis(), code, KeyEvent.keyCodeToString(code), "guard", action.name)
             )
@@ -379,6 +413,17 @@ class HomeGuardService : AccessibilityService() {
             KeyAction.PREVIOUS_CHANNEL -> {
                 if (firstDown) tv.previousChannel()
                 true
+            }
+            // Google TV opens its panel on Settings' release: only a 4 s hold's release gets through,
+            // and the guard leaves the panel up for a while (Inputs lives there; ADR-040).
+            KeyAction.SETTINGS_HOLD -> {
+                if (event.action != KeyEvent.ACTION_UP) return true
+                val passes = HomeGuardPolicy.settingsReleasePasses(event.eventTime - event.downTime, event.isCanceled)
+                if (passes) {
+                    openPanelTime()
+                    Log.i(TAG, "Settings held: letting Google TV's panel through")
+                }
+                !passes
             }
         }
     }

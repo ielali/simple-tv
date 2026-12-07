@@ -47,7 +47,8 @@ class ShellLiveTest {
 
     @Test fun `up from Home returns to the tab row on Live TV`() = runTest {
         val r = rig()
-        r.shell.press(RemoteKey.DOWN, RemoteKey.UP)
+        // Up from My channels reaches the hero's buttons (M4), then the tab row.
+        r.shell.press(RemoteKey.DOWN, RemoteKey.UP, RemoteKey.UP)
         assertEquals(ShellFocus.TABS, r.shell.state.value.focus)
         assertEquals(Tab.LIVE, r.shell.state.value.tab)
         assertFalse(r.live.state.value.active)
@@ -139,7 +140,7 @@ class ShellLiveTest {
 
     @Test fun `a number typed before UP still closes with BACK and does not leave Telly`() = runTest {
         val r = rig()
-        r.shell.press(RemoteKey.DOWN, RemoteKey.DIGIT_2, RemoteKey.UP)
+        r.shell.press(RemoteKey.DOWN, RemoteKey.DIGIT_2, RemoteKey.UP, RemoteKey.UP)
         assertEquals(ShellFocus.TABS, r.shell.state.value.focus)
         advanceTimeBy(PlaybackController.DIGIT_TIMEOUT_MS + 1); runCurrent()
         assertEquals("m2", r.live.player.state.value?.channel?.key)

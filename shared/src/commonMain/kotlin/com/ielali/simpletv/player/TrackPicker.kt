@@ -14,7 +14,11 @@ object TrackPicker {
     /** Subtitles off; [ANY] shows the file's own choice of subtitles in whatever language. */
     const val ANY = "any"
 
-    data class Track(val group: Int, val index: Int, val language: String?, val isDefault: Boolean = false, val isForced: Boolean = false)
+    /** [selected]: the player plays this track now (known only once it has chosen; see [report]). */
+    data class Track(
+        val group: Int, val index: Int, val language: String?, val isDefault: Boolean = false, val isForced: Boolean = false,
+        val selected: Boolean = false,
+    )
 
     sealed interface Choice {
         /** Leave the player's own choice alone. */
@@ -66,6 +70,18 @@ object TrackPicker {
         return Choice.Pick(best.group, best.index)
     }
 
+    /**
+     * A wished language as settings keep it: [ANY] (subtitles only, [allowAny]), or a language code
+     * ("French", "fra" and "fr-FR" all keep "fr"); null for none, blank, "und" or anything that is
+     * not a language tag.
+     */
+    fun cleanWish(tag: String?, allowAny: Boolean): String? {
+        val t = tag?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+        if (t == ANY) return if (allowAny) ANY else null
+        val code = normalise(t) ?: return null
+        return code.takeIf { it.length in 2..8 && it.all { c -> c in 'a'..'z' } }
+    }
+
     /** Languages on offer, for telling the caregiver what a film has. */
     fun languages(tracks: List<Track>): List<String> = tracks.mapNotNull { normalise(it.language) }.distinct()
 
@@ -83,18 +99,32 @@ object TrackPicker {
         val subtitlesMissing: Boolean = false,
         /** A soundtrack language was wished for but the file does not have it. */
         val audioMissing: Boolean = false,
+        /** The soundtrack playing: the wished one, else the file's default, else its first; null when none names a language. */
+        val audioShown: String? = null,
+        /** Some of the file's subtitles name no language: the TV offers them as "On" ([ANY]). */
+        val subtitlesUnlabelled: Boolean = false,
     )
 
-    fun report(text: List<Track>, audioTracks: List<Track>, wish: Wish): Report {
+    /**
+     * [selection]: the tracks carry what the player actually plays ([Track.selected]), which then
+     * says what is shown and heard; else both are worked out from the wishes, as the player will apply them.
+     */
+    fun report(text: List<Track>, audioTracks: List<Track>, wish: Wish, selection: Boolean = false): Report {
         val sub = subtitles(text, wish.subtitles)
         val aud = audio(audioTracks, wish.audio)
-        val shown = (sub as? Choice.Pick)?.let { p -> text.first { it.group == p.group && it.index == p.index } }
+        val shown = if (selection) text.firstOrNull { it.selected }
+        else (sub as? Choice.Pick)?.let { p -> text.first { it.group == p.group && it.index == p.index } }
+        val playing = if (selection) audioTracks.firstOrNull { it.selected }
+        else (aud as? Choice.Pick)?.let { p -> audioTracks.first { it.group == p.group && it.index == p.index } }
+            ?: audioTracks.firstOrNull { it.isDefault } ?: audioTracks.firstOrNull()
         return Report(
             subtitleLanguages = languages(text),
             audioLanguages = languages(audioTracks),
             subtitlesShown = shown?.let { normalise(it.language).orEmpty() },
             subtitlesMissing = !wish.subtitles.isNullOrBlank() && sub == Choice.Off,
             audioMissing = !wish.audio.isNullOrBlank() && aud == Choice.Keep,
+            audioShown = playing?.let { normalise(it.language) },
+            subtitlesUnlabelled = text.any { normalise(it.language) == null },
         )
     }
 }

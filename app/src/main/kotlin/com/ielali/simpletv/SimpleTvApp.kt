@@ -42,6 +42,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
@@ -66,6 +67,19 @@ class SimpleTvApp : Application() {
 
     /** The PIN's rules and the one-time code, shared by the page and the TV (ADR-033). */
     val pinAuth = com.ielali.simpletv.config.PinAuth()
+
+    /** Hidden categories shown for the session by the PIN (F4, ADR-036). */
+    val reveal = com.ielali.simpletv.tv.HiddenReveal()
+
+    /** A PIN typed on the TV, checked as the page's sign-in is: one count of tries, one lock (A8). */
+    fun checkPin(entered: String): com.ielali.simpletv.tv.PinVerdict =
+        when (val r = pinAuth.check(entered, secrets.current().pin)) {
+            is com.ielali.simpletv.config.PinAuth.LoginResult.Ok -> com.ielali.simpletv.tv.PinVerdict.Ok
+            is com.ielali.simpletv.config.PinAuth.LoginResult.Wrong -> com.ielali.simpletv.tv.PinVerdict.Wrong(r.triesLeft)
+            is com.ielali.simpletv.config.PinAuth.LoginResult.Locked ->
+                com.ielali.simpletv.tv.PinVerdict.Locked(System.currentTimeMillis() + r.retryAfterSeconds * 1000)
+            com.ielali.simpletv.config.PinAuth.LoginResult.NoPin -> com.ielali.simpletv.tv.PinVerdict.NoPin
+        }
 
     /** Holding MENU and typing the PIN to leave Simple mode (S6); driven by the screen and the guard. */
     lateinit var leave: com.ielali.simpletv.tv.LeaveSimple
@@ -111,6 +125,8 @@ class SimpleTvApp : Application() {
     /** Subtitles and soundtracks of the film or episode on screen, by channel id (set by the player). */
     /** Where YouTube playlist channels stopped (ADR-023). */
     lateinit var ytProgress: com.ielali.simpletv.data.YouTubeProgress
+    /** Where films stopped in Full mode (M5 slice 3). */
+    lateinit var watch: com.ielali.simpletv.data.WatchStore
     val nowTracks = kotlinx.coroutines.flow.MutableStateFlow<Pair<String, com.ielali.simpletv.player.TrackPicker.Report>?>(null)
 
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -210,20 +226,13 @@ class SimpleTvApp : Application() {
             clock = System::currentTimeMillis,
             pinSet = { !secrets.current().pin.isNullOrEmpty() },
             lockedUntil = pinAuth::lockedUntil,
-            verify = { entered ->
-                when (val r = pinAuth.check(entered, secrets.current().pin)) {
-                    is com.ielali.simpletv.config.PinAuth.LoginResult.Ok -> com.ielali.simpletv.tv.PinVerdict.Ok
-                    is com.ielali.simpletv.config.PinAuth.LoginResult.Wrong -> com.ielali.simpletv.tv.PinVerdict.Wrong(r.triesLeft)
-                    is com.ielali.simpletv.config.PinAuth.LoginResult.Locked ->
-                        com.ielali.simpletv.tv.PinVerdict.Locked(System.currentTimeMillis() + r.retryAfterSeconds * 1000)
-                    com.ielali.simpletv.config.PinAuth.LoginResult.NoPin -> com.ielali.simpletv.tv.PinVerdict.NoPin
-                }
-            },
+            verify = ::checkPin,
             onUnlock = {
                 val r = modes.switchTo(com.ielali.simpletv.data.TvMode.FULL)
                 Log.i("TellyMode", "Left Simple mode from the remote: ${if (r.saved) "done" else "not saved"}")
             },
         )
+        tv.reopensOnWake = { com.ielali.simpletv.guard.GuardPause.shownUntil(settings.current(), guard.available) <= System.currentTimeMillis() }
         // While the leave-PIN band or a sign-in code is on Telly's screen, a YouTube channel waits.
         tv.holdsScreen = { leave.isOpen || pinAuth.code.value?.let { it.expiresAt > System.currentTimeMillis() } == true }
         // A code that runs out leaves the screen by itself.
@@ -240,6 +249,32 @@ class SimpleTvApp : Application() {
                     if (!held) tv.resumeExternal()
                     else if (settings.current().mode == com.ielali.simpletv.data.TvMode.SIMPLE && !tv.appVisible.value) external.bringAppToFront()
                 }
+        }
+        // A TV woken straight back into the YouTube app leaves its live video stalled: retune it.
+        // Only with the guard: its service keeps Telly's process awake to hear the wake and lets it
+        // start YouTube from the background; a play build relies on being the home app (Later).
+        if (guard.available) androidx.core.content.ContextCompat.registerReceiver(
+            this,
+            object : android.content.BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) { tv.onWake() }
+            },
+            android.content.IntentFilter(Intent.ACTION_SCREEN_ON),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        // Hidden categories hide again when the TV's screen turns off (ADR-036) and when Simple mode starts.
+        androidx.core.content.ContextCompat.registerReceiver(
+            this,
+            object : android.content.BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) { reveal.hide(); tv.onSleep() }
+            },
+            android.content.IntentFilter(Intent.ACTION_SCREEN_OFF),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        appScope.launch {
+            settings.settings.map { it.mode }.distinctUntilChanged().collect { if (it == com.ielali.simpletv.data.TvMode.SIMPLE) reveal.hide() }
+        }
+        appScope.launch {
+            secrets.secrets.map { it.pin }.distinctUntilChanged().drop(1).collect { reveal.pinChanged() }
         }
         loader = ProviderLoader(HttpFetcher())
         val db = openTellyDatabase(this)
@@ -258,6 +293,9 @@ class SimpleTvApp : Application() {
         queue = QueuePlayback(this, catalog, catalogs, providers, meta, settings)
         tv.skipWhenZapping = { ch -> catalog.recentlyFailed(ch.id) }
         ytProgress = com.ielali.simpletv.data.YouTubeProgress(this)
+        watch = com.ielali.simpletv.data.WatchStore(
+            java.io.File(filesDir, "watch_progress.json"), appScope, known = { providers.find(it) != null }, prune = !restarter.blocked,
+        )
         meta.start()
         guide = GuideService(this, appScope, providers, channels, catalogs, settings, HttpFetcher(readTimeoutMs = 15_000), db)
         guide.start()

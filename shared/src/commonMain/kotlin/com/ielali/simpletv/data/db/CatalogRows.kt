@@ -1,5 +1,7 @@
 package com.ielali.simpletv.data.db
 
+import com.ielali.simpletv.data.SearchText
+
 import com.ielali.simpletv.data.CatalogItem
 import com.ielali.simpletv.data.CatalogType
 import com.ielali.simpletv.data.Episode
@@ -27,7 +29,7 @@ object CatalogRows {
 
     fun row(provider: String, position: Int, item: CatalogItem) = CatalogItemRow(
         provider = provider, type = item.type, position = position, id = item.id, name = item.name,
-        search = searchKey(item.name, item.group), sortName = item.name.lowercase(), grp = item.group, logo = item.logo, year = item.year,
+        search = searchKey(item.name, item.group), sortName = item.name.lowercase(), matchName = SearchText.fold(item.name), grp = item.group, logo = item.logo, year = item.year,
         minutes = item.minutes, ext = item.ext, epgId = item.epgId, score = item.score, added = item.added,
     )
 
@@ -36,8 +38,11 @@ object CatalogRows {
         headers = item.headers.takeIf { it.isNotEmpty() }?.let { json.encodeToString(headersSerializer, it) },
     )
 
-    fun headers(source: ItemSourceRow?): Map<String, String> =
-        source?.headers?.let { runCatching { json.decodeFromString(headersSerializer, it) }.getOrNull() }.orEmpty()
+    fun headers(source: ItemSourceRow?): Map<String, String> = headers(source?.headers)
+
+    /** The headers of a source as the database keeps them. */
+    fun headers(stored: String?): Map<String, String> =
+        stored?.let { runCatching { json.decodeFromString(headersSerializer, it) }.getOrNull() }.orEmpty()
 
     fun episode(provider: String, series: String, position: Int, e: Episode) =
         EpisodeRow(provider, series, position, e.id, e.season, e.episode, e.title, e.ext, e.minutes)

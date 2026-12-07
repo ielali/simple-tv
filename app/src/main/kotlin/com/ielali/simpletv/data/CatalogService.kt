@@ -1,5 +1,6 @@
 package com.ielali.simpletv.data
 
+import com.ielali.simpletv.tv.SeriesEpisodes
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,19 +50,24 @@ class CatalogService(
         if (!running.add(providerId)) return repo.status(providerId)
         try {
             val oldLive = repo.liveIds(providerId)
-            return when (val result = withContext(Dispatchers.IO) { loader.loadCatalog(provider, clock()) }) {
-                is ProviderLoader.CatalogResult.Failed -> repo.updateStatus(providerId) {
-                    it.record(RefreshRun(clock(), ok = false, message = result.message), null, null)
+            // With a catalog saved, one whose categories cannot be read keeps what was saved (M5 slice 6).
+            val saved = repo.isLoaded(providerId)
+            return when (val result = withContext(Dispatchers.IO) { loader.loadCatalog(provider, clock(), hasSaved = saved) }) {
+                is ProviderLoader.CatalogResult.Failed -> {
+                    // Live channels that loaded without their categories still repair My channels' addresses (S8).
+                    if (result.live.isNotEmpty()) repairLineup(provider, Catalog(providerId, clock(), ProviderLoader.SOURCE_API, result.live))
+                    repo.updateStatus(providerId) {
+                        it.record(RefreshRun(clock(), ok = false, message = result.message), null, null)
+                    }
                 }
                 is ProviderLoader.CatalogResult.Loaded -> {
                     val diff = CatalogDiff.liveFrom(oldLive, result.catalog)
                     // Deleted while it downloaded: nothing is kept for it.
                     if (!repo.save(result.catalog) { providers.find(providerId) != null }) return null
-                    val current = channels.current()
-                    val repaired = LineupRepair.refresh(current.channels, provider, result.catalog)
-                    if (repaired != current.channels) channels.replaceAll(current.copy(channels = repaired))
+                    repairLineup(provider, result.catalog)
+                    val kept = result.catalog.keep.associateWith { repo.count(providerId, it) }
                     repo.updateStatus(providerId) {
-                        it.record(RefreshRun(clock(), ok = true, added = diff.added, removed = diff.removed), result.catalog, result.account)
+                        it.record(RefreshRun(clock(), ok = true, added = diff.added, removed = diff.removed), result.catalog, result.account, kept)
                     }
                 }
             }
@@ -73,6 +79,12 @@ class CatalogService(
         } finally {
             running.remove(providerId)
         }
+    }
+
+    private suspend fun repairLineup(provider: Provider, catalog: Catalog) {
+        val current = channels.current()
+        val repaired = LineupRepair.refresh(current.channels, provider, catalog)
+        if (repaired != current.channels) channels.replaceAll(current.copy(channels = repaired))
     }
 
     suspend fun refreshAll() {
@@ -92,6 +104,23 @@ class CatalogService(
         val list = withContext(Dispatchers.IO) { loader.loadEpisodes(provider, seriesId, ua) } ?: return emptyList()
         if (list.isNotEmpty()) repo.saveEpisodes(providerId, seriesId, list)
         return list
+    }
+
+    /**
+     * Asks the provider for a series' episodes now and keeps them (Full mode's series screen, M5 slice
+     * 4): null when it could not be asked or did not answer, none for a subscription without series
+     * episodes (a playlist's). Episodes it no longer lists stay (SeriesEpisodes.kept): a Simple-mode series
+     * channel may rest on one (S8).
+     */
+    suspend fun fetchEpisodes(providerId: String, seriesId: String): List<Episode>? {
+        val provider = providers.find(providerId) ?: return null
+        if (provider.kind != ProviderKind.XTREAM) return emptyList()
+        val ua = repo.userAgent(providerId, CatalogType.SERIES, seriesId)
+        val list = withContext(Dispatchers.IO) { loader.loadEpisodes(provider, seriesId, ua) } ?: return null
+        if (list.isEmpty()) return list
+        val kept = SeriesEpisodes.kept(repo.episodes(providerId, seriesId).orEmpty(), list)
+        repo.saveEpisodes(providerId, seriesId, kept)
+        return kept
     }
 
     suspend fun flags(lineup: List<Channel>): Map<String, String> {
@@ -117,6 +146,9 @@ class CatalogService(
     /** Checks every minute whether the daily refresh is due; the first check waits for the TV to settle. */
     fun startScheduler() = scope.launch {
         delay(90_000)
+        // A new database version starts empty (ADR-038): catalogs it dropped come back now, not at the
+        // next daily refresh, so Live TV and Search are not empty for a day.
+        for (p in providers.current().providers) runCatching { ensureCatalog(p.id) }
         while (true) {
             val now = clock()
             if (providers.current().providers.isNotEmpty() &&

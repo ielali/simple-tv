@@ -83,4 +83,12 @@ object TextClean {
 
     /** A guide description: tidied, keeping line breaks out (the TV shows a few lines at most). */
     fun guideText(s: String?): String? = s?.let(::name)?.takeIf { it.isNotEmpty() && !isPathLike(it) }
+
+    /**
+     * Facts on one line, as "2024 · Drama · 1h 52m". Each keeps its own direction (Unicode's
+     * first-strong isolates), so they stay in order in a right-to-left line: without them a
+     * provider's English genre takes the number beside it, and in Arabic the length's unit lands
+     * after the genre instead of after its number.
+     */
+    fun facts(parts: List<String>): String = parts.joinToString(" · ") { "\u2068$it\u2069" }
 }

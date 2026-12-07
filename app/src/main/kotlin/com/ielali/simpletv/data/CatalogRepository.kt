@@ -8,6 +8,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
@@ -52,10 +55,23 @@ class CatalogRepository(
         Log.i(TAG, "Catalogs ready in ${System.currentTimeMillis() - start} ms")
     }
 
+    /**
+     * When each subscription's catalog last loaded. It changes as one lands and as a subscription
+     * goes, so Full mode's Films and Series read their rows again.
+     */
+    val loadedAt: Flow<Map<String, Long>> =
+        meta.value.map { m -> m.statuses.mapValues { it.value.lastGood } }.distinctUntilChanged()
+
     /** The catalog queries, once the database is ready. */
     suspend fun store(): CatalogStore = store.also { ready.await() }
 
     suspend fun isLoaded(providerId: String): Boolean = store().isLoaded(providerId)
+
+    /** One item without its address, the first with [id] as in the provider's list. */
+    suspend fun listing(providerId: String, type: CatalogType, id: String): CatalogItem? = store().listings(providerId, type, id).firstOrNull()
+
+    /** The User-Agent the provider accepted for that item, when it is not Telly's own; its address is not read. */
+    suspend fun userAgent(providerId: String, type: CatalogType, id: String): String? = store().headers(providerId, type, id)["User-Agent"]
 
     /** One item with its address, the first with [id] as in the provider's list. */
     suspend fun item(providerId: String, type: CatalogType, id: String): CatalogItem? = store().item(providerId, type, id)
@@ -65,6 +81,9 @@ class CatalogRepository(
 
     /** The ids of a provider's live channels; null when its catalog was never loaded. */
     suspend fun liveIds(providerId: String): Set<String>? = store().liveIds(providerId)
+
+    /** How many titles of [type] the TV holds for [providerId]. */
+    suspend fun count(providerId: String, type: CatalogType): Int = store().let { dao.count(providerId, type) }
 
     /** Saves a refreshed catalog if [stillWanted] (its subscription was not deleted meanwhile); true when saved. */
     suspend fun save(catalog: Catalog, stillWanted: () -> Boolean): Boolean {

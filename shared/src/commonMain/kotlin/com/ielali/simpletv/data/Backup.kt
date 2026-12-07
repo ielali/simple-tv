@@ -31,6 +31,8 @@ object Backup {
         "providers.json",
         "settings.json",
         "queue_progress.json",
+        // From M5: an older Telly skips it, and a backup without it leaves the TV's own.
+        "watch_progress.json",
         "youtube_playlists.json",
         "secrets.json",
         "guide/overrides.json",

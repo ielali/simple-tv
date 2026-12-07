@@ -36,7 +36,8 @@ A4. **YouTube goes through the official embedded player or the YouTube app only.
 A5. **Never disable, hide or suspend the stock Google TV home** (`com.google.android.apps.tv.launcherx`),
     by `pm`, device-owner policy or debloat list. On Android 14 Google TV it can loop the device into
     black-screen recovery (RescueParty). In Simple mode's `sideload` build the home guard covers it
-    (S7); elsewhere it is simply left alone. `tools/tv-admin.sh` enforces this; keep its protected
+    (S7); elsewhere it is simply left alone. Its quick-settings panel (Inputs) gets through the guard
+    after a 4 s hold of Settings or the remote's gear (ADR-040). `tools/tv-admin.sh` enforces this; keep its protected
     list in step with any new tooling.
 A6. **Configuration is possible off the TV.** Every setting can be changed from the web UI at
     `app/src/main/assets/config/index.html` through the JSON API in `ConfigServer`. In Full mode
@@ -62,9 +63,9 @@ S4. **Never blank.** A missing number lands on the nearest real channel. An empt
     the config URL in large text.
 S5. **Text on the TV is huge.** Banner number 96sp, names 48sp, hints 32sp minimum. Light text on
     dark, no thin weights.
-S6. **Leaving Simple mode needs the household** (from M3). Only from the web page, or by holding MENU
-    for 5 s and typing the PIN with the number keys, also over YouTube. With no PIN set, the hold-MENU
-    route is off. Nothing a viewer can stumble into leaves Simple mode; entering Simple mode needs no
+S6. **Leaving Simple mode needs the household** (from M3). Only from the web page, or by holding OK
+    (or MENU, or a button the page made Menu) for 4 s and typing the PIN with the number keys, also
+    over YouTube (ADR-039). With no PIN set, the hold route is off. Nothing a viewer can stumble into leaves Simple mode; entering Simple mode needs no
     PIN, and turns the web server back on.
 S7. **The home guard runs only in Simple mode and only in the `sideload` build** (from M1). The `play`
     build has no accessibility service; there Simple mode relies on Telly being the home app (ADR-033).
@@ -109,16 +110,33 @@ shared/                   Kotlin Multiplatform core for Android, iOS and tvOS (A
                           pull parser: AndroidXmlPull wraps Android's; none on Apple yet),
                           data/GuidePlan (the guide's window, limited-guide rule, now/next choice),
                           data/TvMode (Simple or Full, ModeSwitcher: what a switch moves, ADR-033),
-                          tv/LeaveSimple (hold MENU and the PIN to leave Simple mode, S6),
+                          tv/LeaveSimple (hold OK or MENU and the PIN to leave Simple mode, S6),
                           tv/ShellController (Full mode's tab row, Settings, TV mode dialog, BACK),
                           tv/LiveController (Live TV: Home, Sources, Categories, paging, focus),
                           tv/PlaybackController (Full mode's full screen: up/down, numbers,
                           banner, Loading and No signal),
-                          data/ChannelName (provider tags and quality out of names, as chips).
+                          tv/SearchController and SearchKeys (Full mode's Search: the key grids,
+                          filters, results across subscriptions),
+                          tv/LibraryController (Films and Series: rows of posters, one
+                          subscription at a time, paging, focus) and LibraryReader (their rows
+                          from the cache database, hidden categories left out),
+                          tv/FilmDetailsController (a film's details: nothing until the TV has
+                          checked it may show the film, then the catalog's facts, the rest as it
+                          comes, Play; details opened while the PIN showed hidden categories close
+                          the moment they hide again), tv/FilmPlayerController (the film player: Loading, Paused,
+                          No signal, skips) and FilmReader (a film's details and, at Play only, its
+                          address; hidden and adult titles left out),
+                          data/ChannelName (provider tags and quality out of names, as chips),
+                          data/WatchProgress (Full mode's resume rules: where films stopped,
+                          Continue watching, the watched mark; watch_progress.json's model),
+                          tv/LibraryController, LibraryReader (Films' and Series' rows),
+                          tv/FilmDetailsController, FilmPlayerController, FilmReader (a film's
+                          details and the film player, M5).
                           data/db/ is the cache database (ADR-038, Room with the bundled SQLite):
                           TellyDatabase and its tables (schema in shared/schemas/, rebuilt not
                           migrated), CatalogDao, CatalogStore (the page's and film channels' catalog
-                          questions, same answers as CatalogQuery), CatalogFilter, GuideDao and
+                          questions, same answers as CatalogQuery), CatalogFilter, SearchFilter (Search's
+                          names-only query across subscriptions), GuideDao and
                           GuideImport (a guide streamed in, staged, swapped in whole)
 app/src/main/kotlin/com/ielali/simpletv/
   SimpleTvApp.kt          Application: owns ChannelRepository and starts ConfigServer
@@ -149,6 +167,8 @@ app/src/main/kotlin/com/ielali/simpletv/
   player/PlaybackStats.kt Pure: first-picture time and freezes per channel, for the playback log (ADR-028)
   youtube/YouTubeEmbed.kt Parses YouTube links/ids (videos, live, playlists) and builds the player pages
   data/YouTubeProgress.kt Where each YouTube playlist channel stopped (ADR-023)
+  data/WatchStore.kt      watch_progress.json: where films stopped in Full mode (WatchProgress's rules),
+                          changed in memory at once and written after, in order; known subscriptions only
   data/Channel.kt         Channel model + ChannelList (JSON, kotlinx.serialization)
   data/ChannelRepository.kt JSON-file persistence, StateFlow of the list
   data/AppSettings.kt     App-wide settings (YouTube playback mode)
@@ -186,7 +206,11 @@ app/src/main/kotlin/com/ielali/simpletv/
   full/                   Full mode's screens (tv-material, ADR-034/036): theme/Tokens.kt, FullShell (tab row,
                           Settings, TV mode dialog), ShellViewModel, LiveTv (Home, Sources, Categories),
                           LiveCatalog (Live TV's data from My channels and the database), WindowVideo,
-                          FullPlayer (full screen: Loading, Playing and No-signal banners)
+                          FullPlayer (full screen: Loading, Playing and No-signal banners),
+                          SearchView (Search: field, key grid, filters, results),
+                          Library (Films and Series: hero, rows of posters), LibraryCatalog (their
+                          data, read off the main thread), FilmDetailsView and FilmPlayerView (a
+                          film's details and its full-screen player), FilmCatalog (their data)
   config/PinGate.kt       The sign-in gate on the routing tree: judges the matched route, so encoded or
                           doubled-slash spellings of /api routes meet it too (no-store, session once a PIN is set);
                           restoreGate: 409 on every /api write while a restore waits

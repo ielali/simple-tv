@@ -1013,7 +1013,7 @@ Decision:
 - **My channels** is the lineup under a new name: the numbered list Simple mode plays, Full mode's
   first Live TV category, and what number keys tune in both modes. One list, edited from the TV or
   the web page.
-- **Switching**: Simple to Full from the web page, or by holding MENU for 5 s and typing the PIN with
+- **Switching**: Simple to Full from the web page, or by holding MENU for 5 s (OK or MENU, 4 s, since ADR-039) and typing the PIN with
   the number keys (off when no PIN is set). Over a YouTube channel the guard swallows MENU today; it
   will notice a 5 s hold and pass it to Telly, while a short press there still does nothing. Full to
   Simple from Settings or the page, without the PIN: Simple mode only takes things away. Entering
@@ -1100,7 +1100,7 @@ M3 (#6) settled how the TV switches, approved with the plan:
   press Home, which Simple mode then answers.
 - In Full mode Telly does not start at boot (F5), and the channel does not play behind Full mode's
   screen.
-- The TV never shows the PIN (A8). Holding MENU for 5 s opens the leave-PIN band (`LeaveSimple`),
+- The TV never shows the PIN (A8). Holding MENU for 5 s (OK or MENU, 4 s, since ADR-039) opens the leave-PIN band (`LeaveSimple`),
   timed from the first key-down until key-up, so remotes that send repeats and remotes that do not
   both work; a remote whose long MENU press goes to the system cannot use it (checked on the
   Kogan). Tries on the TV count against the page's lock (`PinAuth.check`, one `PinAuth` for both).
@@ -1335,6 +1335,87 @@ Decided in M3 (#6):
 - **Hidden categories** (F4) are M4: until then Live TV hides nothing and does not show "Some
   categories are hidden". The hero's Watch and Add buttons come with M4.
 
+Decided in M4 (#7):
+- **My channels on the TV** (`MineEditor`): MENU on a channel opens the board's options. A
+  subscription's channel offers Watch and Add ("Becomes channel N", focus on Add); one in My channels
+  offers Watch, Move ("Now channel N", focus on Move) and Remove; a subscription's channel already
+  in My channels offers Watch and Remove with no number, focus on Watch. The next free number is the
+  highest plus one, as on the page; gaps are not refilled (plan Q1), and Add is left out past 9999.
+  Move lifts the row: numbers stay in their slots and the rows passed shift (Q2), and only that one
+  move is saved, so a page edit made meanwhile survives. Number keys close the options or the move
+  (dropping it) and tune; a number typed just before MENU is dropped. Not built yet (Q3): "Open in
+  guide" (M6), "Hide from this category" for one channel (Later), MENU over full screen (Later).
+- **Home's hero** gets the Watch button, and Add while a subscription's channel plays from Browse;
+  UP from My channels reaches these buttons, then the tab row.
+- **A YouTube link in a playlist** is added as a YouTube channel (A4), from the TV and the page.
+- **Adult names** (Q4, `AdultNames`, one rule for the TV and the page): adult(s), xxx, porn,
+  erotic, for adults, 18+ and +18, Arabic للكبار, كبار فقط and ١٨+. Letters or digits against a
+  word or an age do not count ("Sussex", "News 118+", "Movies 2018+" stay shown; "18+HD" hides).
+- **The page's choices** override the rule both ways, per subscription, type and category, in
+  `settings.json` as `categoryChoices` (so the backup carries them), written only by
+  `PUT /api/catalog/{pid}/visibility`. Live TV says "Some categories are hidden" in Sources' and
+  Categories' footer, never naming them. A subscription's channel from a category just hidden stops
+  and cannot be played or added; My channels' entries carry on (Q6).
+- **The PIN on the TV** (`PinPad`, Settings' Hidden categories row): six slots; focus on 5, back on
+  5 after a wrong PIN, on Forgot PIN? while locked. Tries go through the page's `PinAuth`, so the
+  5 tries and the 5-minute lock are shared. While the pad is open number keys type and tune nothing,
+  keys Telly has no name for (volume, mute, power) still reach the TV (A1), and typing waits while a
+  try is checked. The reveal ends when Telly closes, the screen turns off, Simple mode starts, or the
+  PIN is changed or removed on the page; OK on the row hides them again without the PIN. With no PIN
+  set (Q5) hidden stays hidden and the TV says to set one on the page. Forgot PIN? (Q7) shows the
+  page's address and QR code with "Choose Forgot PIN on the web page".
+- **Search** (`SearchController`, `SearchFilter`): names of live channels, films and series in every
+  subscription, never category names (Q8). Names that start with the first word come first, then by
+  name. Matching is folded (ADR-038, version 3), so a name can be found with the grid's letters.
+  It searches 400 ms after the last key, from two letters, 50 rows a page, and reads no page while
+  new words wait. Five rows show at once. The grids: English, Arabic (first when the TV is in
+  Arabic) and digits, which read left to right in Arabic too. A row stops at its ends rather than
+  wrapping: RIGHT past a row's end (LEFT past the digits' start in Arabic) goes to the results, so
+  wrapping would give that key two jobs. Every filter shows its count once a search is done. Hidden
+  categories are left out of results and counts; a show or hide takes the rows off at once, and
+  each search reads the hidden categories again after its query and retries if a refresh changed
+  them. OK on a live result plays it full screen; up and down move through the live results, and
+  BACK returns to Search on the channel watched. Films and series say they open in a later update
+  (until M5). Number keys type in Search, also with focus on its tab. Grid keys, filters and
+  results take touch and TalkBack's activate.
+
+Decided in M5 (#8):
+- **Several subscriptions with films** (Q1): one at a time. With two or more, a row of chips above
+  the rows picks one, starting on the one used last; Continue watching covers all of them.
+- **The hero** (Q2): title, year, length and, when stopped, the Resume pill. Genre and a picture only
+  when the film's details are already on the TV: resting on a poster asks the provider for nothing.
+- **The film player's keys** (Q3, no board): OK pauses and carries on, as do the remote's play,
+  pause and play/pause keys; fast-forward and rewind skip like RIGHT and LEFT. RIGHT skips 10 s forward and
+  LEFT 10 s back, in Arabic too (a playback bar is not mirrored); held, the skip grows to 30 s, then
+  2 minutes, and the picture jumps once, half a second after the last press. UP, DOWN and INFO show
+  the solid banner; BACK returns to the details. Number keys tune My channels (F3).
+- **Resume** (Q4): a place is kept from 30 s in. At 95% a film counts as watched and leaves Continue
+  watching. The row shows the 20 most recent the TV may show: one now in a hidden category, gone
+  from its catalog or locked as adult gives its seat to an older one. `watch_progress.json` keeps 500, travels in the backup
+  (ADR-037) and forgets a removed subscription's entries.
+- **After an episode** (Q5): a solid "Next: S2 E4" banner for 10 s, then it plays; OK plays it at
+  once, BACK returns to the series. Off the screen it waits for OK. After the last episode the
+  player returns to the series.
+- **Subtitles and soundtrack** (Q6): one household choice for Full mode's films and series,
+  `filmSubtitles` and `filmAudio` in `settings.json`, set on the page or with MENU (or a long OK)
+  while one plays. The panel is solid, on the end side of the playing picture, and lists only what
+  the file carries; OK chooses and it stays open for the other choice. A film without that language
+  shows none, or plays its own sound. Film channels keep their own choice. Full screen shows
+  subtitles at ADR-017's size for films, episodes and film channels; live channels and Live TV's
+  window do not.
+- **Trailer** (Q7): left out until YouTube plays in Full mode; a Later item holds it.
+- **Titles TMDB marks adult** (Q8): with "Never play adult titles" on, such a title is treated as
+  hidden: no Play until the PIN shows hidden categories, and one open locks when the mark arrives.
+- **Film and series channels** (Q9): full screen plays their queue with ADR-019's keys and the same
+  place as Simple mode; Home's window shows their tile, so resting on a card never moves the place.
+- **A category list the provider fails to send** (slice 6, F4): titles saved under made-up names
+  ("Category 9") would show a category the TV hides by its name. With a catalog saved, a failed live
+  category list fails the refresh, so the saved catalog stays; a failed film or series list keeps
+  that kind as saved, under its last good names. With nothing saved the made-up names stay. An
+  error answer, a timeout or a body that is not a list fails; an empty list is an answer, and an empty
+  title list with a failed category list keeps that kind too. A refresh that fails on the live list still
+  repairs My channels' addresses from the channels that loaded (S8).
+
 Sizes are drawn, not yet seen on a TV:
 each screen is checked at 1080p on the Kogan. The Arabic strings are a draft.
 
@@ -1348,8 +1429,9 @@ copied and attacked offline, so the file is sealed with a passphrase typed at ex
 
 Decision:
 - **Contents**, by name relative to the app's files directory (`Backup.FILES`): `channels.json`,
-  `providers.json`, `settings.json`, `queue_progress.json`, `youtube_playlists.json`,
-  `secrets.json`, `guide/overrides.json`. Caches stay out: catalogs, guide listings, logos,
+  `providers.json`, `settings.json`, `queue_progress.json`, `watch_progress.json` (from M5: where
+  films stopped in Full mode; cleaned by `WatchProgress.clean` on import, counted in the page's
+  summary), `youtube_playlists.json`, `secrets.json`, `guide/overrides.json`. Caches stay out: catalogs, guide listings, logos,
   `youtube_account.json`, `preview_checks.json`, the guard's screen reference
   (`youtube_picker.json`, re-learned on the TV). A file the TV does not have is left out of the manifest; on import it
   is absent, not emptied. Names a reader does not know (from a newer Telly) are ignored, and only
@@ -1567,3 +1649,75 @@ Consequences: no catalog is held in memory; a cold page or TV screen reads only 
 guide refresh writes for as long as it downloads, in short batches. On the emulator, 5,050 films
 moved from JSON in 0.6 s and 131,300 programmes filled in 13.6 s (31 MB); the Kogan's numbers come
 from its device check.
+
+Version 3 (M4, #7): Full mode's Search matches a `match_name` column, the name folded in Kotlin
+(`SearchText`: lower case, alef forms to ا, ة to ه, ى to ي, no harakat or tatweel, no Latin
+accents) so that every name can be typed on the TV's key grid. The rebuild drops the cached catalogs,
+so the catalog scheduler now loads, at start, any subscription's catalog that is missing, rather than
+leaving Live TV and Search empty until the daily refresh. The page's search keeps its own key.
+
+## ADR-039 Remotes without MENU: hold OK, and a Menu button on the page
+
+**Context.** The Kogan's remote (RemoteG11, Google TV) has no MENU or Settings button (its gear sends
+NOTIFICATION, Google TV's Dashboard key; see ADR-040): its key map
+sends power, voice, the arrows, OK, BACK, HOME, volume and a few app buttons. Leaving Simple mode
+(hold MENU 5 s, S6), the settings card and Full mode's channel options (MENU, ADR-036) were out of
+reach from it. Its OK held for a count of ten reached Telly as 5.02 s, so the remote may let go of a
+held button at about 5 s.
+
+**Decision.**
+- **Hold OK for 4 s** opens the leave-PIN band, on Telly's screen and over YouTube (where OK still
+  reaches YouTube). MENU's hold stays and is 4 s too. Every remote has OK; 4 s ends well inside
+  what the remote sends. The press still does what OK does first (watches the list's channel, pauses
+  a film channel); only a hold also opens the band, which needs the PIN and closes on BACK or after
+  20 s. Making Simple mode's OK act on release instead would change every viewer's OK (S8).
+- **The band has a number pad**: the Kogan remote has no number keys either. The same 3×4 grid as
+  Full mode's PIN pad (1–9, Delete, 0, OK), moved with the arrows, never mirrored; number keys still
+  type and move focus to the pad's OK, so "number keys, then OK" works as before. It shows only after
+  the hold, for the household; the viewer's screens stay without a keyboard (S2).
+- **A hold belongs to the button that started it**: only its first press starts one and only its
+  release ends it, so a press that began in Full mode, or a job changed on the page mid-press, cannot
+  leave a hold running.
+- **Full mode: a long OK press** (Android's long-press time) opens a focused channel's options where
+  MENU would; elsewhere it is plain OK, once. Full mode's OK therefore acts on release, the usual
+  Google TV way; the hint reads "HOLD OK". Another key during the press, or a cancelled press,
+  drops it; while the category filter is typed in, OK stays the field's.
+- **A Menu job on the page's Remote buttons card**, beside channel list and previous channel: a
+  spare button acts as MENU in both modes (settings card, its hold, channel options). One job per
+  button, list first, then previous, then Menu; up to 4 buttons per job, and the page says so. The
+  key log records Full mode's presses too (never while the PIN pad is open), so the card finds them. With the guard, a Menu button is never blocked and
+  is MENU over YouTube (a short press does nothing there).
+- Not adopted: a press pattern (OK three times), which a viewer can stumble into more easily than a
+  hold; mapping a fixed app button, which differs per remote and may open its app before Telly sees it.
+
+**Consequences.** S6 reads "hold OK (or MENU) for 4 s". Remotes with MENU work as before, 1 s sooner.
+
+## ADR-040 Google TV's quick-settings panel behind a 4 s hold
+
+**Context.** On the Kogan the TV's input can only be changed from Google TV's quick-settings panel
+(Inputs): the remote has no Input button. Its gear button sends KEYCODE_NOTIFICATION (the key layout
+calls it Dashboard), Settings does the same on other remotes, and Google TV opens the panel on the
+key's release. The panel belongs to the stock home app, so in Simple mode the guard covered it within
+half a second, and Telly can't open it itself (it needs STATUS_BAR_SERVICE).
+
+**Decision.** In Simple mode the guard swallows Settings and the gear, except the release of a 4 s
+hold, which reaches Google TV and opens the panel. For 2 minutes after that the guard leaves windows
+of the panel (`launcherx.dashboard.*`) alone, never the home itself, and Settings and the gear are
+Google TV's (a second press opens the panel if the release did not, or closes it). A short press
+does nothing, on Telly's screen and over YouTube. The play build has no guard, so the panel opens as
+on any Google TV.
+
+While the panel is in front its keys are its own, over YouTube too (arrows, OK and BACK move
+through and close it; channel keys don't change channel), except HOME and TV, which bring Telly back.
+The 2 minutes run on the elapsed-time clock, and when they end a panel still on screen is covered.
+A press keeps what its down got, so a hold that spans the end still agrees with its release. A gear
+button the caregiver blocked stays blocked (S8).
+
+Android 14 (the Kogan) acts on the release of both keys, and accepts a release whose press the guard
+swallowed. Later Android versions may act on Settings' press: then the hold opens nothing, and a
+second press within the 2 minutes opens the panel.
+
+**Consequences.** A viewer won't open the panel by accident, and the household can switch inputs
+without the web page. From the panel the household can also reach Google TV's settings, as with the
+5 s BACK hold (ADR-024). Settings no longer shows Telly's settings card in the sideload build; MENU,
+an OK hold and a Menu button still do.

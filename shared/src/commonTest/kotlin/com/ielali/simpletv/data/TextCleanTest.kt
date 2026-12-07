@@ -65,4 +65,15 @@ class TextCleanTest {
         assertEquals("24/7 Comedy", TextClean.guideTitle("24/7 Comedy"))
         assertEquals("Tom & Jerry", TextClean.guideTitle("Tom &amp; Jerry"))
     }
+
+    @Test
+    fun `facts on a line each keep their own direction`() {
+        // An English genre in an Arabic line: isolated, it cannot take the 20 away from its unit.
+        assertEquals(
+            "\u20681974\u2069 \u00B7 \u2068Drama\u2069 \u00B7 \u206820 \u062F\u2069",
+            TextClean.facts(listOf("1974", "Drama", "20 \u062F")),
+        )
+        assertEquals("\u20682024\u2069", TextClean.facts(listOf("2024")))
+        assertEquals("", TextClean.facts(emptyList()))
+    }
 }

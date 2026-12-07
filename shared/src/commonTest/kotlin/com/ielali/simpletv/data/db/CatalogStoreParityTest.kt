@@ -15,6 +15,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** The database answers exactly as CatalogQuery and PlaylistQueue do over the whole catalog in memory. */
 class CatalogStoreParityTest {
@@ -66,6 +67,40 @@ class CatalogStoreParityTest {
         assertEquals(listOf(null, null), page.map { it.url })
         assertEquals(listOf("Channel 9"), store.livePage("p1", "News", "channel 9", 0, 50).second.map { it.name })
         assertEquals(listOf("Channel 2", "Channel 5", "Channel 8", "Channel 11"), store.livePage("p1", "", "", 0, 50).second.map { it.name })
+    }
+
+    @Test
+    fun `a film category pages in provider order without addresses`() = runTest {
+        db.catalog().replace(catalog)
+        for (group in listOf("Action", "", "دراما", "Comedy", "Missing")) {
+            val all = films.filter { it.group.orEmpty() == group }
+            for ((offset, limit) in listOf(0 to 50, 1 to 2, 3 to 50, 99 to 5)) {
+                val (total, page) = store.categoryPage("p1", CatalogType.FILM, group, offset, limit)
+                assertEquals(all.size, total, group)
+                assertEquals(all.drop(offset).take(limit).map { it.id }, page.map { it.id }, "$group from $offset")
+                assertTrue(page.all { it.url == null && it.headers.isEmpty() }, group)
+            }
+        }
+        // Series are a list of their own.
+        assertEquals(1 to listOf("s1"), store.categoryPage("p1", CatalogType.SERIES, "Drama", 0, 50).let { it.first to it.second.map { i -> i.id } })
+        assertEquals(0, store.categoryPage("p1", CatalogType.SERIES, "Action", 0, 50).first)
+    }
+
+    @Test
+    fun `added recently is the newest first without undated titles or left out categories`() = runTest {
+        assertEquals(0, store.recentCount("p1", CatalogType.FILM, emptySet()))
+        db.catalog().replace(catalog)
+        for (without in listOf(emptySet(), setOf("Action"), setOf("", "Comedy", "دراما"), setOf("Missing"), films.map { it.group.orEmpty() }.toSet())) {
+            val expected = films.filter { it.added != null && it.group.orEmpty() !in without }.sortedByDescending { it.added }
+            assertEquals(expected.size, store.recentCount("p1", CatalogType.FILM, without), "$without")
+            for (limit in listOf(3, 50)) {
+                val got = store.recent("p1", CatalogType.FILM, without, limit)
+                assertEquals(expected.take(limit).map { it.id }, got.map { it.id }, "$without first $limit")
+                assertTrue(got.all { it.url == null }, "$without")
+            }
+        }
+        // A series has no date here: it is not "added recently".
+        assertEquals(emptyList(), store.recent("p1", CatalogType.SERIES, emptySet(), 50))
     }
 
     @Test

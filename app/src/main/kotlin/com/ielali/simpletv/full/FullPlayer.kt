@@ -32,6 +32,7 @@ import com.ielali.simpletv.data.NowNext
 import com.ielali.simpletv.full.theme.TellyColors
 import com.ielali.simpletv.full.theme.TellyDimens
 import com.ielali.simpletv.full.theme.TellyType
+import com.ielali.simpletv.tv.CategoryKind
 import com.ielali.simpletv.tv.LiveChannel
 import com.ielali.simpletv.tv.Player
 import com.ielali.simpletv.tv.PlayerStage
@@ -47,20 +48,32 @@ fun FullPlayer(p: Player, digits: String, nowNext: NowNext?, video: @Composable 
         if (p.stage != PlayerStage.ELSEWHERE) video()
         when (p.stage) {
             PlayerStage.LOADING -> Loading(p.channel)
-            PlayerStage.PLAYING -> if (p.banner) Banner { PlayingBanner(p.channel, nowNext) }
+            PlayerStage.PLAYING -> if (p.banner) Banner {
+                if (p.channel.queue) QueueBanner(p, backTo(p)) else PlayingBanner(p.channel, nowNext, backTo(p))
+            }
             PlayerStage.NO_SIGNAL -> {
                 Box(Modifier.fillMaxSize().background(TellyColors.Scrim))
-                Banner { Notice(p.channel, R.string.player_no_signal, R.string.player_no_signal_body, spinner = true) }
+                Banner { Notice(p.channel, R.string.player_no_signal, R.string.player_no_signal_body, spinner = true, backTo(p)) }
+            }
+            PlayerStage.EMPTY -> {
+                // Nothing to play yet: the tile above the banner, and the TV looks again each minute (A2).
+                Box(Modifier.fillMaxSize().background(TellyColors.Ground).padding(bottom = 200.dp), contentAlignment = Alignment.Center) { LogoTile(p.channel, 160.dp) }
+                Banner {
+                    Notice(p.channel, if (p.checking) R.string.checking_films else R.string.no_films, R.string.queue_empty_body, spinner = p.checking, backTo(p))
+                }
             }
             PlayerStage.ELSEWHERE -> {
                 // The tile in the space above the banner.
                 Box(Modifier.fillMaxSize().background(TellyColors.Ground).padding(bottom = 200.dp), contentAlignment = Alignment.Center) { LogoTile(p.channel, 160.dp) }
-                Banner { Notice(p.channel, R.string.player_elsewhere, R.string.player_elsewhere_body, spinner = false) }
+                Banner { Notice(p.channel, R.string.player_elsewhere, R.string.player_elsewhere_body, spinner = false, backTo(p)) }
             }
         }
         if (digits.isNotEmpty()) Digits(digits, Modifier.align(Alignment.TopEnd))
     }
 }
+
+/** Where BACK goes: Search for a channel played from its results, Live TV otherwise. */
+private fun backTo(p: Player): Int = if (p.place.category.kind == CategoryKind.SEARCH) R.string.tab_search else R.string.tab_live
 
 /** No picture yet (board Loading): one spinner, the channel's name, and what the keys do meanwhile. */
 @Composable
@@ -86,7 +99,7 @@ private fun Loading(ch: LiveChannel) {
 
 /** The solid panel along the bottom that every banner uses. */
 @Composable
-private fun Banner(content: @Composable () -> Unit) {
+internal fun Banner(content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         Column(Modifier.fillMaxWidth().heightIn(min = 200.dp).background(TellyColors.Dialog)) {
             // The top edge runs the screen's full width, as the boards draw it.
@@ -121,9 +134,34 @@ private fun ChannelLine(ch: LiveChannel, live: Boolean, name: Boolean = true, en
     }
 }
 
+/**
+ * A film or series channel's banner (M5 Q9): the channel, the film or episode playing, Paused while
+ * OK holds it, and what Left, Right and OK do there (ADR-019).
+ */
+@Composable
+private fun QueueBanner(p: Player, back: Int) {
+    ChannelLine(p.channel, live = false, name = p.title != null) {
+        if (p.paused) Pill(stringResource(R.string.film_paused), TellyColors.Gold, TellyColors.Ground)
+        Text(
+            clock(System.currentTimeMillis()), color = TellyColors.Text, fontSize = TellyType.Section, fontWeight = FontWeight.SemiBold,
+            style = TextStyle(textDirection = TextDirection.Ltr),
+        )
+    }
+    Text(
+        p.title ?: p.channel.name, color = TellyColors.Text, fontSize = TellyType.Title, fontWeight = FontWeight.Bold,
+        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),
+    )
+    Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+        KeyHint(stringResource(R.string.hint_left_right), stringResource(R.string.hint_next_back))
+        KeyHint(stringResource(R.string.hint_ok), stringResource(if (p.paused) R.string.hint_carry_on else R.string.hint_pause))
+        KeyHint(stringResource(R.string.hint_up_down), stringResource(R.string.hint_channel))
+        KeyHint(stringResource(R.string.hint_back), stringResource(back))
+    }
+}
+
 /** Board Playing: what is on, how far through, what is next. */
 @Composable
-private fun PlayingBanner(ch: LiveChannel, guide: NowNext?) {
+private fun PlayingBanner(ch: LiveChannel, guide: NowNext?, back: Int) {
     val now = guide?.now
     ChannelLine(ch, live = now != null, name = now != null) {
         Text(
@@ -159,20 +197,20 @@ private fun PlayingBanner(ch: LiveChannel, guide: NowNext?) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             KeyHint(stringResource(R.string.hint_up_down), stringResource(R.string.hint_channel))
-            KeyHint(stringResource(R.string.hint_back), stringResource(R.string.tab_live))
+            KeyHint(stringResource(R.string.hint_back), stringResource(back))
         }
     }
 }
 
 /** Boards No-signal and its kin: the channel, what is wrong, and that changing channel still works. */
 @Composable
-private fun Notice(ch: LiveChannel, title: Int, body: Int, spinner: Boolean) {
+private fun Notice(ch: LiveChannel, title: Int, body: Int, spinner: Boolean, back: Int) {
     ChannelLine(ch, live = false) { if (spinner) Spinner(40) }
     Text(stringResource(title), color = TellyColors.Text, fontSize = TellyType.Title, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
     Text(stringResource(body), color = Color(0xFFD9DFEB), fontSize = 18.sp)
     Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
         KeyHint(stringResource(R.string.hint_up_down), stringResource(R.string.hint_channel))
-        KeyHint(stringResource(R.string.hint_back), stringResource(R.string.tab_live))
+        KeyHint(stringResource(R.string.hint_back), stringResource(back))
     }
 }
 
@@ -193,6 +231,6 @@ internal fun Digits(digits: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun Spinner(size: Int) {
+internal fun Spinner(size: Int) {
     CircularProgressIndicator(color = TellyColors.Gold, trackColor = TellyColors.Line, strokeWidth = 5.dp, modifier = Modifier.size(size.dp))
 }

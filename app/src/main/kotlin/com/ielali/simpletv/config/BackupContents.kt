@@ -1,6 +1,7 @@
 package com.ielali.simpletv.config
 
 import com.ielali.simpletv.data.AppSettings
+import com.ielali.simpletv.data.CatalogType
 import com.ielali.simpletv.data.ChannelList
 import com.ielali.simpletv.data.ChannelRepository
 import com.ielali.simpletv.data.ProviderList
@@ -9,6 +10,8 @@ import com.ielali.simpletv.data.QueuePlayback
 import com.ielali.simpletv.data.SecretsStore
 import com.ielali.simpletv.data.SettingsMerge
 import com.ielali.simpletv.data.SourceType
+import com.ielali.simpletv.data.WatchFile
+import com.ielali.simpletv.data.WatchProgress
 import com.ielali.simpletv.data.YouTubeProgress
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.MapSerializer
@@ -53,6 +56,7 @@ object BackupContents {
         // A pause is a moment's state on the TV it was taken on: a restored TV starts with its guard on.
         "settings.json" to Kind("settings", "damaged settings", AppSettings.serializer()) { SettingsMerge.sanitize(it).copy(guardPausedUntil = 0L) },
         "queue_progress.json" to Kind("film and series places", "damaged film and series places", QueuePlayback.ProgressFile.serializer()),
+        "watch_progress.json" to Kind("places where films and episodes stopped", "damaged places where films and episodes stopped", WatchFile.serializer()) { WatchProgress.clean(it, System.currentTimeMillis()) },
         "youtube_playlists.json" to Kind("YouTube playlist places", "damaged YouTube playlist places", spots),
         "secrets.json" to Kind("keys", "damaged keys", SecretsStore.Secrets.serializer()) { s ->
             val pin = s.pin?.takeIf { it.isNotEmpty() }
@@ -87,6 +91,10 @@ object BackupContents {
         val filmChannels: Int,
         val subscriptions: Int,
         val filmResumePoints: Int,
+        /** Films to resume in Full mode (watch_progress.json). */
+        val filmPlaces: Int,
+        /** Series to resume there: each once, on the episode it is on. */
+        val seriesPlaces: Int,
         val youtubeResumePoints: Int,
         val guideMatches: Int,
         val hasPin: Boolean,
@@ -101,6 +109,8 @@ object BackupContents {
             filmChannels = lineup.count { it.type == SourceType.FILMS || it.type == SourceType.SERIES },
             subscriptions = of("providers.json", ProviderList.serializer())?.providers?.size ?: 0,
             filmResumePoints = of("queue_progress.json", QueuePlayback.ProgressFile.serializer())?.byChannel?.size ?: 0,
+            filmPlaces = of("watch_progress.json", WatchFile.serializer())?.let { WatchProgress.resumable(it, CatalogType.FILM).count() } ?: 0,
+            seriesPlaces = of("watch_progress.json", WatchFile.serializer())?.let { WatchProgress.resumable(it, CatalogType.SERIES).count() } ?: 0,
             youtubeResumePoints = of("youtube_playlists.json", spots)?.size ?: 0,
             guideMatches = of("guide/overrides.json", matches)?.size ?: 0,
             hasPin = !of("secrets.json", SecretsStore.Secrets.serializer())?.pin.isNullOrEmpty(),

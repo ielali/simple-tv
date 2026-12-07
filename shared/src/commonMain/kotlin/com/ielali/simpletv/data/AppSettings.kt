@@ -36,6 +36,8 @@ data class AppSettings(
     val listButtons: List<Int> = com.ielali.simpletv.guard.ButtonRoles.DEFAULT_LIST,
     /** Remote buttons that go back to the previous channel. A lone 0 always does. */
     val previousButtons: List<Int> = emptyList(),
+    /** Spare remote buttons that act as MENU, for remotes without one, like the Kogan's (ADR-039). */
+    val menuButtons: List<Int> = emptyList(),
     /** A clock in the top corner while watching (ADR-024). */
     val showClock: Boolean = true,
     /** The corner clock's size, chosen on the page. */
@@ -56,7 +58,21 @@ data class AppSettings(
     val previewMinutes: Int = DEFAULT_PREVIEW_MINUTES,
     /** Simple or Full (ADR-033). Absent in every settings.json written before M3, so those TVs stay Simple (S8). */
     val mode: TvMode = TvMode.SIMPLE,
+    /** Categories the page showed or hid on the TV, beyond the adult-name rule (M4, F4). */
+    val categoryChoices: CategoryChoices = CategoryChoices(),
+    /**
+     * Subtitles for Full mode's films and series (M5, plan Q6): null off, "any", or a language code.
+     * One choice for the household, made on the TV while one plays or on the page. Film channels
+     * keep their own (PlaylistSpec).
+     */
+    val filmSubtitles: String? = null,
+    /** The soundtrack's language for Full mode's films and series; null plays each as it comes. */
+    val filmAudio: String? = null,
 ) {
+    /** What Full mode's films and series ask the player for. */
+    val filmTracks: com.ielali.simpletv.player.TrackPicker.Wish
+        get() = com.ielali.simpletv.player.TrackPicker.Wish(filmSubtitles, filmAudio)
+
     companion object {
         /** The preview player's default length, in minutes of picture (PreviewSessions.DEFAULT_MINUTES). */
         const val DEFAULT_PREVIEW_MINUTES = 15

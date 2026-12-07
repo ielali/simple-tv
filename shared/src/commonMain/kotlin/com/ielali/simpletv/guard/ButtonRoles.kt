@@ -2,7 +2,7 @@ package com.ielali.simpletv.guard
 
 /**
  * Jobs a caregiver can give a remote button from the key log on the config page (ADR-022): open the
- * channel list, or go back to the previous channel. Pure, so the guard, the screen and the settings
+ * channel list, go back to the previous channel, or be MENU (ADR-039) on remotes without one. Pure, so the guard, the screen and the settings
  * sanitiser agree on which buttons may take a job.
  *
  * Buttons are platform key codes here, as settings.json has always stored them (S8): Android's
@@ -10,7 +10,12 @@ package com.ielali.simpletv.guard
  * role check and the sanitiser read codes (ADR-035).
  */
 object ButtonRoles {
-    enum class Role { CHANNEL_LIST, PREVIOUS_CHANNEL }
+    enum class Role {
+        CHANNEL_LIST, PREVIOUS_CHANNEL,
+
+        /** Acts as MENU in both modes: the settings card in Simple mode, a hold for the PIN; options in Full. */
+        MENU,
+    }
 
     /**
      * Out of the box the blue "Live TV" button opens the channel list. Remotes send it as TV, GUIDE or
@@ -23,21 +28,27 @@ object ButtonRoles {
         keyCode == SavedKeyCodes.TV || keyCode == SavedKeyCodes.GUIDE || keyCode == SavedKeyCodes.INFO ||
             isBlockable(keyCode)
 
-    data class Assignment(val list: List<Int>, val previous: List<Int>, val blocked: List<Int>)
+    data class Assignment(val list: List<Int>, val previous: List<Int>, val blocked: List<Int>, val menu: List<Int> = emptyList())
 
-    /** One job per button: the channel list wins over previous channel, and a button with a job is not blocked. */
-    fun sanitize(list: List<Int>, previous: List<Int>, blocked: List<Int>): Assignment {
+    /**
+     * One job per button: the channel list wins over previous channel, previous channel over Menu, and a
+     * button with a job is not blocked.
+     */
+    fun sanitize(list: List<Int>, previous: List<Int>, blocked: List<Int>, menu: List<Int> = emptyList()): Assignment {
         val l = list.filter(::assignable).distinct().take(MAX_PER_ROLE)
         val p = previous.filter { assignable(it) && it !in l }.distinct().take(MAX_PER_ROLE)
-        val b = sanitizeBlockedKeys(blocked).filter { it !in l && it !in p }
-        return Assignment(l.sorted(), p.sorted(), b)
+        val m = menu.filter { assignable(it) && it !in l && it !in p }.distinct().take(MAX_PER_ROLE)
+        val b = sanitizeBlockedKeys(blocked).filter { it !in l && it !in p && it !in m }
+        return Assignment(l.sorted(), p.sorted(), b, m.sorted())
     }
 
-    fun roleOf(keyCode: Int, list: Collection<Int>, previous: Collection<Int>): Role? = when (keyCode) {
-        in list -> Role.CHANNEL_LIST
-        in previous -> Role.PREVIOUS_CHANNEL
-        else -> null
-    }
+    fun roleOf(keyCode: Int, list: Collection<Int>, previous: Collection<Int>, menu: Collection<Int> = emptyList()): Role? =
+        when (keyCode) {
+            in list -> Role.CHANNEL_LIST
+            in previous -> Role.PREVIOUS_CHANNEL
+            in menu -> Role.MENU
+            else -> null
+        }
 
     /**
      * Keys a caregiver may add to the guard's block list: never protected keys, never the home keys, no
@@ -53,7 +64,7 @@ object ButtonRoles {
 }
 
 /**
- * The Android key codes settings.json speaks in (listButtons, previousButtons, guardBlockedKeys), as
+ * The Android key codes settings.json speaks in (listButtons, previousButtons, menuButtons, guardBlockedKeys), as
  * the rules above need them. Values are `android.view.KeyEvent`'s; the app's `GuardKeys` has the same
  * ones for the guard, and a test in the app keeps the two equal.
  */

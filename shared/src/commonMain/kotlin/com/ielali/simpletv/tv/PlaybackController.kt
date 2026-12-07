@@ -1,6 +1,7 @@
 package com.ielali.simpletv.tv
 
 import com.ielali.simpletv.player.PlaybackState
+import com.ielali.simpletv.player.QueueKeys
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -39,10 +40,10 @@ data class Place(
  * What the full-screen player shows (boards Loading, Playing, No-signal).
  * - [LOADING]: no picture yet; after [PlaybackController.NO_SIGNAL_AFTER_MS] it becomes [NO_SIGNAL].
  * - [NO_SIGNAL]: the stream failed or never started; the engine keeps retrying (A2).
- * - [ELSEWHERE]: not a live stream (a film or series channel, or YouTube): those play in Simple mode
- *   until Full mode has their players (M5, and YouTube later).
+ * - [EMPTY]: a film or series channel with nothing to play yet; the app looks again each minute (A2).
+ * - [ELSEWHERE]: a YouTube channel: those play in Simple mode until Full mode has YouTube's player.
  */
-enum class PlayerStage { LOADING, PLAYING, NO_SIGNAL, ELSEWHERE }
+enum class PlayerStage { LOADING, PLAYING, NO_SIGNAL, EMPTY, ELSEWHERE }
 
 data class Player(
     val channel: LiveChannel,
@@ -50,6 +51,12 @@ data class Player(
     val stage: PlayerStage = PlayerStage.LOADING,
     /** The now-playing banner (board Playing): shown for a while on a new picture, and on INFO or OK. */
     val banner: Boolean = false,
+    /** A film or series channel: the film or episode playing, as its queue names it. */
+    val title: String? = null,
+    /** A film or series channel paused with OK: the banner stays up. */
+    val paused: Boolean = false,
+    /** [PlayerStage.EMPTY] while the channel's films are still being checked (ratings, years). */
+    val checking: Boolean = false,
 )
 
 /** [closed]: BACK left full screen; Live TV returns to this channel's row. */
@@ -66,6 +73,9 @@ data class PlayerResult(val handled: Boolean, val closed: Player? = null)
  * - Loading turns into No signal after [noSignalMs]; the engine keeps retrying, and the picture
  *   coming back clears it.
  * - BACK cancels typed digits first, then closes.
+ * - On a film or series channel ([LiveChannel.queue], M5 Q9) Right, Left, OK and the media keys move
+ *   within it as in Simple mode (ADR-019, [QueueKeys]): the app carries them out ([queueKey]) and
+ *   reports what plays ([queueState], [queueEmpty]). OK tunes typed digits first.
  */
 class PlaybackController(
     private val scope: CoroutineScope,
@@ -90,6 +100,11 @@ class PlaybackController(
     private var target: Int? = null
     /** The app's last word that a channel cannot play here, kept while closed: OK on it then says so at once. */
     private var blocked: Pair<String, Boolean>? = null
+    /** A film or series channel's move, carried out by the app (the engine and the channel's queue). */
+    var queueKey: (QueueKeys.Action) -> Unit = {}
+    /** Where the film or episode playing is, for Left: its start, or the one before (QueueKeys). */
+    var position: () -> Long = { 0L }
+
     /** What the engine last said, and for which channel id (a lineup id or a catalog key). */
     private var stream: Pair<String?, PlaybackState> = null to PlaybackState.IDLE
 
@@ -104,15 +119,49 @@ class PlaybackController(
     }
 
     fun close() {
-        stepJob?.cancel(); bannerJob?.cancel(); stageJob?.cancel(); target = null
         tuner.onCancel()
+        dismiss()
+    }
+
+    /**
+     * The channel leaves full screen without a key from the viewer: its category was hidden, or
+     * hidden categories hid again over it. A number being typed is left to tune: it is for My channels.
+     */
+    fun dismiss() {
+        stepJob?.cancel(); bannerJob?.cancel(); stageJob?.cancel(); target = null
         _state.value = null
+    }
+
+    /**
+     * Hidden categories have hidden again over one of My channels playing full screen from a
+     * subscription's list. A step still being read is called off: it was asked while the PIN showed
+     * them, and may land on a channel only the PIN showed. Up and down move through My channels from
+     * here on, not the list the channel was chosen from while they were shown; BACK returns to its
+     * card. A list of My channels, filtered or not, is left as it is: it holds nothing the PIN
+     * showed. A channel that is not among My channels has no place there: it leaves full screen.
+     */
+    fun backToMine() {
+        val p = _state.value ?: return
+        if (p.place.mine) return
+        val list = mine()
+        val i = list.indexOfFirst { it.lineupId != null && it.lineupId == p.channel.lineupId }
+        if (i < 0) {
+            dismiss()
+            return
+        }
+        stepJob?.cancel(); target = null
+        _state.value = p.copy(place = Place.mine(i, list.size))
     }
 
     fun onKey(key: RemoteKey?, repeat: Boolean = false): PlayerResult {
         val p = _state.value ?: return NOT_HANDLED
         if (key == null) return NOT_HANDLED
         val pending = digits.value.isNotEmpty()
+        if (p.channel.queue && key in QueueKeys.KEYS && !(key == RemoteKey.OK && pending)) {
+            // Held, a key moves once; with nothing to play there is nothing to move through.
+            if (!repeat && p.stage != PlayerStage.EMPTY) QueueKeys.action(key, position())?.let { queueKey(it); showBanner() }
+            return HANDLED
+        }
         return when (key) {
             in RemoteKey.DIGITS -> { if (!repeat) tuner.onDigit(key.digit!!); HANDLED }
             RemoteKey.UP, RemoteKey.CHANNEL_UP, RemoteKey.PAGE_UP -> { step(1); HANDLED }
@@ -147,9 +196,9 @@ class PlaybackController(
         val p = _state.value ?: return
         if (!p.channel.matches(id)) return
         when (state) {
-            PlaybackState.PLAYING, PlaybackState.REBUFFERING -> if (p.stage == PlayerStage.LOADING || p.stage == PlayerStage.NO_SIGNAL) {
+            PlaybackState.PLAYING, PlaybackState.REBUFFERING -> if (p.stage == PlayerStage.LOADING || p.stage == PlayerStage.NO_SIGNAL || p.stage == PlayerStage.EMPTY) {
                 stageJob?.cancel()
-                _state.value = p.copy(stage = PlayerStage.PLAYING)
+                _state.value = p.copy(stage = PlayerStage.PLAYING, checking = false)
                 showBanner()
             }
             // Before the picture or after it (A2): No signal while the engine retries.
@@ -173,6 +222,34 @@ class PlaybackController(
         _state.value = p.copy(stage = if (elsewhere) PlayerStage.ELSEWHERE else PlayerStage.NO_SIGNAL, banner = false)
     }
 
+    /**
+     * What a film or series channel plays ([id]: its lineup id): the film or episode's [title], and
+     * whether OK [paused] it. A pause shows the banner and keeps it up; carrying on lets it go.
+     */
+    fun queueState(id: String, title: String?, paused: Boolean) {
+        val p = _state.value ?: return
+        if (!p.channel.queue || !p.channel.matches(id)) return
+        val was = p.paused
+        _state.value = p.copy(title = title, paused = paused)
+        if (paused && !was) showBanner() else if (!paused && was && p.banner) showBanner()
+    }
+
+    /**
+     * A film or series channel has nothing to play ([checking]: its films are still being checked), or
+     * has something again ([checking] null): Loading until the picture comes.
+     */
+    fun queueEmpty(id: String, checking: Boolean?) {
+        val p = _state.value ?: return
+        if (!p.channel.queue || !p.channel.matches(id)) return
+        if (checking != null) {
+            stageJob?.cancel(); bannerJob?.cancel()
+            _state.value = p.copy(stage = PlayerStage.EMPTY, checking = checking, banner = false, title = null, paused = false)
+        } else if (p.stage == PlayerStage.EMPTY) {
+            _state.value = p.copy(stage = PlayerStage.LOADING, checking = false)
+            waitForPicture(p.channel)
+        }
+    }
+
     /** The app found a live stream for [key] and plays it: forgets an earlier [cannotPlay] for it. */
     fun canPlay(key: String) {
         if (blocked?.first == key) blocked = null
@@ -190,7 +267,13 @@ class PlaybackController(
         val playing = ch.matches(id) && (st == PlaybackState.PLAYING || st == PlaybackState.REBUFFERING)
         val failing = ch.matches(id) && st == PlaybackState.ERROR
         _state.value = Player(ch, place, if (playing) PlayerStage.PLAYING else if (failing) PlayerStage.NO_SIGNAL else PlayerStage.LOADING)
-        if (playing) showBanner() else if (!failing) stageJob = scope.launch {
+        if (playing) showBanner() else if (!failing) waitForPicture(ch)
+    }
+
+    /** Loading turns into No signal if [ch]'s picture has not come in [noSignalMs] (A2). */
+    private fun waitForPicture(ch: LiveChannel) {
+        stageJob?.cancel()
+        stageJob = scope.launch {
             delay(noSignalMs)
             _state.update { p -> if (p?.channel?.key == ch.key && p.stage == PlayerStage.LOADING) p.copy(stage = PlayerStage.NO_SIGNAL) else p }
         }
@@ -201,7 +284,8 @@ class PlaybackController(
         _state.update { it?.copy(banner = true) }
         bannerJob = scope.launch {
             delay(bannerMs)
-            _state.update { it?.copy(banner = false) }
+            // A paused film keeps its banner: it says so.
+            _state.update { if (it?.paused == true) it else it?.copy(banner = false) }
         }
     }
 

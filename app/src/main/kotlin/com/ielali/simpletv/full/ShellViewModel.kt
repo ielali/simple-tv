@@ -1,17 +1,28 @@
 package com.ielali.simpletv.full
 
 import android.app.Application
+import android.content.Context
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ielali.simpletv.SimpleTvApp
+import com.ielali.simpletv.data.CatalogType
 import com.ielali.simpletv.data.Channel
 import com.ielali.simpletv.data.NowNext
+import com.ielali.simpletv.tv.FilmDetailsController
+import com.ielali.simpletv.tv.FilmPlayerController
+import com.ielali.simpletv.tv.LibraryController
+import com.ielali.simpletv.tv.LibraryItem
 import com.ielali.simpletv.tv.LiveChannel
 import com.ielali.simpletv.tv.LiveController
+import com.ielali.simpletv.tv.PinPad
+import com.ielali.simpletv.tv.SearchController
+import com.ielali.simpletv.tv.SeriesController
 import com.ielali.simpletv.tv.ShellController
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -24,12 +35,68 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
 
     val catalog = LiveCatalog(
         lineup = { tv.channels.current().channels },
+        save = tv.channels::update,
         providers = tv.providers,
         catalogs = tv.catalogs,
         logo = { ch -> tv.logos.found.value[ch.id]?.takeIf { !it.off }?.url },
+        choices = { tv.settings.current().categoryChoices },
+        revealed = { tv.reveal.shown.value },
+        places = { tv.watch.current() },
+        adultLocked = { provider, type, id -> adultLocked() && tv.meta.cached(provider, type, id)?.adult == true },
     )
     val live = LiveController(viewModelScope, catalog)
-    val shell = ShellController(live)
+
+    /** The PIN pad that shows hidden categories for the session (F4); tries count with the page's. */
+    val pad = PinPad(
+        viewModelScope,
+        clock = System::currentTimeMillis,
+        pinSet = { !tv.secrets.current().pin.isNullOrEmpty() },
+        lockedUntil = tv.pinAuth::lockedUntil,
+        verify = tv::checkPin,
+        // Live TV hears first: the channel on screen as they show was put there without the PIN.
+        onUnlock = { live.hiddenShown(); tv.reveal.show() },
+    )
+    /** Search (M4): every subscription's names, hidden categories left out unless shown. */
+    val search = SearchController(viewModelScope, catalog)
+
+    /** Films and Series (M5): one subscription's titles as rows of posters, from the cache database. */
+    private val library = LibraryCatalog(
+        providers = tv.providers,
+        catalogs = tv.catalogs,
+        choices = { tv.settings.current().categoryChoices },
+        revealed = { tv.reveal.shown.value },
+        // Only what the TV already holds: resting on a poster asks the provider for nothing (plan Q2).
+        details = { provider, type, id -> tv.meta.cached(provider, type, id) },
+        places = { tv.watch.current() },
+        adultLocked = ::adultLocked,
+    )
+    /** The subscription each tab was last put on: this TV's own memory, in no backup. */
+    private val memory = app.getSharedPreferences("full", Context.MODE_PRIVATE)
+    val films = libraryTab(CatalogType.FILM, "films_source")
+    val series = libraryTab(CatalogType.SERIES, "series_source")
+
+    /** A film's details and the film playing full screen (M5 slice 2). */
+    private val filmCatalog = FilmCatalog(
+        providers = tv.providers,
+        catalogs = tv.catalogs,
+        meta = tv.meta,
+        catalog = tv.catalog,
+        choices = { tv.settings.current().categoryChoices },
+        revealed = { tv.reveal.shown.value },
+        hideAdult = { tv.settings.current().hideAdult },
+        places = { tv.watch.current() },
+    )
+    val details = FilmDetailsController(viewModelScope, filmCatalog)
+    /** A series' seasons and episodes (M5 slice 4); its episodes play in [film]. */
+    val show = SeriesController(viewModelScope, filmCatalog)
+    val film = FilmPlayerController(viewModelScope).also { player ->
+        // Where the film or episode is, kept every 15 s, at a pause, when it closes or ends, and when
+        // Telly leaves (slice 3). Kept in memory at once, written to the file after (WatchStore).
+        player.saved = { p ->
+            tv.watch.record(p.film.providerId, p.film.type, p.film.itemId, p.positionMs, p.durationMs, p.ended, episode = p.film.episode?.id)
+        }
+    }
+    val shell = ShellController(live, pad, tv.reveal, search, films, series, details, film, show)
 
     /** The key of a channel Live TV was asked to play but cannot (gone from the catalog, no address). */
     val unplayable = MutableStateFlow<String?>(null)
@@ -37,13 +104,119 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
     /** Bumped when the guide changes, so now and next are read again. */
     val guideVersion: StateFlow<Int> = tv.guide.version
 
+    /** Places changed while a film played: Films and Search are read again when it closes. */
+    private var placesWaiting = false
+
     init {
         // Full mode starts on the channel Simple mode was on.
         live.startOn(tv.tv.current.value?.id)
         viewModelScope.launch {
             tv.channels.channels.map { it.channels }.distinctUntilChanged().collect { live.refreshMine() }
         }
+        viewModelScope.launch {
+            // The page shows or hides a category (F4): the TV's lists follow without a restart.
+            tv.settings.settings.map { it.categoryChoices }.distinctUntilChanged().drop(1).collect {
+                live.refreshCategories(); search.refresh(); recheckLibrary(); recheckTitles()
+            }
+        }
+        viewModelScope.launch {
+            // "Never play adult titles" or the rating country changed on the page: the open film follows.
+            // Continue watching and Search's percent follow too: a locked title's place is not shown.
+            tv.settings.settings.map { it.hideAdult to it.ratingCountry }.distinctUntilChanged().drop(1).collect {
+                recheckTitles(); recheckLibrary(); search.refresh()
+            }
+        }
+        viewModelScope.launch {
+            // The PIN shows hidden categories, or they hide again: the lists follow at once.
+            tv.reveal.shown.drop(1).collect { shown ->
+                // A channel tuned while they were shown leaves the screen now; the lists are read again.
+                if (shown) live.hiddenShown() else live.hiddenHid()
+                live.refreshCategories()
+                search.refresh()
+                // More to show: the rows fill in place. Less: what was shown leaves the screen first.
+                if (shown) refreshLibrary() else recheckLibrary()
+                // A film or series from a hidden category, or one marked adult, closes or loses Play with them.
+                recheckTitles()
+            }
+        }
+        viewModelScope.launch {
+            // A film's place was kept: its details say so at once. Continue watching and Search's
+            // results are read again once, when no film plays: at once, or as the film closes. A film
+            // closed without a change of place leaves them, and their focus, as they were.
+            tv.watch.file.drop(1).collect {
+                details.placeChanged()
+                show.placeChanged()
+                if (film.state.value == null) placesChanged() else placesWaiting = true
+            }
+        }
+        viewModelScope.launch {
+            // The film has closed: its last place is already in memory (WatchStore), so Continue
+            // watching and Search show it however long the file takes to write.
+            film.state.map { it != null }.distinctUntilChanged().drop(1).collect { open ->
+                if (!open && placesWaiting) placesChanged()
+            }
+        }
+        viewModelScope.launch {
+            // TMDB has marked a title adult, or taken the mark off (Q8): the film open locks (its player
+            // stops) or unlocks, and where titles stopped hides or shows. Nothing changes on screen while
+            // the PIN shows hidden categories: their end reads the lists again.
+            tv.meta.adultMarks.drop(1).collect {
+                if (!tv.settings.current().hideAdult) return@collect
+                recheckTitles()
+                if (adultLocked()) { recheckLibrary(); search.refresh() }
+            }
+        }
+        viewModelScope.launch {
+            // A catalog has come, or a subscription has gone: Films and Series read their rows again.
+            // The subscription on screen clears first: a refresh may have moved a title it shows
+            // into a hidden category (F4).
+            var last: Map<String, Long>? = null
+            tv.catalogs.loadedAt.collect { now ->
+                last?.let { before ->
+                    val ids = LibraryController.changed(before, now)
+                    films.catalogChanged(ids)
+                    series.catalogChanged(ids)
+                    // Search reads every subscription: a result on screen may have left, or moved into a
+                    // hidden category (F4). Focus returns to the result it was on if that one is still there.
+                    if (ids.isNotEmpty()) search.refresh()
+                    // The film open, or being opened, may have left its subscription or moved into a hidden category.
+                    if (details.target?.providerId in ids) details.recheck()
+                    if (show.target?.providerId in ids) show.recheck()
+                }
+                last = now
+            }
+        }
     }
+
+    private fun libraryTab(type: CatalogType, key: String) = LibraryController(
+        viewModelScope, library, type,
+        remembered = { memory.getString(key, null) },
+        remember = { memory.edit { putString(key, it) } },
+    )
+
+    /**
+     * The film to play, read with its address now that Play was pressed; null when the TV may not play
+     * it (gone, hidden, marked adult while such titles are not played).
+     */
+    suspend fun playable(film: LibraryItem): Channel? = filmCatalog.playable(film)
+
+    private fun refreshLibrary() { films.refresh(); series.refresh() }
+
+    private fun placesChanged() {
+        placesWaiting = false
+        films.watchedChanged()
+        series.watchedChanged()
+        search.refresh()
+    }
+
+    /** What may be shown or played has changed: the film or series open is checked again. */
+    fun recheckTitles() { details.recheck(); show.recheck() }
+
+    /** Titles TMDB marks adult are not played now: "never play adult titles" is on and hidden ones are not shown (Q8). */
+    private fun adultLocked(): Boolean = tv.settings.current().hideAdult && !tv.reveal.shown.value
+
+    /** What may be shown has changed (F4): nothing read under the old rule stays on screen. */
+    private fun recheckLibrary() { films.visibilityChanged(); series.visibilityChanged() }
 
     /** Now and next for a My channels entry; other channels have none in M3 (the guide grid is M6). */
     fun nowNext(ch: LiveChannel?): NowNext? {

@@ -81,6 +81,10 @@ object ScreenKeys {
         when (role) {
             ButtonRoles.Role.CHANNEL_LIST -> return KeyDown.ToggleList
             ButtonRoles.Role.PREVIOUS_CHANNEL -> return KeyDown.PreviousChannel
+            ButtonRoles.Role.MENU -> return onKeyDown(
+                RemoteKey.MENU, null, listOpen, settingsVisible, digitsPending, filmChannel, playlistChannel,
+                filmPositionMs, playlistPositionMs,
+            )
             null -> Unit
         }
         if (listOpen) {
@@ -97,6 +101,9 @@ object ScreenKeys {
         }
         return if (key == RemoteKey.MENU || key == RemoteKey.SETTINGS) KeyDown.OpenSettings else KeyDown.Remote
     }
+
+    /** The key a button is, once its job is counted: a caregiver's Menu button is MENU (ADR-039). */
+    fun named(key: RemoteKey?, role: ButtonRoles.Role?): RemoteKey? = if (role == ButtonRoles.Role.MENU) RemoteKey.MENU else key
 
     /** A held key, after its first press: whether it moves through the open channel list. */
     fun repeatsInList(key: RemoteKey?, listOpen: Boolean): Boolean = key != null && listOpen && key in LIST_REPEAT

@@ -42,6 +42,8 @@ data class CatalogItemRow(
     val search: String,
     /** The name lower-cased in Kotlin, for sorting by name (SQL's lower() is ASCII-only). */
     @ColumnInfo(name = "sort_name") val sortName: String,
+    /** The name as Search compares it (SearchText.fold), so letters the key grid lacks still match. */
+    @ColumnInfo(name = "match_name") val matchName: String,
     val grp: String?,
     val logo: String?,
     val year: String?,

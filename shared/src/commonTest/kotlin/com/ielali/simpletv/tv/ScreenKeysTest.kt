@@ -76,4 +76,14 @@ class ScreenKeysTest {
         assertEquals(ChannelListNav.Step.Close, ChannelListNav.onKey(null, 0, 0, 5))
         assertEquals(ChannelListNav.Step.Pass, ChannelListNav.onKey(null, 3, 12, 5))
     }
+
+    @Test
+    fun `a caregiver's Menu button is MENU - the settings card and closing it`() {
+        assertEquals(RemoteKey.MENU, ScreenKeys.named(null, ButtonRoles.Role.MENU))
+        assertEquals(RemoteKey.OK, ScreenKeys.named(RemoteKey.OK, null))
+        assertEquals(RemoteKey.INFO, ScreenKeys.named(RemoteKey.INFO, ButtonRoles.Role.CHANNEL_LIST))
+        assertEquals(ScreenKeys.KeyDown.OpenSettings, down(null, role = ButtonRoles.Role.MENU))
+        assertEquals(ScreenKeys.KeyDown.CloseSettings, down(null, role = ButtonRoles.Role.MENU, overlay = true))
+        assertEquals(ScreenKeys.KeyDown.ListToSettings, down(null, role = ButtonRoles.Role.MENU, list = true))
+    }
 }

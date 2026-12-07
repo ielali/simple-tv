@@ -32,7 +32,7 @@
     <string name="settings_escape">To use the TV’s own settings, hold BACK for 5 seconds.</string>
     <!-- Simple mode: leaving it with the PIN (S6), and the one-time sign-in code (ADR-033, ADR-036) -->
     <string name="simple_pin_enter">Enter the PIN</string>
-    <string name="simple_pin_hint">Number keys, then OK. Press BACK to return to TV.</string>
+    <string name="simple_pin_hint">Number keys or arrows, then OK. Press BACK to return to TV.</string>
     <string name="simple_pin_wrong">Wrong PIN</string>
     <plurals name="simple_pin_tries">
         <item quantity="one">%1$d try left. Press BACK to return to TV.</item>
@@ -75,7 +75,20 @@
     <string name="live_badge">LIVE</string>
     <string name="browse_categories">Browse categories</string>
     <string name="my_channels_empty">My channels is empty</string>
-    <string name="my_channels_empty_hint">Browse the categories to watch any channel. Add channels to My channels from the setup page.</string>
+    <string name="my_channels_empty_hint">Browse a category, then hold OK on a channel to add it. Each channel you add gets the next free number.</string>
+    <string name="my_channels_add_slot">Add a channel</string>
+    <!-- M4: Options, Mine-options, Mine-reorder and the hero's buttons -->
+    <string name="options_title">Channel options</string>
+    <string name="option_watch">Watch</string>
+    <string name="option_add">Add to My channels</string>
+    <string name="option_becomes">Becomes channel %1$s</string>
+    <string name="option_move">Move</string>
+    <string name="option_now">Now channel %1$s</string>
+    <string name="option_remove">Remove from My channels</string>
+    <string name="reorder_moving">Moving %1$s. Numbers follow the order.</string>
+    <string name="hint_move">Move</string>
+    <string name="hint_menu">HOLD OK</string>
+    <string name="hint_done">Done</string>
     <string name="choose_a_source">Choose a source</string>
     <string name="source_offline">Cannot reach server</string>
     <string name="source_numbered">Numbered %1$d to %2$d</string>
@@ -86,6 +99,7 @@
     <string name="filter_field">Channel name</string>
     <string name="live_range">%1$d to %2$d of %3$d</string>
     <string name="live_nothing">No channels here</string>
+    <string name="live_hidden">Some categories are hidden</string>
     <string name="live_times">%1$s to %2$s</string>
     <string name="live_through">%1$d%% through</string>
     <string name="live_next">Next · %1$s, %2$s</string>
@@ -107,8 +121,131 @@
     <string name="player_no_signal">This channel isn\'t answering</string>
     <string name="player_no_signal_body">Still trying. Wait, or change channel.</string>
     <string name="player_elsewhere">This channel plays in Simple mode for now</string>
-    <string name="player_elsewhere_body">Film, series and YouTube channels come to Full mode later. Change channel, or press BACK.</string>
+    <string name="player_elsewhere_body">YouTube channels come to Full mode later. Change channel, or press BACK.</string>
+    <string name="hint_next_back">Next or back</string>
+    <string name="queue_empty_body">The TV looks again every minute. Change channel, or press BACK.</string>
     <string name="hint_up_down">UP DOWN</string>
     <string name="hint_channel">Channel</string>
     <string name="hint_cancel">Cancel</string>
+    <string name="settings_hidden">Hidden categories</string>
+    <string name="hidden_state_hidden">Hidden</string>
+    <string name="hidden_state_shown">Shown for now</string>
+    <string name="hidden_desc">Some categories are hidden on this TV. The PIN shows them until Telly closes or the TV sleeps.</string>
+    <string name="hidden_desc_shown">Hidden categories are shown until Telly closes or the TV sleeps. Press OK to hide them again now.</string>
+    <string name="hidden_show">Show with the PIN</string>
+    <string name="hidden_hide">Hide them again</string>
+    <string name="pin_title">Show hidden categories</string>
+    <string name="pin_body">Enter your PIN. Hidden categories stay visible for this session.</string>
+    <plurals name="pin_wrong">
+        <item quantity="one">Wrong PIN. %1$s try left.</item>
+        <item quantity="other">Wrong PIN. %1$s tries left.</item>
+    </plurals>
+    <string name="pin_locked">Too many tries. Try again in %1$s</string>
+    <string name="pin_forgot">Forgot PIN?</string>
+    <string name="pin_delete">Delete</string>
+    <string name="pin_forgot_title">Forgot your PIN?</string>
+    <string name="pin_forgot_body">Open this address on a phone on the same Wi-Fi and choose Forgot PIN?. The TV then shows a one-time code for it.</string>
+    <string name="pin_none_title">No PIN yet</string>
+    <string name="pin_none_body">Choose a PIN on the web page first. Hidden categories stay hidden until then.</string>
+    <string name="pin_never_shown">Your PIN is never shown on this screen.</string>
+    <!-- Search (M4) -->
+    <string name="search_field_hint">Channels, films and series</string>
+    <string name="search_space">space</string>
+    <string name="search_all">All</string>
+    <string name="search_live">Live</string>
+    <string name="search_films">Films</string>
+    <string name="search_series">Series</string>
+    <string name="search_short">Type two letters or more.</string>
+    <string name="search_searching">Searching…</string>
+    <string name="search_none">Nothing found.</string>
+    <string name="search_failed">Search did not work. Type a letter to try again.</string>
+    <string name="search_later">Films and series open in a later update.</string>
+    <string name="search_kind_live">Live channel</string>
+    <string name="search_kind_film">Film</string>
+    <string name="search_kind_series">Series</string>
+    <string name="search_kind_film_year">Film · %1$s</string>
+    <string name="search_kind_series_year">Series · %1$s</string>
+    <!-- Key labels in their own script, the same in every language. -->
+    <string name="search_letters_latin" translatable="false">abc</string>
+    <string name="search_letters_arabic" translatable="false">أبت</string>
+    <string name="search_to_latin" translatable="false">EN</string>
+    <string name="search_to_arabic" translatable="false">ع</string>
+    <string name="search_to_digits" translatable="false">123</string>
+    <string name="search_to_latin_desc">English letters</string>
+    <string name="search_to_arabic_desc">Arabic letters</string>
+    <string name="search_to_digits_desc">Numbers and signs</string>
+    <string name="hint_type">Type</string>
+    <string name="library_recent">Added recently</string>
+    <string name="library_loading_films">Loading films…</string>
+    <string name="library_loading_series">Loading series…</string>
+    <string name="library_empty_films">No films here yet</string>
+    <string name="library_empty_series">No series here yet</string>
+    <string name="library_empty_body">Films and series come from your subscriptions. Add or update one on Telly\'s web page.</string>
+    <string name="library_waiting">Your subscription is still loading</string>
+    <string name="library_waiting_body">Its films and series show here when its list arrives. The first time can take a few minutes.</string>
+    <string name="library_failed">This list could not be read</string>
+    <string name="library_retry">Try again</string>
+    <string name="library_hours_minutes">%1$sh %2$sm</string>
+    <string name="library_minutes">%1$sm</string>
+    <string name="film_play">Play</string>
+    <!-- Slice 3: where a film stopped. %1$s is a time in the film, as 41:12 or 1:52:00. -->
+    <string name="film_resume_from">Resume from %1$s</string>
+    <string name="film_resume_at">Resume at %1$s</string>
+    <string name="film_start_over">Start over</string>
+    <string name="film_resume">Resume</string>
+    <!-- %1$s is a whole number from 1 to 99. -->
+    <string name="film_watched_percent">%1$s%% watched</string>
+    <string name="library_continue">Continue watching</string>
+    <string name="film_score">Rated %1$s</string>
+    <string name="film_cast">With %1$s</string>
+    <string name="film_director">Directed by %1$s</string>
+    <string name="list_comma">", "</string>
+    <string name="film_details_loading">Getting details…</string>
+    <string name="film_locked">This title is marked adult. Show hidden categories in Settings to play it.</string>
+    <string name="film_paused">Paused</string>
+    <string name="film_no_signal">This film isn\'t answering</string>
+    <string name="film_no_signal_body">Still trying from where it stopped. Wait, or press BACK.</string>
+    <string name="film_unavailable">This film can\'t be played now</string>
+    <string name="film_unavailable_body">It may have left your subscription, or be hidden on this TV.</string>
+    <plurals name="series_seasons">
+        <item quantity="one">%1$s season</item>
+        <item quantity="other">%1$s seasons</item>
+    </plurals>
+    <plurals name="series_episodes">
+        <item quantity="one">%1$s episode</item>
+        <item quantity="other">%1$s episodes</item>
+    </plurals>
+    <string name="series_season">Season %1$s</string>
+    <string name="series_specials">Specials</string>
+    <string name="series_resume">Resume S%1$s E%2$s</string>
+    <string name="series_play_episode">Play S%1$s E%2$s</string>
+    <string name="series_episode_tag">S%1$s E%2$s</string>
+    <string name="series_watched">Watched</string>
+    <string name="series_stopped_at">Stopped at %1$s</string>
+    <string name="series_loading">Getting episodes…</string>
+    <string name="series_failed">The episodes could not be loaded</string>
+    <string name="series_failed_body">The subscription did not answer. Try again in a moment.</string>
+    <string name="series_none">No episodes yet</string>
+    <string name="series_none_body">The subscription lists none for this series. Try again later.</string>
+    <string name="series_next">Next: %1$s</string>
+    <plurals name="series_next_in">
+        <item quantity="one">Starts in %1$s second</item>
+        <item quantity="other">Starts in %1$s seconds</item>
+    </plurals>
+    <string name="series_next_waiting">Press OK to play it</string>
+    <string name="hint_play_now">Play now</string>
+    <string name="episode_no_signal">This episode isn\'t answering</string>
+    <string name="episode_unavailable">This episode can\'t be played now</string>
+    <string name="hint_pause">Pause</string>
+    <string name="hint_carry_on">Carry on</string>
+    <string name="hint_left_right">LEFT RIGHT</string>
+    <string name="hint_skip">Skip</string>
+    <string name="hint_subtitles">Subtitles</string>
+    <string name="tracks_title">Subtitles and sound</string>
+    <string name="tracks_subtitles">Subtitles</string>
+    <string name="tracks_soundtrack">Soundtrack</string>
+    <string name="tracks_off">Off</string>
+    <string name="tracks_on">Any language</string>
+    <string name="tracks_one_sound">The sound plays as it comes.</string>
+    <string name="hint_details">Details</string>
 </resources>

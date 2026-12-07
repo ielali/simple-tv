@@ -472,6 +472,7 @@ const IC = {
   link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
   close: 'M6 6l12 12M18 6L6 18',
   right: 'M9 6l6 6-6 6',
+  lock: 'M6 11h12v9H6zM9 11V8a3 3 0 0 1 6 0v3',
   pencil: 'M4 20h4L19 9l-4-4L4 16z',
   eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   sound: 'M4 9v6h4l5 4V5L8 9zM16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11',
@@ -730,7 +731,7 @@ function parseRoute() {
   const [path, query] = h.split('?');
   const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
   route.name = parts[0] || 'home'; route.parts = parts.slice(1); route.q = new URLSearchParams(query || '');
-  if (!['home', 'lineup', 'add', 'subs', 'film', 'settings', 'first'].includes(route.name)) route.name = 'home';
+  if (!['home', 'lineup', 'add', 'subs', 'film', 'settings', 'cats', 'first'].includes(route.name)) route.name = 'home';
 }
 const go = (hash) => { if (location.hash === hash) render(); else location.hash = hash; };
 let leaving = false;
@@ -754,8 +755,9 @@ const TITLES = {
   subs: ['Subscriptions', 'Where your channel lists come from.'],
   film: ['New film channel', 'A numbered channel that plays films one after another.'],
   settings: ['TV settings', 'Settings for this TV and everyone watching it.'],
+  cats: ['Categories on the TV', 'Choose which categories show when browsing in Full mode.'],
 };
-const activeNav = () => ({ film: 'lineup' }[route.name] || route.name);
+const activeNav = () => ({ film: 'lineup', cats: 'settings' }[route.name] || route.name);
 
 /* ---------- Shell ---------- */
 function nowLine() {
@@ -1773,11 +1775,11 @@ screens.lineup = (() => {
 const nextNumber = () => (state.lineup && state.lineup.nextNumber) || 1;
 const numbersWords = (start, n) => n <= 0 ? '' : n === 1 ? `It'll get number ${start}.` : n <= 3
   ? `They'll get numbers ${listWords(Array.from({ length: n }, (_, i) => String(start + i)))}.` : `They'll get numbers ${start} to ${start + n - 1}.`;
-/** Names that suggest adult content; the film filter doesn't cover live channels. */
-const ADULT_RX = /(^|[^a-z])(adult|xxx|porn|erotic|18\s*\+|\+\s*18|for adults)([^a-z]|$)/i;
-async function confirmMany(n, start, names = []) {
-  if (names.some((x) => ADULT_RX.test(x || ''))) {
-    if (!(await dialog({ title: 'This looks like adult content', text: 'The name suggests these channels are for adults. Telly’s adult filter only covers film channels, so these would play for anyone pressing channel up.', ok: 'Add them anyway', danger: true }))) return false;
+/** Channel names that suggest adult content: the TV's rule for categories (AdultNames), spelled the same. Categories carry the TV's own answer. */
+const ADULT_RX = /(^|[^a-z0-9٠-٩۰-۹])(adults?|xxx|porn|erotic|for adults)([^a-z0-9٠-٩۰-۹]|$)|(^|[^0-9٠-٩۰-۹])(18|١٨)\s*\+|\+\s*(18|١٨)([^0-9٠-٩۰-۹]|$)|للكبار|كبار فقط/i;
+async function confirmMany(n, start, names = [], adult = false) {
+  if (adult || names.some((x) => ADULT_RX.test(x || ''))) {
+    if (!(await dialog({ title: 'This looks like adult content', text: 'The name suggests these channels are for adults. Hidden categories stay hidden on the TV, but channels in My channels play for anyone pressing channel up or a number.', ok: 'Add them anyway', danger: true }))) return false;
   }
   if (n <= 10) return true;
   return dialog({ title: `Add ${fmtN(n)} channels?`, text: `They’d all be on channel up and down, numbers ${start} to ${start + n - 1}. The lineup is easiest with 10 to 30 channels; the Live TV button shows the whole list.`, ok: `Add ${fmtN(n)} channels` });
@@ -1973,11 +1975,11 @@ screens.add = (() => {
     infinite('catalog', 'moreItems', () => loadItems(true));
     const so = $('#itemSort', el); if (so) so.onchange = () => { store.set('stv.sort.' + cat.type, so.value); loadItems(false); };
     const cs = $('#clearSel', el); if (cs) cs.onclick = () => { cat.selected.clear(); paintItems(); };
-    const as = $('#addSel', el); if (as) as.onclick = () => addItems({ itemIds: [...cat.selected.keys()] }, n, [c && c.name].concat([...cat.selected.values()].map((x) => (x && x.name) || '')));
-    const aa = $('#addAll', el); if (aa) aa.onclick = () => addItems({ categories: [c.id] }, c.count, [c.name]);
+    const as = $('#addSel', el); if (as) as.onclick = () => addItems({ itemIds: [...cat.selected.keys()] }, n, [...cat.selected.values()].map((x) => (x && x.name) || ''), [...cat.selected.values()].some((x) => x && (cat.cats || []).some((k) => k.id === (x.group || '') && k.adult)));
+    const aa = $('#addAll', el); if (aa) aa.onclick = () => addItems({ categories: [c.id] }, c.count, [c.name], !!c.adult);
   }
-  async function addItems(sel, n, names) {
-    if (!(await confirmMany(n, nextNumber(), names))) return;
+  async function addItems(sel, n, names, adult = false) {
+    if (!(await confirmMany(n, nextNumber(), names, adult))) return;
     try {
       const r = await saving(() => POST('/api/channels/catalog', { providerId: cat.pid, ...sel }), null);
       state.lineup = r.lineup; snapshot(); cat.selected.clear();
@@ -2908,7 +2910,7 @@ screens.settings = (() => {
     paint();
     // Signed in with the TV's code: the new-PIN form is far down the page, so take the household to it.
     if (changeNote) { const pi = $('#pinIn'); if (pi) { pi.closest('section').scrollIntoView({ block: 'center' }); pi.focus(); } }
-    loadGuideCard(); loadYtAccount();
+    loadGuideCard(); loadYtAccount(); (state.providers ? Promise.resolve() : loadCore()).then(loadCatsCount).catch(() => {});
     const [guard, keys, qr] = await Promise.all([GET('/api/guard').catch(() => null), GET('/api/keys').catch(() => []), state.qr ? state.qr : GET('/api/qr').catch(() => null), loadRatings(true)]);
     if (stale(seq)) return;
     state.guard = guard; state.keys = keys; state.qr = qr; paint();
@@ -3022,8 +3024,28 @@ screens.settings = (() => {
       <div class="f g12"><div class="grow"><div style="font-weight:600" id="rbH">Show the rating on the TV</div><div class="cap">Next to the film's title in the channel banner.</div></div><button class="sw ${s.ratingOnBanner ? 'on' : ''}" id="rbSw" role="switch" aria-checked="${!!s.ratingOnBanner}" aria-labelledby="rbH"></button></div>
       <div class="f g12"><div class="grow"><div style="font-weight:600" id="adH">Never play adult titles</div><div class="cap">On every film channel, whatever its other rules.</div></div><button class="sw ${s.hideAdult ? 'on' : ''}" id="adSw" role="switch" aria-checked="${!!s.hideAdult}" aria-labelledby="adH"></button></div>
       <p class="hint">Each film channel can also set its own highest rating and lowest score.</p>
+      ${filmTracksFields(s)}
       ${has ? '<p class="cap">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>' : ''}
     </section>`;
+  }
+  /**
+   * Full mode's films and series: one subtitles and soundtrack choice for the household (M5, plan Q6),
+   * also made on the TV while one plays. A language chosen there that the page does not list shows as
+   * one more choice.
+   */
+  function filmTracksFields(s) {
+    const field = (choices, now, attr, label) => {
+      const named = choices.some(([k]) => k === now);
+      // Every language the TV knows by name, and the one chosen there if the page does not.
+      const others = Object.keys(LANG_NAME).filter((k) => !choices.some(([c]) => c === k));
+      if (now && !named && !others.includes(now)) others.push(now);
+      return `<div class="field"><span>${label}</span><div class="seg full" role="radiogroup" aria-label="${label} for films and series">${choices.map(([k, l]) => `<button data-${attr}="${esc(k)}" class="${now === k ? 'on' : ''}" role="radio" aria-checked="${now === k}" ${k === 'ar' ? 'lang="ar"' : ''}>${esc(l)}</button>`).join('')}</div>
+        <span class="inp" style="max-width:340px;margin-top:6px"><select data-${attr}-other aria-label="Another language for ${label.toLowerCase()}"><option value="" ${named ? 'selected' : ''}>Another language…</option>${others.map((k) => `<option value="${esc(k)}" ${now === k ? 'selected' : ''}>${esc(langName(k))}</option>`).join('')}</select></span></div>`;
+    };
+    return `<div class="col g8"><div style="font-weight:600">Films and series in Full mode</div>
+      ${field(SUB_CHOICES, s.filmSubtitles || '', 'fsub', 'Subtitles')}
+      ${field(AUDIO_CHOICES, s.filmAudio || '', 'faudio', 'Soundtrack')}
+      <p class="hint">Also chosen on the TV while one plays: hold OK. A film without that language plays without subtitles, or with its own sound. Film channels keep their own choice.</p></div>`;
   }
   /** The play build has no home guard (ADR-033): /api/guard says available: false. */
   const noGuard = () => !!state.guard && state.guard.available === false;
@@ -3033,6 +3055,16 @@ screens.settings = (() => {
     ['FULL', 'Full mode', 'Live TV, a guide, films, series and search, all with the remote. For a household that wants to browse.'],
   ];
   const modeNow = () => (S().mode === 'FULL' ? 'FULL' : 'SIMPLE');
+  /** The Settings row's caption: shown of all live categories, over every subscription. */
+  let catsCount = null;
+  const catsLine = () => catsCount ? `${fmtN(catsCount.shown)} of ${fmtN(catsCount.total)} shown` : 'Choose which categories show when browsing in Full mode';
+  async function loadCatsCount() {
+    const ps = (state.providers && state.providers.providers) || [];
+    const all = await Promise.all(ps.map((p) => GET(`/api/catalog/${encodeURIComponent(p.id)}/visibility?type=live`).catch(() => null)));
+    const got = all.filter((r) => r && r.loaded);
+    catsCount = got.length ? { shown: got.reduce((a, r) => a + r.shown, 0), total: got.reduce((a, r) => a + r.total, 0) } : null;
+    if (route.name === 'settings') paint();
+  }
   function modeCard() {
     const m = modeNow(), name = m === 'FULL' ? 'Full' : 'Simple';
     return `<section class="card col g12" id="modeCard">
@@ -3101,6 +3133,10 @@ screens.settings = (() => {
     if (has('channels.json')) parts.push(plural(s.channels, 'channel') + (s.filmChannels ? ` (${fmtN(s.filmChannels)} of them film or series)` : ''));
     if (has('providers.json')) parts.push(plural(s.subscriptions, 'subscription'));
     if (has('queue_progress.json') && s.filmResumePoints) parts.push(`where ${plural(s.filmResumePoints, 'film or series channel')} stopped`);
+    if (has('watch_progress.json') && (s.filmPlaces || s.seriesPlaces)) {
+      const what = [s.filmPlaces ? plural(s.filmPlaces, 'film') : '', s.seriesPlaces ? plural(s.seriesPlaces, 'series', 'series') : ''].filter(Boolean).join(' and ');
+      parts.push(`where ${what} stopped in Full mode`);
+    }
     if (has('youtube_playlists.json') && s.youtubeResumePoints) parts.push(`where ${plural(s.youtubeResumePoints, 'YouTube playlist')} stopped`);
     if (has('guide/overrides.json') && s.guideMatches) parts.push(plural(s.guideMatches, 'guide match', 'guide matches'));
     if (has('settings.json')) parts.push('the TV’s settings');
@@ -3277,7 +3313,7 @@ screens.settings = (() => {
     return null;
   }
   /** What a button does now: its job, blocked, or its usual use. */
-  const keyJob = (k) => k.role === 'list' ? 'list' : k.role === 'previous' ? 'previous' : k.blocked ? 'blocked' : '';
+  const keyJob = (k) => k.role === 'list' || k.role === 'previous' || k.role === 'menu' ? k.role : k.blocked ? 'blocked' : '';
   function keysCard() {
     const rows = state.keys || [];
     const seen = new Set(); const latest = rows.filter((k) => !seen.has(k.keyCode) && seen.add(k.keyCode)).slice(0, 8);
@@ -3285,12 +3321,12 @@ screens.settings = (() => {
     const usual = (k) => k.returnsHome ? 'Back to Telly' : k.blockedByDefault ? 'Does nothing' : k.needed ? 'Its usual job' : 'Opens its app';
     const picker = (k) => {
       const job = keyJob(k);
-      const opts = [['', usual(k)], ['list', 'Opens the channel list'], ['previous', 'Previous channel']].concat(k.blockable && !k.blockedByDefault ? [['blocked', 'Does nothing']] : []);
+      const opts = [['', usual(k)], ['list', 'Opens the channel list'], ['previous', 'Previous channel'], ['menu', 'Menu']].concat(k.blockable && !k.blockedByDefault ? [['blocked', 'Does nothing']] : []);
       return `<label class="inp jobpick"><select data-job="${k.keyCode}" aria-label="What ${esc(keyName(k.name))} does">${opts.map(([v, l]) => `<option value="${v}" ${v === job ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
     };
     return `<section class="card col g8">
       <div class="f g12"><div class="grow"><h2 class="sec">Remote buttons</h2><p class="cap">Press a button on the remote, then refresh.</p></div><button class="btn" id="kRefresh">${ico('refresh', 18)}Refresh</button></div>
-      <div class="muted" style="line-height:22px">On the TV, <b>channel up and down</b> change channel. The blue <b>Live TV</b> button opens the channel list: up and down choose, OK watches, Back goes back to the channel that was on.${noGuard() ? '' : ' Holding <b>Back</b> for 5 seconds pauses Telly and opens the TV’s Wi-Fi settings.'} For “previous channel” on one press, give a spare button that job below.</div>
+      <div class="muted" style="line-height:22px">On the TV, <b>channel up and down</b> change channel. The blue <b>Live TV</b> button opens the channel list: up and down choose, OK watches, Back goes back to the channel that was on.${noGuard() ? '' : ' Holding <b>Back</b> for 5 seconds pauses Telly and opens the TV’s Wi-Fi settings.'} Holding <b>OK</b> for 4 seconds asks for the PIN to leave Simple mode. For “previous channel” on one press, or a <b>Menu</b> button on a remote without one, give a spare button that job below.</div>
       ${latest.length ? `<div class="list">${latest.map((k) => { const r = result(k);
         const extra = k.action === 'PASS' || k.action === 'SYSTEM' ? ' · opened another app' : '';
         const right = k.assignable ? picker(k) : k.blocked ? `<button class="btn" data-unblock="${k.keyCode}">Unblock</button>` : r ? `<span class="pill ${r[0]}"><span class="dot"></span>${r[1]}</span>` : k.blockable ? `<button class="btn" data-block="${k.keyCode}">Block this button</button>` : '<span class="pill info">Passed on</span>';
@@ -3311,6 +3347,7 @@ screens.settings = (() => {
       <div class="col g24">
         <h2 class="grp">Viewing</h2>
         ${modeCard()}
+        <section class="card col g8"><div class="list"><a class="li" href="#/cats" style="text-decoration:none;color:inherit"><div class="grow"><div style="font-weight:600">Categories on the TV</div><div class="cap">${catsLine()}</div></div>${ico('right', 18)}</a></div></section>
         <section class="card col g12"><h2 class="sec">TV language</h2>
           <div class="seg full" role="radiogroup">${[['', 'Same as the TV'], ['en', 'English'], ['ar', 'العربية']].map(([k, l]) => `<button data-lang="${k}" class="${lang === k ? 'on' : ''}" role="radio" aria-checked="${lang === k}" ${k === 'ar' ? 'lang="ar" dir="rtl"' : ''}>${l}</button>`).join('')}</div>
           <p class="hint">Changes the words on the TV screen, like the channel banner. This page stays in English.</p></section>
@@ -3332,7 +3369,7 @@ screens.settings = (() => {
         </section>
         <section class="card col g12">
           <div class="f g12"><h2 class="sec grow" id="pinH">Lock this page with a PIN</h2><button class="sw ${st.pinSet ? 'on' : ''}" id="pinSw" role="switch" aria-checked="${st.pinSet}" aria-labelledby="pinH"></button></div>
-          <p class="muted">${st.pinSet ? 'This page asks for the PIN. It also leaves Simple mode on the TV: hold MENU on the remote for 5 seconds, then type it. The TV never shows it; if you forget it, this page can ask the TV for a one-time code.' : 'Anyone on your Wi-Fi can open this page today. A PIN of 4 to 6 digits keeps it to you, and lets you leave Simple mode from the remote.'}</p>
+          <p class="muted">${st.pinSet ? 'This page asks for the PIN. It also leaves Simple mode on the TV: hold OK on the remote for 4 seconds, then type it. The TV never shows it; if you forget it, this page can ask the TV for a one-time code.' : 'Anyone on your Wi-Fi can open this page today. A PIN of 4 to 6 digits keeps it to you, and lets you leave Simple mode from the remote.'}</p>
           ${changeNote ? '<p class="hint">You signed in with the TV\u2019s code. Choose a new PIN now.</p>' : ''}
           ${pinMode ? `<label class="field"><span>${st.pinSet ? 'New PIN' : 'Choose a PIN'}</span>
               <div class="pin" aria-hidden="true">${Array.from({ length: 6 }, (_, i) => `<span class="${i === pinDraft.length ? 'cur' : ''}">${i < pinDraft.length ? '•' : ''}</span>`).join('')}</div>
@@ -3415,6 +3452,10 @@ screens.settings = (() => {
     const rc = $('#rCountry', el); if (rc) rc.onchange = async () => { await setSetting({ ratingCountry: rc.value }, 'Saved. Film channels follow ' + countryName(rc.value || (state.ratings && state.ratings.tvRegion)) + ' ratings now.'); await loadRatings(true); paint(); };
     $('#rbSw', el).onclick = () => setSetting({ ratingOnBanner: !S().ratingOnBanner });
     $('#adSw', el).onclick = () => setSetting({ hideAdult: !S().hideAdult });
+    $$('[data-fsub]', el).forEach((b) => b.onclick = () => setSetting({ filmSubtitles: b.dataset.fsub || null }, 'Saved. Films and series in Full mode follow it.'));
+    $$('[data-faudio]', el).forEach((b) => b.onclick = () => setSetting({ filmAudio: b.dataset.faudio || null }, 'Saved. Films and series in Full mode follow it.'));
+    const fso = $('[data-fsub-other]', el); if (fso) fso.onchange = () => { if (fso.value) setSetting({ filmSubtitles: fso.value }, 'Saved. Films and series in Full mode follow it.'); };
+    const fao = $('[data-faudio-other]', el); if (fao) fao.onchange = () => { if (fao.value) setSetting({ filmAudio: fao.value }, 'Saved. Films and series in Full mode follow it.'); };
     $$('[data-yt]', el).forEach((b) => b.onclick = () => setSetting({ youtubePlayback: b.dataset.yt }));
     $('#keySave', el).onclick = async () => { const v = $('#ytKey').value.trim(); if (!v) return; try { await saving(() => PUT('/api/youtube/key', { key: v }), 'Saved. @ links work now.'); state.status = await GET('/api/status'); paint(); } catch (e) { /* toast */ } };
     const kr = $('#keyRemove', el); if (kr) kr.onclick = async () => { try { await saving(() => PUT('/api/youtube/key', { key: '' }), 'Removed.'); state.status = await GET('/api/status'); paint(); } catch (e) { /* toast */ } };
@@ -3450,7 +3491,7 @@ screens.settings = (() => {
     };
     const pr = $('#pkRemember', el); if (pr) pr.onclick = async () => { try { state.guard = await saving(() => POST('/api/guard/youtube-picker/remember'), 'Remembered. Telly now chooses the first account on that screen.'); paint(); } catch (e) { /* toast */ } };
     const pf = $('#pkForget', el); if (pf) pf.onclick = async () => { if (!(await dialog({ title: 'Forget the account screen?', text: 'Telly will stop answering YouTube’s account screen.', ok: 'Forget it', danger: true }))) return; try { state.guard = await saving(() => DEL('/api/guard/youtube-picker'), 'Forgotten.'); paint(); } catch (e) { /* toast */ } };
-    $('#kRefresh', el).onclick = async () => { try { state.keys = await GET('/api/keys'); paint(); } catch (e) { /* offline */ } };
+    $('#kRefresh', el).onclick = async () => { try { state.keys = await GET('/api/keys'); state.settings = await GET('/api/settings'); paint(); } catch (e) { /* offline */ } };
     const kc = $('#kClear', el); if (kc) kc.onclick = async () => { try { state.keys = await POST('/api/keys/clear'); paint(); } catch (e) { /* offline */ } };
     const setBlocked = async (code, block) => {
       const keys = new Set(state.settings.guardBlockedKeys || []); if (block) keys.add(code); else keys.delete(code);
@@ -3463,11 +3504,15 @@ screens.settings = (() => {
     $$('[data-job]', el).forEach((sel) => sel.onchange = async () => {
       const code = +sel.dataset.job; const job = sel.value; const se = state.settings;
       const without = (a) => (a || []).filter((c) => c !== code);
-      const patch = { listButtons: without(se.listButtons), previousButtons: without(se.previousButtons), guardBlockedKeys: without(se.guardBlockedKeys) };
+      // The TV keeps 4 buttons per job (ButtonRoles): say so rather than lose this button's old job.
+      const field = { list: 'listButtons', previous: 'previousButtons', menu: 'menuButtons' }[job];
+      if (field && without(se[field]).length >= 4) { toast('Up to 4 buttons can have that job. Give one of them another job first.'); paint(); return; }
+      const patch = { listButtons: without(se.listButtons), previousButtons: without(se.previousButtons), menuButtons: without(se.menuButtons), guardBlockedKeys: without(se.guardBlockedKeys) };
       if (job === 'list') patch.listButtons.push(code);
       if (job === 'previous') patch.previousButtons.push(code);
+      if (job === 'menu') patch.menuButtons.push(code);
       if (job === 'blocked') patch.guardBlockedKeys.push(code);
-      const msg = { list: 'Done. That button opens the channel list.', previous: 'Done. That button goes back to the previous channel.', blocked: 'Blocked. That button does nothing now.', '': 'Done. That button does its usual job again.' }[job];
+      const msg = { list: 'Done. That button opens the channel list.', previous: 'Done. That button goes back to the previous channel.', menu: 'Done. That button is Menu now: it opens the settings card, and in Full mode a channel’s options.', blocked: 'Blocked. That button does nothing now.', '': 'Done. That button does its usual job again.' }[job];
       try { await setSetting(patch, msg); state.keys = await GET('/api/keys'); paint(); } catch (e) { paint(); }
     });
     clearInterval(pauseTick);
@@ -3485,6 +3530,89 @@ screens.settings = (() => {
 })();
 
 /* ---------- First run ---------- */
+/* ---------- Categories on the TV (F4) ---------- */
+screens.cats = (() => {
+  const v = { pid: null, type: 'live', q: '', view: null, busy: false, err: false };
+  const TYPES = [['live', 'Live TV'], ['film', 'Films'], ['series', 'Series']];
+  async function render(el, seq) {
+    if (!state.providers) { el.innerHTML = loadingCard(3); await loadCore(); if (stale(seq)) return; }
+    const ps = state.providers.providers;
+    if (!ps.some((p) => p.id === v.pid)) v.pid = ps.length ? ps[0].id : null;
+    v.view = null; paint();
+    await load(seq);
+  }
+  async function load(seq) {
+    if (!v.pid) return;
+    const pid = v.pid, type = v.type;
+    v.err = false;
+    let r; try { r = await GET(`/api/catalog/${encodeURIComponent(pid)}/visibility?type=${type}`); } catch (e) {
+      if ((seq != null && stale(seq)) || pid !== v.pid || type !== v.type || e.status === 401) return;
+      v.err = true; paint(); return;
+    }
+    if ((seq != null && stale(seq)) || pid !== v.pid || type !== v.type) return;
+    v.view = r; paint();
+  }
+  const UNIT = { live: ['channel'], film: ['film'], series: ['series', 'series'] };
+  const row = (c) => `<div class="li"><div class="grow"><div style="font-weight:600" dir="auto">${esc(c.name)}</div><div class="cap">${plural(c.count, ...UNIT[v.type])}</div></div><button class="sw ${c.shown ? 'on' : ''}" data-cat="${esc(c.id)}" role="switch" aria-checked="${c.shown}" aria-label="Show ${esc(c.name)} on the TV" ${v.busy ? 'disabled' : ''}></button></div>`;
+  function paint() {
+    const el = $('#content'); if (!el || route.name !== 'cats') return;
+    const ps = state.providers ? state.providers.providers : [];
+    if (!ps.length) {
+      el.innerHTML = `<div class="center col g16"><section class="card col g12"><h2 class="sec">No subscriptions yet</h2><p class="muted">Categories come from a subscription. Add one first.</p><div><a class="btn pri" href="#/subs">Subscriptions</a></div></section></div>`;
+      return;
+    }
+    const r = v.view;
+    const all = r ? r.categories : [];
+    const shownList = v.q ? all.filter((c) => matchesAll(c.name, v.q)) : all;
+    const adult = shownList.filter((c) => c.adult);
+    // As the board: adult categories in their own card, the rest under All categories.
+    const others = shownList.filter((c) => !c.adult);
+    const hiddenAdult = all.filter((c) => c.adult && !c.shown).length;
+    el.innerHTML = `<div class="center col g16">
+      <div class="f fw g12">${ps.length > 1 ? `<div class="seg" role="radiogroup" aria-label="Subscription">${ps.map((p) => `<button data-pid="${esc(p.id)}" class="${p.id === v.pid ? 'on' : ''}" role="radio" aria-checked="${p.id === v.pid}" dir="auto">${esc(p.name)}</button>`).join('')}</div>` : `<div style="font-weight:600" dir="auto">${esc(ps[0].name)}</div>`}
+        <span class="grow"></span>${r && r.loaded ? `<span class="pill info">${fmtN(r.shown)} of ${fmtN(r.total)} shown</span>` : ''}</div>
+      <div class="seg full" role="radiogroup" aria-label="Kind">${TYPES.map(([k, l]) => `<button data-type="${k}" class="${v.type === k ? 'on' : ''}" role="radio" aria-checked="${v.type === k}">${l}</button>`).join('')}</div>
+      ${!r && v.err ? '<section class="card col g8"><p class="muted">The TV didn’t answer. Check it’s on, then try again.</p><div><button class="btn" id="catsRetry">Try again</button></div></section>' : !r ? loadingCard(2) : !r.loaded ? '<section class="card col g8"><p class="muted">This subscription’s list hasn’t loaded on the TV yet. Try again in a minute.</p></section>' : !r.total ? `<section class="card col g8"><p class="muted">This subscription has no ${v.type === 'live' ? 'live' : v.type === 'film' ? 'film' : 'series'} categories.</p></section>` : `
+      <label class="inp big">${ico('search', 20)}<span class="sr">Search categories</span><input id="catsQ" type="search" value="${esc(v.q)}" placeholder="Search categories" autocomplete="off" dir="auto"></label>
+      ${adult.length ? `<section class="card col g8">
+        <div class="f g12"><div class="grow"><h2 class="sec">Hidden for adults</h2><p class="cap">Recognised by name and hidden by default. On the TV, the PIN shows them for that session.</p></div>${hiddenAdult ? `<span class="pill warn">${ico('lock', 14)}${fmtN(hiddenAdult)} hidden</span>` : ''}</div>
+        <div class="list">${adult.map(row).join('')}</div></section>` : ''}
+      <section class="card col g8">
+        <div class="f fw g8"><h2 class="sec grow">All categories</h2><button class="btn ghost" id="catsAll" ${v.busy ? 'disabled' : ''}>Show all</button><button class="btn ghost" id="catsNone" ${v.busy ? 'disabled' : ''}>Hide all</button></div>
+        ${others.length ? `<div class="list">${others.map(row).join('')}</div>` : `<p class="muted">${v.q ? 'No category matches.' : 'Every category here is in Hidden for adults.'}</p>`}
+        <p class="hint">Applies to Full mode on the TV. Simple mode only plays My channels. A hidden category’s channels can still be in My channels.</p>
+      </section>`}
+    </div>`;
+    $$('[data-pid]', el).forEach((b) => b.onclick = () => { if (v.pid === b.dataset.pid) return; v.pid = b.dataset.pid; v.view = null; v.q = ''; paint(); load(); });
+    $$('[data-type]', el).forEach((b) => b.onclick = () => { if (v.type === b.dataset.type) return; v.type = b.dataset.type; v.view = null; v.q = ''; paint(); load(); });
+    const q = $('#catsQ', el); if (q) q.oninput = () => { v.q = q.value; const at = q.selectionStart; paint(); const n = $('#catsQ'); if (n) { n.focus(); n.setSelectionRange(at, at); } };
+    $$('[data-cat]', el).forEach((b) => b.onclick = () => { const c = all.find((x) => x.id === b.dataset.cat); if (c) change([c.id], !c.shown, c.shown ? `${c.name} is hidden on the TV.` : `${c.name} shows on the TV.`); });
+    const rt = $('#catsRetry', el); if (rt) rt.onclick = () => { v.err = false; paint(); load(); };
+    // Show all and Hide all are the All categories card's: adult categories are switched one by one.
+    const sa = $('#catsAll', el); if (sa) sa.onclick = () => bulk(others, true);
+    const sn = $('#catsNone', el); if (sn) sn.onclick = () => bulk(others, false);
+  }
+  async function bulk(list, shown) {
+    const ids = list.filter((c) => c.shown !== shown).map((c) => c.id);
+    if (!ids.length) return;
+    if (shown && list.some((c) => c.adult && !c.shown)) {
+      if (!(await dialog({ title: 'Show adult categories too?', text: `Some of these look like adult categories. Shown, anyone browsing ${({ live: 'Live TV', film: 'Films', series: 'Series' })[v.type]} on the TV can open them, without the PIN.`, ok: 'Show them all', danger: true }))) return;
+    }
+    change(ids, shown, shown ? `${plural(ids.length, 'category', 'categories')} show on the TV.` : `${plural(ids.length, 'category', 'categories')} hidden on the TV.`);
+  }
+  async function change(groups, shown, done) {
+    if (v.busy) return;
+    const pid = v.pid, type = v.type;
+    v.busy = true; paint();
+    try {
+      const r = await saving(() => PUT(`/api/catalog/${encodeURIComponent(pid)}/visibility`, { type, groups, shown }), done);
+      if (pid === v.pid && type === v.type) v.view = r;
+    } catch (e) { /* toast shown */ }
+    v.busy = false; paint();
+  }
+  return { render };
+})();
+
 screens.first = (() => {
   let form = { name: '', kind: 'XTREAM', url: '', username: '', password: '' };
   let picked = new Set(); let pollT = null; let err = ''; let fcats = []; let fFind = ''; let fShown = 30;
@@ -3565,7 +3693,7 @@ screens.first = (() => {
     const ff = $('#fsFind'); if (ff) ff.oninput = () => { fFind = ff.value; fShown = 30; paintFirstCats(); };
     $('#fsAdd').onclick = async () => {
       const n = fcats.filter((x) => picked.has(x.id)).reduce((s, x) => s + x.count, 0);
-      if (!n || !(await confirmMany(n, nextNumber()))) return;
+      if (!n || !(await confirmMany(n, nextNumber(), [], fcats.some((x) => picked.has(x.id) && x.adult)))) return;
       try { const a = await saving(() => POST('/api/channels/catalog', { providerId: pid, categories: [...picked] }), null); state.lineup = a.lineup; snapshot(); picked.clear(); go('#/first/3'); } catch (e) { /* toast */ }
     };
   }

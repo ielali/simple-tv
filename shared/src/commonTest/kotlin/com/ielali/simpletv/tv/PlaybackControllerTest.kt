@@ -305,6 +305,27 @@ class PlaybackControllerTest {
         assertTrue(p.state.value!!.banner)
     }
 
+    // Giving up a list
+
+    @Test fun `one of My channels gives up the list it was chosen from`() = runTest {
+        val data = Data()
+        val p = player(data)
+        p.open(data.mine[2], Place(sport, sportCat, "", 1, 5))
+        p.backToMine()
+        assertEquals("Mine 7", p.state.value?.channel?.name)
+        assertEquals(Place.mine(2, 4), p.state.value?.place)
+        p.onKey(RemoteKey.UP); runCurrent()
+        assertEquals("Mine 12", p.state.value?.channel?.name)
+    }
+
+    @Test fun `a channel no longer among My channels leaves when its list is given up`() = runTest {
+        val p = player()
+        // Chosen from Sport as one of My channels; its entry has been taken out since.
+        p.open(LiveChannel("lineup:l9", "Mine 9", lineupId = "l9", providerId = "harbour", itemId = "2"), Place(sport, sportCat, "", 2, 5))
+        p.backToMine()
+        assertNull(p.state.value)
+    }
+
     // Keys
 
     @Test fun `system keys pass and held OK or BACK act once`() = runTest {
@@ -323,5 +344,130 @@ class PlaybackControllerTest {
     @Test fun `closed it takes no keys`() = runTest {
         val p = player()
         assertFalse(p.onKey(RemoteKey.UP).handled)
+    }
+
+    // Film and series channels (M5 slice 5, Q9): full screen with ADR-019's keys
+
+    private val films = LiveChannel("lineup:f9", "Action films", number = 9, lineupId = "f9", queue = true)
+    private fun PlaybackController.openFilms() = open(films, Place.mine(0, 1))
+
+    @Test fun `right left and ok move within a film channel`() = runTest {
+        val p = player()
+        val asked = mutableListOf<com.ielali.simpletv.player.QueueKeys.Action>()
+        var at = 0L
+        p.queueKey = { asked += it }
+        p.position = { at }
+        p.openFilms()
+        p.onStream("f9", PlaybackState.PLAYING)
+        p.onKey(RemoteKey.RIGHT)
+        // Left near the start goes to the one before; further in, back to this one's start.
+        p.onKey(RemoteKey.LEFT)
+        at = 60_000L
+        p.onKey(RemoteKey.LEFT)
+        p.onKey(RemoteKey.OK)
+        p.onKey(RemoteKey.PLAY_PAUSE)
+        p.onKey(RemoteKey.FAST_FORWARD)
+        val a = com.ielali.simpletv.player.QueueKeys.Action.entries.associateBy { it.name }
+        assertEquals(listOf(a["NEXT"], a["PREVIOUS"], a["RESTART"], a["TOGGLE_PAUSE"], a["TOGGLE_PAUSE"], a["FORWARD"]), asked)
+        // A held key moves once.
+        assertTrue(p.onKey(RemoteKey.RIGHT, repeat = true).handled)
+        assertEquals(6, asked.size)
+    }
+
+    @Test fun `a live channel keeps left right and ok as they were`() = runTest {
+        val p = player()
+        var asked = 0
+        p.queueKey = { asked++ }
+        p.openSport(1)
+        p.onKey(RemoteKey.RIGHT); p.onKey(RemoteKey.LEFT); p.onKey(RemoteKey.OK)
+        assertEquals(0, asked)
+        assertTrue(p.state.value!!.banner)
+    }
+
+    @Test fun `ok tunes typed digits on a film channel before it pauses`() = runTest {
+        val p = player()
+        var asked = 0
+        p.queueKey = { asked++ }
+        p.openFilms()
+        p.onKey(RemoteKey.digit(5))
+        p.onKey(RemoteKey.OK); runCurrent()
+        assertEquals(0, asked)
+        assertEquals("Mine 5", p.state.value?.channel?.name)
+    }
+
+    @Test fun `the film playing shows in the banner and a pause keeps it up`() = runTest {
+        val p = player()
+        p.openFilms()
+        p.onStream("f9", PlaybackState.PLAYING)
+        p.queueState("f9", title = "The Long Road · PG", paused = false)
+        assertEquals("The Long Road · PG", p.state.value?.title)
+        advanceTimeBy(PlaybackController.BANNER_MS + 1)
+        assertFalse(p.state.value!!.banner)
+        p.queueState("f9", title = "The Long Road · PG", paused = true)
+        assertTrue(p.state.value!!.paused)
+        assertTrue(p.state.value!!.banner)
+        advanceTimeBy(PlaybackController.BANNER_MS * 3)
+        assertTrue(p.state.value!!.banner, "paused, the banner stays")
+        p.queueState("f9", title = "The Long Road · PG", paused = false)
+        advanceTimeBy(PlaybackController.BANNER_MS + 1)
+        assertFalse(p.state.value!!.banner)
+        // Another channel's word changes nothing here.
+        p.queueState("other", title = "Else", paused = true)
+        assertEquals("The Long Road · PG", p.state.value?.title)
+    }
+
+    @Test fun `an empty film channel says so and plays once a film comes`() = runTest {
+        val p = player()
+        var asked = 0
+        p.queueKey = { asked++ }
+        p.openFilms()
+        p.queueEmpty("f9", checking = true)
+        assertEquals(PlayerStage.EMPTY, p.state.value?.stage)
+        assertTrue(p.state.value!!.checking)
+        // Nothing to move through: Right and OK do nothing, and are kept from Live TV.
+        assertTrue(p.onKey(RemoteKey.RIGHT).handled)
+        assertTrue(p.onKey(RemoteKey.OK).handled)
+        assertEquals(0, asked)
+        // Not No signal after a while: the TV looks again each minute (A2).
+        advanceTimeBy(PlaybackController.NO_SIGNAL_AFTER_MS * 2)
+        assertEquals(PlayerStage.EMPTY, p.state.value?.stage)
+        p.queueEmpty("f9", checking = false)
+        assertFalse(p.state.value!!.checking)
+        p.onStream("f9", PlaybackState.PLAYING)
+        assertEquals(PlayerStage.PLAYING, p.state.value?.stage)
+    }
+
+    @Test fun `word that a film channel has something to play leaves its banner to hide`() = runTest {
+        val p = player()
+        p.openFilms()
+        p.onStream("f9", PlaybackState.PLAYING)
+        assertTrue(p.state.value!!.banner)
+        // The app says so each time what plays changes; none of it is news to the banner.
+        p.queueEmpty("f9", checking = null)
+        p.queueState("f9", title = "The Long Road", paused = false)
+        p.queueEmpty("f9", checking = null)
+        advanceTimeBy(PlaybackController.BANNER_MS + 1)
+        assertFalse(p.state.value!!.banner)
+        assertEquals(PlayerStage.PLAYING, p.state.value?.stage)
+    }
+
+    @Test fun `a film found after an empty spell turns to no signal if it never plays`() = runTest {
+        val p = player()
+        p.openFilms()
+        p.queueEmpty("f9", checking = true)
+        advanceTimeBy(PlaybackController.NO_SIGNAL_AFTER_MS * 2)
+        p.queueEmpty("f9", checking = null)
+        assertEquals(PlayerStage.LOADING, p.state.value?.stage)
+        advanceTimeBy(PlaybackController.NO_SIGNAL_AFTER_MS + 1)
+        assertEquals(PlayerStage.NO_SIGNAL, p.state.value?.stage)
+    }
+
+    @Test fun `word of the film while it loads keeps the no signal timer`() = runTest {
+        val p = player()
+        p.openFilms()
+        p.queueEmpty("f9", checking = null)
+        p.queueState("f9", title = "The Long Road", paused = false)
+        advanceTimeBy(PlaybackController.NO_SIGNAL_AFTER_MS + 1)
+        assertEquals(PlayerStage.NO_SIGNAL, p.state.value?.stage)
     }
 }

@@ -1,5 +1,6 @@
 package com.ielali.simpletv.tv
 
+import com.ielali.simpletv.data.MyChannelsEdit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -20,10 +21,15 @@ data class LiveSource(
     val channels: Int,
     val categories: Int = 0,
     val offline: Boolean = false,
+    /** Some of its categories are hidden (F4): the screen says so, never which. */
+    val hidden: Boolean = false,
 )
 
-/** What a category lists: My channels, the YouTube channels, or one of the provider's groups ([id] "" is "No category"). */
-enum class CategoryKind { MINE, YOUTUBE, GROUP }
+/**
+ * What a category lists: My channels, the YouTube channels, one of the provider's groups ([id] "" is
+ * "No category"), or Search's live results across subscriptions (a full-screen place only, M4).
+ */
+enum class CategoryKind { MINE, YOUTUBE, GROUP, SEARCH }
 
 data class LiveCategory(val id: String, val name: String, val count: Int, val kind: CategoryKind = CategoryKind.GROUP)
 
@@ -42,6 +48,8 @@ data class LiveChannel(
     val providerId: String? = null,
     val itemId: String? = null,
     val youtube: Boolean = false,
+    /** A film or series channel of My channels: full screen, Right, Left and OK move within it (ADR-019, M5 Q9). */
+    val queue: Boolean = false,
 )
 
 /** One page of a category: the [total] it comes from and the items from [offset]. */
@@ -57,8 +65,26 @@ interface LiveData {
 
     suspend fun categories(source: LiveSource): List<LiveCategory>
 
+    /**
+     * Whether [channel] is in a category the TV shows (F4). My channels' entries always are (plan Q6);
+     * a subscription's channel is not once its category is hidden.
+     */
+    suspend fun shown(channel: LiveChannel): Boolean = true
+
     /** Channels of [category] whose names hold every word of [filter], from [offset], at most [limit]. */
     suspend fun channels(source: LiveSource, category: LiveCategory, filter: String, offset: Int, limit: Int): LivePage
+
+    /** Adds a subscription's channel to My channels with the next free number; that number, or null when it could not. */
+    suspend fun add(channel: LiveChannel): Int? = null
+
+    /** Takes a lineup entry out of My channels. */
+    suspend fun remove(channel: LiveChannel) {}
+
+    /**
+     * Moves a lineup entry to just after [after] (null: the top), the numbers staying in their slots
+     * (MyChannelsEdit.moveAfter). Only this move is saved, so the page's changes meanwhile are kept.
+     */
+    suspend fun move(channel: LiveChannel, after: LiveChannel?) {}
 }
 
 enum class LiveScreen { HOME, SOURCES, CATEGORIES }
@@ -99,10 +125,24 @@ data class LiveState(
     val sources: List<LiveSource> = emptyList(),
     val sourceFocus: Int = 0,
     val browse: Browse? = null,
+    /** Home's focus on the hero's buttons (index into [heroButtons]); null while it is on My channels. */
+    val heroFocus: Int? = null,
 ) {
     /** The channel Home's hero describes: the focused card's, else the one playing. */
-    val hero: LiveChannel? get() = if (active && screen == LiveScreen.HOME) mine.getOrNull(homeFocus) ?: playing else playing
+    val hero: LiveChannel? get() =
+        if (active && screen == LiveScreen.HOME && heroFocus == null) mine.getOrNull(homeFocus) ?: playing else playing
     val onBrowseCard: Boolean get() = homeFocus >= mine.size
+
+    /** The hero's buttons (board B-Hero): Watch, and Add while what plays is not in My channels. */
+    val heroButtons: List<ChannelOption> get() = heroButtons(playing, mine)
+}
+
+/** Watch, and Add to My channels for a subscription's channel not yet in it while a number is left (9999). */
+fun heroButtons(ch: LiveChannel?, mine: List<LiveChannel>): List<ChannelOption> = when {
+    ch == null -> emptyList()
+    ch.lineupId == null && ch.providerId != null && ch.itemId != null && MyChannelsEdit.canAdd(mine.mapNotNull { it.number }) ->
+        listOf(ChannelOption.WATCH, ChannelOption.ADD)
+    else -> listOf(ChannelOption.WATCH)
 }
 
 /** [toTabs]: focus leaves Live TV's content for the tab row (UP at the top, BACK on Home). */
@@ -130,6 +170,9 @@ class LiveController(
     /** Full-screen playback (slice 5): OK on a channel, or a number typed anywhere in Full mode. */
     val player = PlaybackController(scope, data, mine = { _state.value.mine })
 
+    /** My channels' editing with the remote (M4): Options, Mine-options, Mine-reorder. */
+    val editor = MineEditor(scope, data, mine = { _state.value.mine }, watch = ::watch, changed = ::afterEdit)
+
     private var previewJob: Job? = null
     private var listJob: Job? = null
     private var busy: Job? = null
@@ -151,29 +194,125 @@ class LiveController(
     private val pageJobs = mutableListOf<Job>()
     /** What the filter's field holds, typed but not yet applied with Done. */
     private var filterDraft: String? = null
+    /** The PIN is showing hidden categories, as far as Live TV has been told ([hiddenShown], [hiddenHid]). */
+    private var revealOn = false
+    /** The subscription's channel in the window when the PIN began to show them, by key, while nothing has been tuned since. */
+    private var beforeReveal: String? = null
 
     private var repeats = 0
     private var repeatKey: RemoteKey? = null
 
     init {
         // What plays full screen is what plays: back on Home, the window carries on with it.
-        scope.launch { player.state.collect { p -> if (p != null && p.channel != _state.value.playing) _state.update { it.copy(playing = p.channel) } } }
+        scope.launch {
+            player.state.collect { p ->
+                // Full screen over an open dialog (a number typed just before MENU) leaves nothing behind it.
+                if (p != null) editor.close()
+                if (p != null && p.channel != _state.value.playing) _state.update { it.copy(playing = p.channel) }
+            }
+        }
     }
 
     /** Reads My channels again (at start, and whenever the lineup changes). */
     fun refreshMine(): Job = scope.launch {
         val mine = data.mine()
         _state.update { s ->
-            val playing = s.playing?.let { p -> mine.firstOrNull { it.key == p.key } ?: p }
+            // A channel just added carries on as its lineup entry (its key changes from the item's).
+            // One taken out of My channels stops: Home then shows the cards left, or Empty-mine.
+            val playing = s.playing?.let { p -> mine.firstOrNull { it.key == p.key } ?: mine.firstOrNull { it.sameItem(p) } ?: p.takeIf { it.lineupId == null } }
                 ?: startOn?.let { id -> mine.firstOrNull { it.lineupId == id } }
             val focusKey = s.mine.getOrNull(s.homeFocus)?.key
             val focus = when {
                 s.onBrowseCard && s.mine.isNotEmpty() -> mine.size
                 else -> mine.indexOfFirst { it.key == focusKey }.takeIf { it >= 0 } ?: s.homeFocus.coerceAtMost(mine.size)
             }
-            s.copy(mine = mine, playing = playing, homeFocus = focus)
+            s.copy(mine = mine, playing = playing, homeFocus = focus, heroFocus = s.heroFocus?.coerceAtMost(heroButtons(playing, mine).lastIndex)?.takeIf { it >= 0 })
         }
     }
+
+    /**
+     * Reads Sources and the open categories again in place: the page has shown or hidden categories
+     * (F4), or the PIN has shown hidden ones for the session.
+     */
+    fun refreshCategories(): Job = scope.launch {
+        // A subscription's channel from a category just hidden stops: full screen, the window, its options.
+        // Each read takes a moment: what closes is what it was about, not a channel tuned since, a
+        // number being typed or the options opened on another channel.
+        val p = player.state.value?.channel ?: _state.value.playing
+        if (p != null && p.lineupId == null && !shown(p)) closeChannel(gone = { it.key == p.key })
+        editor.state.value.options?.channel?.let { ch ->
+            if (ch.lineupId == null && !shown(ch) && editor.state.value.options?.channel?.key == ch.key) editor.close()
+        }
+        when (_state.value.screen) {
+            LiveScreen.SOURCES -> {
+                val all = runCatching { data.sources() }.getOrNull() ?: return@launch
+                _state.update { it.copy(sources = all, sourceFocus = it.sourceFocus.coerceAtMost(all.lastIndex).coerceAtLeast(0)) }
+            }
+            LiveScreen.CATEGORIES -> {
+                val all = runCatching { data.sources() }.getOrNull()
+                if (all != null) _state.update { s ->
+                    val b = s.browse
+                    s.copy(sources = all, browse = b?.copy(source = all.firstOrNull { it.id == b.source.id && it.kind == b.source.kind } ?: b.source))
+                }
+                afterEdit(focusKey = null)
+            }
+            LiveScreen.HOME -> Unit
+        }
+    }
+
+    private suspend fun shown(ch: LiveChannel) = runCatching { data.shown(ch) }.getOrDefault(true)
+
+    /**
+     * The channels [gone] picks leave the screen: full screen, the options, and the window where
+     * [window] picks them too. Nothing else is touched: not what is on another channel, nor a number
+     * being typed, which is for My channels and tunes when its time is up.
+     */
+    private fun closeChannel(gone: (LiveChannel) -> Boolean, window: (LiveChannel) -> Boolean = gone) {
+        if (player.state.value?.channel?.let(gone) == true) player.dismiss()
+        if (editor.state.value.options?.channel?.let(gone) == true) editor.close()
+        _state.update { if (it.playing?.let(window) == true) it.copy(playing = null, heroFocus = null) else it }
+    }
+
+    /**
+     * The PIN shows hidden categories from now on (F4). Told by the Settings item as it shows them and
+     * again as word of it gets round: the first telling counts. The PIN is typed in Settings, with
+     * nothing full screen and no options up, so whatever is full screen or has its options up when
+     * they hide came with the PIN. Only the window may hold a channel from before: it is noted here,
+     * and forgotten the moment anything is tuned ([watch], [play]).
+     */
+    fun hiddenShown() {
+        if (revealOn) return
+        revealOn = true
+        beforeReveal = _state.value.playing?.takeIf { it.lineupId == null }?.key
+    }
+
+    /**
+     * Hidden categories have hidden again (ADR-036): Telly left the screen, the TV's screen turned
+     * off, the page changed the PIN, or the household hid them. A subscription's channel tuned, or
+     * whose options were opened, while the PIN showed them leaves the screen here and now, whatever
+     * category it is in and with no read of the database: its name is not left on the banner, the
+     * hero or the options while one answers.
+     *
+     * What stays: My channels as they are now (the household's own list), though one playing full
+     * screen gives up the subscription's list it was chosen from under the PIN
+     * ([PlaybackController.backToMine]); and the window's channel from before the PIN, if nothing has
+     * been tuned since: [refreshCategories] reads about that one. Told again with nothing shown
+     * since, as every time Telly leaves the screen, it does nothing.
+     */
+    fun hiddenHid() {
+        if (!revealOn) return
+        revealOn = false
+        val keep = beforeReveal
+        beforeReveal = null
+        closeChannel(gone = { !inMine(it) }, window = { !inMine(it) && it.key != keep })
+        player.backToMine()
+    }
+
+    /**
+     * One of My channels as they are now. An entry the page took out while it played is a
+     * subscription's channel again, whatever id it still carries.
+     */
+    private fun inMine(ch: LiveChannel) = ch.lineupId != null && _state.value.mine.any { it.lineupId == ch.lineupId }
 
     /** The channel for the window as Full mode opens (Simple mode's last channel), by lineup id. */
     fun startOn(lineupId: String?) {
@@ -191,7 +330,7 @@ class LiveController(
         val s = _state.value
         if (s.screen != LiveScreen.HOME) { _state.value = s.copy(active = true); return }
         val i = s.mine.indexOfFirst { it.key == s.playing?.key }
-        _state.value = s.copy(active = true, homeFocus = if (i >= 0) i else 0)
+        _state.value = s.copy(active = true, homeFocus = if (i >= 0) i else 0, heroFocus = null)
     }
 
     /** Focus goes up to the tab row; the screen stays as it is drawn. */
@@ -204,10 +343,14 @@ class LiveController(
 
     /** Full mode opens again: Home, nothing remembered but what plays. */
     fun reset() {
-        previewJob?.cancel(); busy?.cancel(); dropList(); player.close()
+        previewJob?.cancel(); busy?.cancel(); dropList(); player.close(); editor.close()
         remembered.clear(); lastSource = null; viaSources = false
         _state.update { LiveState(mine = it.mine, playing = it.playing) }
     }
+
+    /** The filter's field is open on Categories: the system keyboard and the field have the keys. */
+    val editingFilter: Boolean
+        get() = _state.value.browse?.editingFilter == true && _state.value.screen == LiveScreen.CATEGORIES
 
     fun onKey(key: RemoteKey?, rtl: Boolean, repeat: Boolean = false): LiveResult {
         if (key == null) return NOT_HANDLED
@@ -217,6 +360,8 @@ class LiveController(
             if ((key == RemoteKey.BACK || key == RemoteKey.ESCAPE) && !repeat) { setFilter(filterDraft ?: b.filter); return HANDLED }
             return NOT_HANDLED
         }
+        // Options and the reorder list take every key while open; a number closes the options and tunes.
+        if (editor.isOpen && editor.onKey(key, repeat)) return HANDLED
         // Full screen has every key while it is up.
         if (player.state.value != null) {
             val r = player.onKey(key, repeat)
@@ -256,9 +401,44 @@ class LiveController(
 
     // Home
 
-    private fun homeKey(key: RemoteKey, dir: Int, step: Int, s: LiveState): LiveResult = when {
+    private fun homeKey(key: RemoteKey, dir: Int, step: Int, s: LiveState): LiveResult {
+        s.heroFocus?.let { return heroKey(key, dir, it, s) }
+        return rowKey(key, dir, step, s)
+    }
+
+    /** The hero's buttons: Watch plays the window's channel full screen, Add puts it in My channels. */
+    private fun heroKey(key: RemoteKey, dir: Int, at: Int, s: LiveState): LiveResult {
+        val buttons = s.heroButtons
+        val ch = s.playing
+        return when {
+            dir != 0 -> { _state.value = s.copy(heroFocus = (at + dir).coerceIn(0, (buttons.size - 1).coerceAtLeast(0))); HANDLED }
+            key == RemoteKey.DOWN -> { _state.value = s.copy(heroFocus = null); HANDLED }
+            key == RemoteKey.UP || key == RemoteKey.BACK || key == RemoteKey.ESCAPE -> leave()
+            key == RemoteKey.OK && ch != null -> {
+                when (buttons.getOrNull(at)) {
+                    ChannelOption.WATCH -> watch(ch)
+                    ChannelOption.ADD -> editor.add(ch)
+                    else -> Unit
+                }
+                HANDLED
+            }
+            key == RemoteKey.MENU && ch != null -> { openOptions(ch, inMine = true); HANDLED }
+            else -> if (key in KEPT || key == RemoteKey.MENU) HANDLED else NOT_HANDLED
+        }
+    }
+
+    private fun rowKey(key: RemoteKey, dir: Int, step: Int, s: LiveState): LiveResult = when {
         dir != 0 -> { focusHome((s.homeFocus + dir * step).coerceIn(0, s.mine.size)); HANDLED }
-        key == RemoteKey.UP -> leave()
+        // Up to the hero's buttons, for the card in focus; from there up again to the tab row.
+        key == RemoteKey.UP -> {
+            val card = s.mine.getOrNull(s.homeFocus)
+            if (card == null && s.playing == null) leave() else {
+                previewJob?.cancel()
+                _state.value = s.copy(heroFocus = 0, playing = card ?: s.playing)
+                HANDLED
+            }
+        }
+        key == RemoteKey.MENU -> { s.mine.getOrNull(s.homeFocus)?.let { openOptions(it, inMine = true) }; HANDLED }
         key == RemoteKey.BACK || key == RemoteKey.ESCAPE -> leave()
         key == RemoteKey.OK -> {
             val ch = s.mine.getOrNull(s.homeFocus)
@@ -267,6 +447,58 @@ class LiveController(
         }
         key == RemoteKey.DOWN -> HANDLED
         else -> NOT_HANDLED
+    }
+
+    /** A channel's options; a number typed just before is dropped, so it cannot tune under them. */
+    private fun openOptions(ch: LiveChannel, inMine: Boolean) {
+        if (editor.open(ch, inMine)) player.cancelDigits()
+    }
+
+    /**
+     * After an edit: My channels read again, focus on [focusKey] when given (a channel moved), and an
+     * open list read again in place, so an added channel's row becomes its lineup entry.
+     */
+    private suspend fun afterEdit(focusKey: String?) {
+        refreshMine().join()
+        val s = _state.value
+        when (s.screen) {
+            LiveScreen.HOME -> focusKey?.let { k ->
+                val i = s.mine.indexOfFirst { it.key == k }
+                if (i >= 0) _state.value = s.copy(homeFocus = i, heroFocus = null)
+            }
+            LiveScreen.CATEGORIES -> {
+                val b0 = s.browse ?: return
+                val read = runCatching { data.categories(b0.source) }.getOrNull()
+                // A channel moved in My channels: its place in the list as shown, filter and all.
+                val moved = if (focusKey != null && b0.open?.kind == CategoryKind.MINE) {
+                    runCatching { data.channels(b0.source, b0.open!!, b0.filter, 0, MyChannelsEdit.MAX_NUMBER) }.getOrNull()
+                        ?.items?.indexOfFirst { it.key == focusKey }?.takeIf { it >= 0 }
+                } else null
+                // Keys pressed while the reads were on their way win: start again from the screen as it is now.
+                val now = _state.value
+                val b = now.browse?.takeIf { now.screen == LiveScreen.CATEGORIES && it.source.id == b0.source.id && it.source.kind == b0.source.kind } ?: return
+                val cats = read ?: b.categories
+                val kept = cats.indexOfFirst { it.id == b.open?.id && it.kind == b.open?.kind }
+                val c = if (kept >= 0) kept else b.category.coerceAtMost(cats.lastIndex)
+                val sameOpen = b.open?.id == b0.open?.id && b.open?.kind == b0.open?.kind
+                val focus = when {
+                    kept < 0 -> 0
+                    moved != null && sameOpen -> moved
+                    else -> b.channel
+                }
+                // The open category gone (hidden from the page): focus goes back to the categories.
+                val column = if (kept >= 0) b.column else LiveColumn.CATEGORIES
+                val cc = c.coerceAtLeast(0)
+                putBrowse(
+                    b.copy(
+                        categories = cats, category = cc, column = column, filter = if (kept >= 0) b.filter else "",
+                        editingFilter = b.editingFilter && kept >= 0, firstCategory = window(cc, b.firstCategory, cats.size, VISIBLE_CATEGORIES),
+                    ),
+                )
+                loadList(focus)
+            }
+            LiveScreen.SOURCES -> Unit
+        }
     }
 
     private fun focusHome(i: Int) {
@@ -283,8 +515,20 @@ class LiveController(
     }
 
     /** Plays [ch] full screen; up and down then move through the list it was chosen from. */
+    /**
+     * Plays [ch] full screen from another tab (Search): [place] is the list up and down move through.
+     * Live TV's screens stay as they were; BACK there is the other tab's to handle.
+     */
+    fun play(ch: LiveChannel, place: Place) {
+        previewJob?.cancel()
+        beforeReveal = null
+        _state.update { it.copy(playing = ch) }
+        player.open(ch, place)
+    }
+
     private fun watch(ch: LiveChannel) {
         previewJob?.cancel()
+        beforeReveal = null
         val s = _state.value
         val b = s.browse
         val place = if (s.screen == LiveScreen.CATEGORIES && b != null && b.open != null) {
@@ -317,7 +561,7 @@ class LiveController(
         dropList()
         val i = s.mine.indexOfFirst { it.key == p.channel.key }
         _state.value = s.copy(
-            screen = LiveScreen.HOME, active = true, playing = p.channel, browse = null,
+            screen = LiveScreen.HOME, active = true, playing = p.channel, browse = null, heroFocus = null,
             homeFocus = if (i >= 0) i else s.mine.size,
         )
     }
@@ -408,6 +652,10 @@ class LiveController(
                 }
                 dir < 0 -> { putBrowse(b.copy(column = LiveColumn.CATEGORIES)); HANDLED }
                 key == RemoteKey.OK -> { b.rows.getOrNull(b.channel - b.firstChannel)?.let(::watch); HANDLED }
+                key == RemoteKey.MENU -> {
+                    b.rows.getOrNull(b.channel - b.firstChannel)?.let { openOptions(it, inMine = b.open?.kind != CategoryKind.GROUP) }
+                    HANDLED
+                }
                 key == RemoteKey.BACK || key == RemoteKey.ESCAPE -> browseBack(b)
                 dir > 0 -> HANDLED
                 else -> NOT_HANDLED
@@ -537,6 +785,18 @@ class LiveController(
         s.mine.getOrNull(i)?.let(::watch) ?: openBrowse()
     }
 
+    /** The hero's button [i] (Watch, Add) for the channel in the window. */
+    fun chooseHero(i: Int) {
+        val s = _state.value
+        val ch = s.playing ?: return
+        _state.value = s.copy(active = true, screen = LiveScreen.HOME, heroFocus = i)
+        when (heroButtons(ch, s.mine).getOrNull(i)) {
+            ChannelOption.WATCH -> watch(ch)
+            ChannelOption.ADD -> editor.add(ch)
+            else -> Unit
+        }
+    }
+
     fun chooseSource(i: Int) { _state.value.sources.getOrNull(i)?.let(::openSource) }
 
     fun chooseCategoryAt(i: Int) {
@@ -573,7 +833,7 @@ class LiveController(
         private val PAGE_UP_KEYS = setOf(RemoteKey.CHANNEL_UP, RemoteKey.PAGE_UP)
         private val MOVES = setOf(RemoteKey.UP, RemoteKey.DOWN, RemoteKey.LEFT, RemoteKey.RIGHT) + PAGE_DOWN_KEYS + PAGE_UP_KEYS
         /** Keys Live TV takes, so their repeats are swallowed rather than passed on. */
-        private val KEPT = setOf(RemoteKey.OK, RemoteKey.BACK, RemoteKey.ESCAPE)
+        private val KEPT = setOf(RemoteKey.OK, RemoteKey.BACK, RemoteKey.ESCAPE, RemoteKey.MENU)
         private val HANDLED = LiveResult(true)
         private val NOT_HANDLED = LiveResult(false)
 
@@ -589,3 +849,7 @@ class LiveController(
         }
     }
 }
+
+/** The same subscription channel: a lineup entry and the catalog item it was added from. */
+internal fun LiveChannel.sameItem(other: LiveChannel): Boolean =
+    providerId != null && itemId != null && providerId == other.providerId && itemId == other.itemId

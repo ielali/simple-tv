@@ -143,6 +143,13 @@ Ordered. Take items from the top. Each item should be one PR. Mark done with the
     Needs Robolectric as a test dependency (its own commit) and a small synthetic MPEG-TS segment in
     test resources (not a recording of a real channel); adds about half a minute to the unit tests.
 
+18. **The logo index is read on the main thread.** Seen on the Kogan on 2026-12-05 with a debug
+    build: Android's "isn't responding" a few seconds after a start, the main thread in
+    `LogoService.assignAll` decoding `logos/index.json` (iptv-org's index) after the lineup or the
+    guide changed. A release build decodes faster but on the same thread, and in Simple mode that
+    dialog is a menu the viewer must never meet (S1). Read the index and run `assignAll` off the main
+    thread. Simple-mode code: the fix goes to `main`.
+
 - **Check the page by name (ADR-032).** Open `http://telly.local:8080` from an iPhone, an Android phone
   and a Windows laptop; with the TV in standby for an hour; after the router restarts; and watch one
   refused trailer there.
@@ -164,12 +171,6 @@ Screens follow the design handover in `docs/design/full-mode-handover` (ADR-036)
 lists each screen's board, landing focus and component. The milestone that builds a screen settles
 the handover's open questions for it (section 8) and records them in ADR-036.
 
-21. **M4 My channels on the TV, Search, parental hiding (#7).** Add, remove and reorder My channels with
-    the remote. Search across live channels, films and series of every subscription. Adult categories
-    recognised by name and hidden; the PIN shows them for the session; the page can mark any
-    category hidden or shown.
-22. **M5 Films and Series (#8).** Poster rows by category, a details screen (TMDB when a key is set), play
-    and resume, episodes by season. Reuse the film channels' subtitle and soundtrack choices.
 23. **M6 Guide grid (#9).** Times across, channels down, opening on My channels with a category switcher;
     OK on a programme on now tunes the channel.
 24. **M7 First run, typing on the TV, Settings (#10).** First run: language, a subscription, My channels
@@ -180,22 +181,134 @@ the handover's open questions for it (section 8) and records them in ADR-036.
     mode keeps only the read-only MENU overlay, S1): language, mode, PIN, the web server on or off,
     the page's address and QR code, subscriptions, about. Turning the server off is refused while
     the TV is in Simple mode, and switching to Simple turns it back on.
-25. **M8 Ready for Google Play (#11).** Trademark check on the name, store listing and screenshots, privacy
+    **The page's side** follows the November update in `design-web/` (HANDOVER.md §5e), which
+    no item built in full:
+    - Settings becomes the board's hub (`Main.dc.html`, SETTINGS): TV language, this page's
+      appearance, the daily update, how YouTube plays, the PIN ("It can be changed but not removed,
+      and the TV never shows it"), then a **More for this TV** list of rows that each open their
+      own screen, with the current value on the row: Mode (Simple or Full), Categories on the TV
+      ("112 of 118 shown"), Back up and restore ("Last backup 12 November", which needs the TV to
+      record when a backup was last downloaded) and This setup page (On or Off). Home guard,
+      Remote buttons and the about card (address, "Telly version") stay below. The nav keeps
+      Settings lit on every one of those screens.
+    - Mode (`Mode-*`) and Back up and restore (`Backup-*`) move out of the Settings card onto
+      their own screens, as Categories on the TV already is. Backup gets the board's copy: the
+      "This file contains your subscription passwords" warning on export, and on restore the file's
+      date and a Now / Backup comparison before "Replace and restore". The board's "from Living room
+      TV" needs a TV name Telly does not have: leave it out unless one comes with M7's Settings.
+      Mode's board says "holding MENU for 5 seconds"; ADR-039 made it OK or MENU for 4, as the page
+      already says.
+    - This setup page (`Page-*`): the switch for the web server above, with its confirm dialog
+      ("Turn this page off?") and the Simple-mode note that it cannot be turned off.
+    - Set a PIN (`SetPin-*`): the screen a TV updated without a PIN shows on the next visit,
+      before anything else. (The one-time code's screen, `Forgot-*`, came with M3.)
+    - The page still says **Your lineup**: the nav, the lineup's title ("My channels: The numbered
+      channels on this TV. Simple mode plays only these."), the sign-in screen ("This keeps the
+      TV's channels and settings to the people who should change them.") and every other mention.
+25. **M7b Handover boards left unbuilt (#61).** Designs in `design/` that no milestone builds,
+    some left for later by M3 to M5, gathered so they land before M8:
+    - Live TV's `Sources-offline`: the bar saying when the subscription last updated and a
+      **Try again** button that refreshes it from the remote. Today the card says "Cannot reach
+      server" and still opens its cached categories (#6, slice 4 review).
+    - `State-expired`: a subscription the provider has ended ("Your subscription ended on 12 March",
+      Try again, Subscriptions; other sources still play). Telly shows nothing for it today.
+    - `State-empty`: an empty category says when it may fill again ("after tonight's update at
+      21:00") and offers Back to categories; today it says only "No channels here".
+    - Full screen's `Mini-list` (left or OK over the video: the list it plays from) and `Options`
+      (MENU); the keys are kept for them (#6, slice 5). On a film or series channel Left, Right and
+      OK move within it (ADR-019, M5 Q9), so the Mini-list needs another key there.
+    - YouTube channels in Full mode's player: full screen shows "plays in Simple mode for now"
+      (#6, slice 5). With it, the **Trailer** button on a film's details (M5 Q7), which offers
+      Resume and Start over only until then.
+    - Provider numbering (F3, a product rule): keep Xtream's `num` (today used only to sort) and
+      show it on provider channels' rows and on the full-screen banner (#6, slice 5 review).
+26. **M8 Ready for Google Play (#11).** Trademark check on the name, store listing and screenshots, privacy
     policy (nothing leaves the house), content rating, the banner bitmap, target SDK as Play requires,
     a review of the `play` build for anything Play's policies reject, and a check on a second device
-    (Chromecast with Google TV or Google TV Streamer) and the Android TV emulator.
+    (Chromecast with Google TV or Google TV Streamer) and the Android TV emulator. The design
+    review's checks that no milestone owns (HANDOVER.md §5a): every Full mode screen at font scale
+    1.3 (secondary text may truncate, primary text may not), and TalkBack: a description on every
+    icon-only control, and a sensible reading order with row and column semantics for the Guide
+    grid and the key grids.
 
 ## Later
 
-- Live TV's Sources-offline board: the bar that says when a subscription last updated and a
-  **Try again** button that refreshes it from the remote. M3 marks the card "Cannot reach server"
-  and still opens its cached categories (#6, slice 4 review).
-- Full mode's players for film and series channels (M5) and YouTube channels: full screen shows
-  "plays in Simple mode for now" until then (#6, slice 5).
-- Full screen's Mini-list (left or OK over the video: the list it plays from) and Options (MENU),
-  boards Mini-list and Options; the keys are kept for them (#6, slice 5).
-- Provider numbering (F3): keep Xtream's `num` (today used only to sort) and show it on provider
-  channels' rows and on the full-screen banner (#6, slice 5 review).
+- Series in Continue watching: a series stays in the row while the episode it is on stopped part
+  way, and leaves it when that episode is watched to its end, though the next one waits ("Play S2
+  E4" on its screen). Keep it in the row with its next episode, which needs its episode list read
+  for every series in the row (found while building M5 slice 4).
+- The Series screen draws every season chip in one row, and episodes without the provider's plot
+  or picture: a still and a line of plot per episode come with the provider's `get_series_info`,
+  which the episode fetch already reads (M5 slice 4 left them out).
+- Films and Series: once, on the emulator, BACK from a series opened from Continue watching put
+  focus on the same title in the row below (Drama), not on the Continue watching poster. It was the
+  first open after a restart (the series' episodes and details were fetched); a second try came
+  back right. Find what reads the rows again meanwhile (M5 slice 4 device check, 5 Dec 2026).
+- Categories in the provider's own order: Live TV, Films and Series list categories by where each
+  one's first title sits in the catalog, not by the panel's category list. Keeping the panel's order
+  means storing it with the catalog (a table and a schema version) for all three kinds (found in the
+  M5 slice 1 review).
+- A subscription whose film or series list could not be downloaded is saved with none, and looks
+  the same as one that has none: the films the TV had are gone until the next good refresh, and
+  Films and Series say there is nothing to show. Keep the last good list of a kind that fails, record
+  which kinds failed in the catalog's status and say so on the TV and the page (found in the M5
+  slice 1 review; "films or series failing never fails the refresh" is older than M5).
+- Films and Series: when another subscription's catalog lands, the posters on screen turn into
+  empty places for about a second while their pages are read again (seen on the Kogan with a
+  70,000-film subscription). Nothing about the subscription on screen has changed, so its loaded
+  pages could be kept.
+- A title's details that could not be fetched are remembered as "none" for 30 days
+  (`MetadataService.details` keeps a bare entry when the provider's call fails), so a film opened
+  once while the provider was slow shows no plot for a month, and a film channel's rating rules see
+  it as unrated for as long. Keep a failed call for minutes, not days, without asking the provider
+  again on every look (ADR-018). Older than M5; Full mode's details screen makes it visible (found
+  while building M5 slice 2).
+- The provider's details call goes out under the name the provider accepted (its User-Agent), which
+  the cache database keeps beside each title's address (`item_source`). Full mode's details screen
+  reads that name alone (`CatalogStore.headers`). The page's details and film channels' rating
+  checks still read the title with its address to ask, though ADR-038 keeps that table for playback
+  and adding channels; nothing of the address leaves that call. Read the headers alone there too,
+  or keep the accepted name with the subscription (M5 slice 2's review).
+- What the TV keeps about a title is filed under its subscription and the provider's own id for it:
+  details and TMDB's adult mark (`MetadataService`), film channels' places, and from M5 slice 3 the
+  place a film was left at. A subscription edited to point at another server keeps its id, and the
+  new server's ids name other titles: an old plot, rating or adult mark can show on a film it was
+  never about until its 30 days are up. Forget what is kept by title when a subscription's address
+  changes (as `forget` does when it is deleted). Older than M5 (found in M5 slice 2's review).
+- Names Telly makes up when a provider gives none ("Film 42", "Category 9") are stored in English,
+  so an Arabic TV shows them in English: in film channels, on the page and in Full mode alike. Keep
+  the name empty and say it where it is drawn (found in the M5 slice 1 review).
+- Live TV's category screen keeps what it shows until the new list is read when hidden categories
+  hide again (the PIN's session ends, the page hides one), so a hidden category's channels can stay
+  on screen for a moment. Films, Series and Search clear at once; Live TV should too (found in the
+  M5 slice 1 review).
+- A channel the page takes out of My channels while it plays full screen stays up, with its name on
+  the banner, until BACK: only the window is told (`LiveController.refreshMine`). It should leave
+  full screen as it leaves the window, and at once when its category is a hidden one (F4). With the
+  PIN showing hidden categories it does close when they hide again (found in the M5 slice 2
+  review; older than M5).
+- Search at the TV's largest text size (1.3): with five-digit counts the last filter ("Series")
+  runs off the row, and in Arabic a result's second line ("Film · 1974") is cut off at the bottom.
+  Let the filters shrink their counts or scroll, and give the rows room for the taller Arabic line
+  (seen on the Kogan with a 75,000-film search in the M5 slice 2 check; older than M5).
+- A title's kept details are read from one file per subscription that the TV holds whole in memory
+  (MetadataService, used by the page's lists, film channels and now Films and Series). Move them
+  into the cache database so a large subscription's details are read a title at a time (found in the
+  M5 slice 1 review).
+- Waking straight into YouTube in the play build: without the guard's service Android may hold
+  back Telly's screen-on broadcast and block its start of YouTube from the background, so the
+  sideload fix (#52) is not wired there. Try it once a play build is on a TV as the home app.
+- A sign-in code asked for while the TV sleeps on a YouTube channel: the code keeps the wake retune
+  from running, and when it runs out Telly does not reopen YouTube because its screen never showed.
+- Play build: switching to Full from the page while a channel plays in the YouTube app may leave
+  YouTube in front, since without the guard Android can refuse to bring a background app forward
+  (found in ADR-039's review). The sideload build's guard asks first, before it goes off.
+- MENU (or a Menu button) with the channel list open on a channel that lives in the YouTube app:
+  closing the list sends that channel back to YouTube while the settings card opens behind it, so
+  the card is not seen. Older than ADR-039 for MENU itself (found in its review).
+- The page's address on the TV shows the placeholder `<tv-ip-address>` untranslated when the TV has
+  no network (Simple mode's screens and Full mode's PIN panels share the helper). Say "No network"
+  in the TV's language instead (found in the M4 slice 3 review).
 - Xtream entries with no name or an unknown category get English stand-ins (`Channel 42`,
   `Category 7`) from `XtreamApi`; show them in the TV's language instead (A3).
 
@@ -286,6 +399,34 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Done
 
+- Switching TV inputs in Simple mode (Kogan, ADR-040): holding Settings or the remote's gear for 4 s
+  opens Google TV's quick-settings panel, which the guard then leaves up for 2 minutes; a short press
+  does nothing. Before, the guard covered the panel at once, and the Kogan has no Input button.
+- A TV woken over HDMI straight back into the YouTube app (Kogan): its live video stalled where it
+  was paused, and the guard never stepped in because the stock home never showed. Three seconds
+  after the screen turns on, if YouTube is still in front and nothing has reopened the channel
+  since the screen went off, Telly tunes it again (Simple mode, sideload build; not while the guard
+  is paused).
+- Remotes without MENU, found on the Kogan (ADR-039): holding OK for 4 s opens the leave-PIN band
+  (MENU too, now 4 s); in Full mode a long OK press opens a channel's options; the page's Remote
+  buttons card can make a spare button Menu, in both modes.
+- M5 Films and Series (#8, ADR-036, ADR-037, ADR-038): Films and Series tabs with a hero and poster
+  rows by category, one subscription at a time, hidden categories left out (#54); a film's details
+  (the catalog's facts at once, the provider's and TMDB's as they come) and a full-screen film player
+  with skips that grow while held (#55); resume and Continue watching, kept in `watch_progress.json`
+  and in the backup (#56); series by season with each episode's mark and the next one after a
+  countdown (#57); My channels' film and series channels full screen in Full mode, sharing Simple
+  mode's place (#58); a household subtitles and soundtrack choice from the film player's panel and
+  the page (#59); a category list the provider fails to send no longer brings titles back under
+  made-up names (slice 6). Checked on a Google TV emulator (Android 14) in English and Arabic; the
+  Kogan check is in #20.
+- M4 My channels on the TV, Search, parental hiding (#7, ADR-036, ADR-038): MENU on a channel to
+  add, move or remove it in My channels, the hero's Watch and Add, YouTube links added as YouTube
+  (#46); adult categories hidden by one name rule for the TV and the page, which can show or hide
+  any category (#47); the PIN pad on the TV that shows them until Telly closes or the TV sleeps,
+  sharing the page's tries and lock (#48); Search across every subscription's names with English,
+  Arabic and digit grids, hidden categories left out, live results playing full screen (#49).
+  Checked on a Google TV emulator (Android 14) in English and Arabic; the Kogan check is in #20.
 - M3 The two modes and Full mode's shell (#6, ADR-033, ADR-034, ADR-036): a mode setting, existing
   installs in Simple, switched from the page or the TV, the guard and home offer moving with it
   (#39); the TV never shows the PIN, holding MENU for 5 s with the PIN leaves Simple mode, and

@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -68,6 +69,7 @@ import com.ielali.simpletv.full.theme.TellyType
 import com.ielali.simpletv.player.PlaybackState
 import com.ielali.simpletv.tv.Browse
 import com.ielali.simpletv.tv.CategoryKind
+import com.ielali.simpletv.tv.ChannelOption
 import com.ielali.simpletv.tv.LiveCategory
 import com.ielali.simpletv.tv.LiveChannel
 import com.ielali.simpletv.tv.LiveColumn
@@ -90,6 +92,8 @@ class LiveActions(
     val filter: (String) -> Unit = {},
     /** What the filter's field holds as it is typed; BACK applies it. */
     val typing: (String) -> Unit = {},
+    /** The hero's button at this index (Watch, Add). */
+    val hero: (Int) -> Unit = {},
 )
 
 /**
@@ -121,7 +125,10 @@ fun LiveTv(
 private fun Home(state: LiveState, playback: PlaybackState, nowNext: (LiveChannel?) -> NowNext?, actions: LiveActions, video: @Composable () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth()) {
-            Hero(state.hero, nowNext(state.hero), Modifier.weight(1f).padding(end = TellyDimens.GapL))
+            Column(Modifier.weight(1f).padding(end = TellyDimens.GapL)) {
+                Hero(state.hero, nowNext(state.hero), Modifier)
+                HeroButtons(state, actions)
+            }
             VideoWindow(state.playing, playback, video)
         }
         Spacer(Modifier.weight(1f))
@@ -130,7 +137,7 @@ private fun Home(state: LiveState, playback: PlaybackState, nowNext: (LiveChanne
             Text(pluralStringResource(R.plurals.live_channels, state.mine.size, state.mine.size), color = TellyColors.Muted, fontSize = 18.sp)
         }
         MineRow(state, actions)
-        Hints(if (state.onBrowseCard) R.string.hint_open else R.string.hint_watch)
+        Hints(if (state.onBrowseCard) R.string.hint_open else R.string.hint_watch, menu = !state.onBrowseCard && state.heroFocus == null)
     }
 }
 
@@ -174,6 +181,36 @@ private fun Hero(ch: LiveChannel?, guide: NowNext?, modifier: Modifier) {
 }
 
 /**
+ * The hero's buttons (board B-Hero, M4): Watch, the main action in blue, and Add to My channels while
+ * what plays is not in it. Focus reaches them with UP from My channels.
+ */
+@Composable
+private fun HeroButtons(state: LiveState, actions: LiveActions) {
+    val buttons = state.heroButtons
+    if (buttons.isEmpty()) return
+    Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        buttons.forEachIndexed { i, b ->
+            val focused = state.active && state.heroFocus == i
+            val shape = RoundedCornerShape(999.dp)
+            val main = b == ChannelOption.WATCH
+            Box(
+                Modifier.heightIn(min = 48.dp).scale(if (focused) TellyDimens.FocusScale else 1f)
+                    .background(if (focused) TellyColors.Text else if (main) TellyColors.Primary else Color.Transparent, shape)
+                    .then(if (focused || main) Modifier else Modifier.border(2.dp, TellyColors.LineDashed, shape))
+                    .semantics { role = Role.Button; onClick { actions.hero(i); true } }
+                    .padding(horizontal = if (main) 28.dp else 24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    stringResource(optionLabel(b)), fontSize = TellyType.Body, fontWeight = FontWeight.SemiBold,
+                    color = if (focused) TellyColors.TextOnFocus else if (main) TellyColors.OnPrimary else TellyColors.Text,
+                )
+            }
+        }
+    }
+}
+
+/**
  * The video window (ADR-036): video in its own 384×216 dp window, nothing drawn over it. While a
  * channel tunes or has no signal there is no picture, so the window says so on a solid fill (A2).
  */
@@ -187,6 +224,8 @@ private fun VideoWindow(playing: LiveChannel?, playback: PlaybackState, video: @
         when {
             playing == null -> Unit
             playing.youtube && playback != PlaybackState.ERROR -> LogoTile(playing, 96.dp)
+            // A film or series channel plays full screen only (Q9): its tile, never the stream still in the engine.
+            playing.queue -> LogoTile(playing, 96.dp)
             else -> {
                 video()
                 when (playback) {
@@ -218,10 +257,10 @@ private fun MineRow(state: LiveState, actions: LiveActions) {
         modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
     ) {
         itemsIndexed(state.mine, key = { _, ch -> ch.key }) { i, ch ->
-            MineCard(ch, focused = state.active && focus == i, playing = state.playing?.key == ch.key) { actions.home(i) }
+            MineCard(ch, focused = state.active && state.heroFocus == null && focus == i, playing = state.playing?.key == ch.key) { actions.home(i) }
         }
         item(key = "browse") {
-            BrowseCard(focused = state.active && state.onBrowseCard) { actions.home(state.mine.size) }
+            BrowseCard(focused = state.active && state.heroFocus == null && state.onBrowseCard) { actions.home(state.mine.size) }
         }
     }
 }
@@ -271,6 +310,15 @@ private fun EmptyMine(state: LiveState, actions: LiveActions) {
         Column(Modifier.widthIn(max = 620.dp).padding(top = 22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.my_channels_empty), color = TellyColors.Text, fontSize = TellyType.Title, fontWeight = FontWeight.Bold)
             Text(stringResource(R.string.my_channels_empty_hint), color = Color(0xFFD9DFEB), fontSize = TellyType.Body)
+            // The slot the first channel added will fill, with the number it will get.
+            Row(
+                Modifier.width(360.dp).heightIn(min = 64.dp).border(2.dp, TellyColors.LineDashed, RoundedCornerShape(TellyDimens.RadiusCard))
+                    .padding(horizontal = 18.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Pill("1", TellyColors.Gold, TellyColors.Ground, ltr = true)
+                Text(stringResource(R.string.my_channels_add_slot), color = TellyColors.Text, fontSize = TellyType.Body, fontWeight = FontWeight.SemiBold)
+            }
             TellySurface(
                 focused = state.active, selected = !state.active,
                 modifier = Modifier.padding(top = 8.dp).heightIn(min = 52.dp)
@@ -302,7 +350,11 @@ private fun Sources(state: LiveState, actions: LiveActions) {
             }
         }
         Spacer(Modifier.weight(1f))
-        Hints(R.string.hint_open, back = R.string.hint_home)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // Hints fill what is left, ending at the far side.
+            if (state.sources.any { it.hidden }) HiddenNote()
+            Hints(R.string.hint_open, back = R.string.hint_home)
+        }
     }
 }
 
@@ -389,6 +441,7 @@ private fun Categories(b: Browse, active: Boolean, actions: LiveActions) {
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (b.source.hidden) HiddenNote()
             Spacer(Modifier.weight(1f))
             if (b.total > 0) {
                 val from = b.firstChannel + 1
@@ -399,6 +452,10 @@ private fun Categories(b: Browse, active: Boolean, actions: LiveActions) {
                 )
             }
             KeyHint(stringResource(R.string.hint_ok), stringResource(if (b.column == LiveColumn.CHANNELS) R.string.hint_watch else R.string.hint_open))
+            if (b.column == LiveColumn.CHANNELS) {
+                Spacer(Modifier.width(20.dp))
+                KeyHint(stringResource(R.string.hint_menu), stringResource(R.string.options_title))
+            }
         }
     }
 }
@@ -555,11 +612,21 @@ internal fun Pill(text: String, fill: Color, ink: Color, modifier: Modifier = Mo
     )
 }
 
+/** Some categories are hidden (F4): said once, in the footer, never which (handover section 2). */
 @Composable
-private fun Hints(ok: Int, back: Int? = null) {
+internal fun HiddenNote() {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
+        Icon(Icons.Filled.Lock, contentDescription = null, tint = TellyColors.Muted, modifier = Modifier.size(22.dp))
+        Text(stringResource(R.string.live_hidden), color = TellyColors.Muted, fontSize = captionSize())
+    }
+}
+
+@Composable
+private fun Hints(ok: Int, back: Int? = null, menu: Boolean = false) {
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             KeyHint(stringResource(R.string.hint_ok), stringResource(ok))
+            if (menu) KeyHint(stringResource(R.string.hint_menu), stringResource(R.string.options_title))
             back?.let { KeyHint(stringResource(R.string.hint_back), stringResource(it)) }
         }
     }

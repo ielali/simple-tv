@@ -93,10 +93,11 @@ class TvModeTest {
     }
 
     @Test
-    fun `switching to Full saves first then drops the guard and the home screen`() = runTest {
+    fun `switching to Full saves first then comes forward before dropping the guard and the home screen`() = runTest {
         val fx = FakeEffects(AppSettings(guardEnabled = true))
         val r = ModeSwitcher(fx).switchTo(TvMode.FULL)
-        assertEquals(listOf("save FULL", "guard false", "home false"), fx.steps)
+        // Forward first: a channel in the YouTube app must not stay in front once the guard is off.
+        assertEquals(listOf("save FULL", "forward", "guard false", "home false"), fx.steps)
         assertEquals(ModeResult(TvMode.FULL, saved = true, homeOk = true, guardOk = true, serverOk = true), r)
     }
 
