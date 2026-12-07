@@ -256,6 +256,13 @@ private fun SettingsContent(state: ShellState, items: List<SettingsItem>, hidden
                         )
                         KeyHint(stringResource(R.string.hint_ok), stringResource(if (hiddenShown) R.string.hidden_hide else R.string.hidden_show))
                     }
+                    SettingsItem.ADD_SUBSCRIPTION -> {
+                        Text(
+                            stringResource(R.string.form_add_subscription), color = TellyColors.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        KeyHint(stringResource(R.string.hint_ok), stringResource(R.string.hint_open))
+                    }
                 }
             }
             Text(
@@ -263,6 +270,7 @@ private fun SettingsContent(state: ShellState, items: List<SettingsItem>, hidden
                     when (state.settingsItem) {
                         SettingsItem.TV_MODE -> R.string.mode_full_desc
                         SettingsItem.HIDDEN_CATEGORIES -> if (hiddenShown) R.string.hidden_desc_shown else R.string.hidden_desc
+                        SettingsItem.ADD_SUBSCRIPTION -> R.string.form_add_subscription_desc
                     },
                 ),
                 color = TellyColors.Muted, fontSize = 18.sp,
@@ -276,6 +284,7 @@ private fun settingsName(item: SettingsItem) = stringResource(
     when (item) {
         SettingsItem.TV_MODE -> R.string.settings_tv_mode
         SettingsItem.HIDDEN_CATEGORIES -> R.string.settings_hidden
+        SettingsItem.ADD_SUBSCRIPTION -> R.string.form_add_subscription
     },
 )
 

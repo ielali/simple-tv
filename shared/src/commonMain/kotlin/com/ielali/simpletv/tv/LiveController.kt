@@ -198,6 +198,20 @@ class LiveController(
     private val pageJobs = mutableListOf<Job>()
     /** What the filter's field holds, typed but not yet applied with Done. */
     private var filterDraft: String? = null
+
+    /**
+     * Typing on the TV (M7, F1): while the filter's field is open its QR code lets a phone fill it.
+     * What the phone sends is applied as Done would apply it.
+     */
+    var form: TvForm? = null
+        set(value) {
+            field = value
+            value?.filled = { kind, values ->
+                if (kind == FormKind.FILTER) {
+                    if (_state.value.browse?.editingFilter == true) setFilter(values[FormField.FILTER].orEmpty()) else value.close()
+                }
+            }
+        }
     /** The PIN is showing hidden categories, as far as Live TV has been told ([hiddenShown], [hiddenHid]). */
     private var revealOn = false
     /** The subscription's channel in the window when the PIN began to show them, by key, while nothing has been tuned since. */
@@ -347,7 +361,7 @@ class LiveController(
 
     /** Full mode opens again: Home, nothing remembered but what plays. */
     fun reset() {
-        previewJob?.cancel(); busy?.cancel(); dropList(); player.close(); editor.close()
+        previewJob?.cancel(); busy?.cancel(); dropList(); player.close(); editor.close(); closeFilterForm()
         remembered.clear(); lastSource = null; viaSources = false
         _state.update { LiveState(mine = it.mine, playing = it.playing) }
     }
@@ -712,6 +726,7 @@ class LiveController(
         val b = _state.value.browse ?: return
         val f = text.trim()
         filterDraft = null
+        closeFilterForm()
         putBrowse(b.copy(filter = f, editingFilter = false, column = if (b.editingFilter) LiveColumn.FILTER else b.column))
         if (f != b.filter) loadList(focus = 0)
     }
@@ -835,7 +850,10 @@ class LiveController(
         val b = _state.value.browse ?: return
         filterDraft = b.filter
         putBrowse(b.copy(column = LiveColumn.FILTER, editingFilter = true))
+        form?.open(FormKind.FILTER, mapOf(FormField.FILTER to b.filter))
     }
+
+    private fun closeFilterForm() { form?.takeIf { it.state.value?.kind == FormKind.FILTER }?.close() }
 
     /** What the filter's field holds as it is typed, applied by BACK as Done would apply it. */
     fun typeFilter(text: String) { if (_state.value.browse?.editingFilter == true) filterDraft = text }

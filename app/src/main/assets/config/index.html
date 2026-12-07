@@ -1108,7 +1108,7 @@ const screens = {};
 let renderSeq = 0;
 async function render() {
   // Set a PIN stays until a PIN is saved: going back in the browser's history does not get round it.
-  if (setPinShown) return;
+  if (setPinShown || tvFormShown) return;
   parseRoute();
   preview.leave(route.name);
   const seq = ++renderSeq;
@@ -3904,10 +3904,88 @@ function showSetPin() {
   paint();
 }
 
+/* ---------- Typing on the TV (M7, F1) ---------- */
+/**
+ * The phone's half of a form open on the TV: the QR code beside it opens #/tv-form?t=<token>. Only
+ * that form shows, with no sign-in: the token is the key (whoever reads it can also type on the TV).
+ * It is taken out of the address bar at once, kept in memory, sent in a header and the body, and used
+ * up by one send. A password typed on the TV is never shown here.
+ */
+let tvFormShown = false;
+function tvFormToken() {
+  const h = location.hash.replace(/^#\/?/, ''); const [path, query] = h.split('?');
+  return path === 'tv-form' ? (new URLSearchParams(query || '').get('t') || '') : null;
+}
+const TV_FIELDS = {
+  address: { label: 'Server address', type: 'url', mode: 'url', hint: 'The server from your provider, like http://tv.example.com, or a playlist link.' },
+  username: { label: 'Username', type: 'text', mode: 'text', hint: 'Leave empty for a playlist link.' },
+  password: { label: 'Password', type: 'password', mode: 'text', hint: '' },
+  filter: { label: 'Channel name', type: 'search', mode: 'text', hint: 'Part of a channel’s name. The TV shows the channels that match.' },
+};
+const TV_FORMS = { add_subscription: ['Add subscription', 'Send to the TV'], filter: ['Filter channels', 'Send to the TV'] };
+async function showTvForm(token) {
+  tvFormShown = true;
+  try { history.replaceState(null, '', location.pathname + '#/tv-form'); } catch (e) { /* old browser */ }
+  let view = null; let msg = null; let busy = false; let sent = false; const typed = {};
+  const call = async (method, body) => {
+    let res;
+    try {
+      res = await fetch('/api/tv/form', {
+        method, cache: 'no-store',
+        headers: Object.assign({ Accept: 'application/json', 'X-Telly-Form': token }, body ? { 'Content-Type': 'application/json' } : {}),
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    } catch (e) { throw new ApiError("Couldn't reach the TV. Check the phone is on the same Wi-Fi.", 0); }
+    let b = null; try { b = await res.json(); } catch (e) { b = null; }
+    if (!res.ok) throw new ApiError((b && b.error) || 'Something went wrong on the TV. Try again.', res.status, b);
+    return b;
+  };
+  function paint() {
+    $('#app').className = 'app ' + currentSize;
+    const [title, send] = (view && TV_FORMS[view.kind]) || ['Type on your phone', 'Send to the TV'];
+    let inner;
+    if (sent) {
+      inner = `<div><h1 class="h1">Sent to the TV</h1><p class="muted">${view && view.kind === 'filter' ? 'The TV now shows the channels that match.' : 'Check the details on the TV, then press OK on Connect.'}</p></div>
+        <p class="hint">To change something, scan the code on the TV again.</p>`;
+    } else if (!view) {
+      inner = msg ? `<div><h1 class="h1">This form is closed</h1><p class="muted">${esc(msg)}</p></div>` : '<span class="spin"></span>';
+    } else {
+      inner = `<div><h1 class="h1">${esc(title)}</h1><p class="muted">Type here and it appears on the TV.</p></div>
+        <form id="tvf" class="col g12" style="width:100%" autocomplete="off">
+          ${view.fields.map((f) => {
+            const d = TV_FIELDS[f.name] || { label: f.name, type: 'text', mode: 'text', hint: '' };
+            const v = typed[f.name] !== undefined ? typed[f.name] : (f.secret ? '' : (f.value || ''));
+            return `<label class="field"><span>${esc(d.label)}</span><span class="inp"><input name="${esc(f.name)}" type="${d.type}" inputmode="${d.mode}" value="${esc(v)}" ${f.secret && f.set ? 'placeholder="Already typed on the TV"' : ''} autocomplete="${f.secret ? 'new-password' : 'off'}" autocapitalize="off" spellcheck="false" dir="ltr"></span>${d.hint ? `<span class="hint">${esc(d.hint)}</span>` : ''}</label>`;
+          }).join('')}
+          ${msg ? `<div class="pill err wrap" role="alert">${esc(msg)}</div>` : ''}
+          <button class="btn pri block ${busy ? 'dis' : ''}" type="submit">${busy ? '<span class="spin"></span>' : ''}${esc(send)}</button>
+        </form>
+        <p class="hint">This only fills in the form on the TV. Nothing is saved until Connect is chosen there.</p>`;
+    }
+    $('#app').innerHTML = `<div class="solo grow"><div class="center col g16" style="max-width:420px;width:100%"><div class="logo-mark">${TELLY_MARK}</div>${inner}</div></div>`;
+    document.title = title + ' · Telly';
+    const f = $('#tvf'); if (!f) return;
+    $$('input', f).forEach((i) => { i.oninput = () => { typed[i.name] = i.value; }; });
+    f.onsubmit = async (e) => {
+      e.preventDefault(); if (busy) return;
+      $$('input', f).forEach((i) => { typed[i.name] = i.value; });
+      busy = true; msg = null; paint();
+      try { await call('POST', { token, values: typed }); sent = true; } catch (x) { msg = x.message; if (x.status === 404) view = null; }
+      busy = false; paint();
+    };
+  }
+  paint();
+  try { view = await call('GET'); } catch (e) { msg = e.message; }
+  paint();
+}
+
 /* ---------- Start ---------- */
 applyTheme();
 $('#app').className = 'app ' + currentSize;
 (async () => {
+  // A phone that scanned a form's QR code on the TV sees that form and nothing else.
+  const formToken = tvFormToken();
+  if (formToken !== null) { showTvForm(formToken); return; }
   restoreSnapshot(); state.online = true;
   try {
     const a = await GET('/api/auth');

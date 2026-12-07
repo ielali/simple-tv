@@ -108,6 +108,8 @@ fun LiveTv(
     nowNext: (LiveChannel?) -> NowNext?,
     actions: LiveActions,
     noSignal: Boolean = false,
+    /** While the filter is typed: the QR code that lets a phone type it instead (F1, M7); null for none. */
+    filterPhone: PhoneLink? = null,
     video: @Composable () -> Unit,
 ) {
     when (state.screen) {
@@ -115,7 +117,7 @@ fun LiveTv(
         LiveScreen.HOME -> if (state.mine.isEmpty() && state.playing == null) EmptyMine(state, actions)
             else Home(state, if (noSignal) PlaybackState.ERROR else playback, nowNext, actions, video)
         LiveScreen.SOURCES -> Sources(state, actions)
-        LiveScreen.CATEGORIES -> state.browse?.let { Categories(it, state.active, actions) }
+        LiveScreen.CATEGORIES -> state.browse?.let { Categories(it, state.active, actions, filterPhone) }
     }
 }
 
@@ -410,7 +412,7 @@ private fun sourceColour(kind: SourceKind) = when (kind) {
 // Categories and channels
 
 @Composable
-private fun Categories(b: Browse, active: Boolean, actions: LiveActions) {
+private fun Categories(b: Browse, active: Boolean, actions: LiveActions, filterPhone: PhoneLink?) {
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Pill(sourceName(b.source), sourceColour(b.source.kind), TellyColors.Ground)
@@ -420,6 +422,13 @@ private fun Categories(b: Browse, active: Boolean, actions: LiveActions) {
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
             FilterButton(b, focused = active && b.column == LiveColumn.FILTER, actions)
+        }
+        // While the filter is typed, its phone half sits under it at the end, above the keyboard.
+        if (b.editingFilter) filterPhone?.let { phone ->
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                Spacer(Modifier.weight(1f))
+                PhonePanel(phone, qrSize = 110)
+            }
         }
         Row(Modifier.padding(top = 12.dp).weight(1f), horizontalArrangement = Arrangement.spacedBy(TellyDimens.GapL)) {
             Column(Modifier.width(260.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -512,8 +521,8 @@ private fun ChannelRow(ch: LiveChannel?, focused: Boolean, onClick: () -> Unit) 
 }
 
 /**
- * The Filter button, or while typing the field the system keyboard fills (F1). The QR code that lets
- * a phone fill it comes with M7's typing screens.
+ * The Filter button, or while typing the field the system keyboard fills (F1). Its QR code, under it,
+ * lets a phone fill it (M7).
  */
 @Composable
 private fun FilterButton(b: Browse, focused: Boolean, actions: LiveActions) {

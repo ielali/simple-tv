@@ -127,6 +127,9 @@ class ConfigServer(
         exported = app.backupHistory::exported,
     )
 
+    /** The phone's half of typing on the TV (M7, F1): the QR code's token is its only key. */
+    private val formRoutes = TvFormRoutes { app.tvForm }
+
     /** This page on or off (M7): the answer goes out, then the server stops. */
     private val pageRoutes = PageRoutes(
         save = app::savePageServer,
@@ -389,6 +392,7 @@ class ConfigServer(
                 with(preview) { install() }
                 with(backup) { install() }
                 with(pageRoutes) { install() }
+                with(formRoutes) { install() }
             }
         }
         val started = runCatching { engine?.start(wait = false) }

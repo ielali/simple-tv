@@ -38,6 +38,8 @@ enum class FormProblem(val field: FormField?) {
     EXPIRED(null),
     /** The provider says the account is not active (banned, disabled). */
     ACCOUNT(null),
+    /** A restore waits on the TV: nothing is added until it is done. */
+    RESTORING(null),
     OTHER(null),
 }
 
