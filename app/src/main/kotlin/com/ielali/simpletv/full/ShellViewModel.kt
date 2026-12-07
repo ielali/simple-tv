@@ -123,7 +123,7 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             // The page shows or hides a category (F4): the TV's lists follow without a restart.
             tv.settings.settings.map { it.categoryChoices }.distinctUntilChanged().drop(1).collect {
-                live.refreshCategories(); search.refresh(); recheckLibrary(); recheckTitles()
+                live.refreshCategories(); search.refresh(); recheckLibrary(); recheckTitles(); guide.visibilityChanged()
             }
         }
         viewModelScope.launch {
@@ -139,6 +139,8 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
                 // A channel tuned while they were shown leaves the screen now; the lists are read again.
                 if (shown) live.hiddenShown() else live.hiddenHid()
                 live.refreshCategories()
+                // The Guide gives up what it read under the old rules at once (F4).
+                guide.visibilityChanged()
                 search.refresh()
                 // More to show: the rows fill in place. Less: what was shown leaves the screen first.
                 if (shown) refreshLibrary() else recheckLibrary()
@@ -186,6 +188,10 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
                     // Search reads every subscription: a result on screen may have left, or moved into a
                     // hidden category (F4). Focus returns to the result it was on if that one is still there.
                     if (ids.isNotEmpty()) search.refresh()
+                    // The Guide's category may have lost a channel, or one moved into a hidden category.
+                    // Live TV's checks also close the options or full screen of a channel now hidden,
+                    // opened from the Guide as from anywhere.
+                    if (ids.isNotEmpty()) { live.refreshCategories(); guide.visibilityChanged() }
                     // The film open, or being opened, may have left its subscription or moved into a hidden category.
                     if (details.target?.providerId in ids) details.recheck()
                     if (show.target?.providerId in ids) show.recheck()

@@ -203,7 +203,12 @@ class MainActivity : ComponentActivity() {
                     search = { SearchView(searchState, active = shellState.focus == ShellFocus.CONTENT, taps = searchTaps) },
                     films = { Library(filmsState, filmTaps) },
                     series = { Library(seriesState, seriesTaps) },
-                    guide = { GuideView(guideState, onCell = shellVm.guide::chooseCell) },
+                    guide = {
+                        GuideView(
+                            guideState, onCell = shellVm.guide::chooseCell, onPill = shellVm.guide::tapPill,
+                            onCategory = shellVm.guide::chooseCategoryAt, onDismiss = shellVm.guide::closeSwitcher,
+                        )
+                    },
                     overlay = {
                         MineEditView(editState, choose = shellVm.live.editor::chooseAt)
                         padState?.let { PinPadView(it, address = { NetworkAddress.configUrl(app.page) }, press = shellVm.pad::press, back = shellVm.pad::back) }

@@ -4,6 +4,7 @@ import com.ielali.simpletv.data.GuideService
 import com.ielali.simpletv.data.Programme
 import com.ielali.simpletv.tv.GuideData
 import com.ielali.simpletv.tv.LiveChannel
+import com.ielali.simpletv.tv.LiveSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -16,4 +17,6 @@ class GuideCatalog(private val guide: GuideService) : GuideData {
         guide.programmesIn(keys, from, to)
 
     override fun keptUntil(): Long = guide.keptUntil()
+
+    override fun limited(source: LiveSource): Boolean = guide.limited(source.id)
 }

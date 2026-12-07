@@ -7,8 +7,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-/** A choice in a channel's options, or one of Home's hero buttons. */
-enum class ChannelOption { WATCH, ADD, MOVE, REMOVE }
+/** A choice in a channel's options, or one of Home's hero buttons. [GUIDE]: "Open in guide" (M6, Q7). */
+enum class ChannelOption { WATCH, ADD, MOVE, REMOVE, GUIDE }
 
 /**
  * Board Options (a subscription's channel: Watch, Add to My channels) or Mine-options (a My channels
@@ -58,8 +58,10 @@ class MineEditor(
      * A lineup entry met in a subscription's category gets the Options board instead, on Watch, with no
      * number (F3) and Remove in place of Add. Add is left out once the next number would pass 9999.
      * [watch]: where this dialog's Watch plays from (the Guide, M6); by default Live TV's.
+     * [guide]: given (from Live TV), the dialog offers "Open in guide" just after Watch (M6, Q7); focus
+     * stays on the choice it had without it.
      */
-    fun open(ch: LiveChannel, inMine: Boolean = true, watch: ((LiveChannel) -> Unit)? = null): Boolean {
+    fun open(ch: LiveChannel, inMine: Boolean = true, watch: ((LiveChannel) -> Unit)? = null, guide: ((LiveChannel) -> Unit)? = null): Boolean {
         val numbers = mine().mapNotNull { it.number }
         val next = MyChannelsEdit.next(numbers)
         val dialog = when {
@@ -74,13 +76,21 @@ class MineEditor(
             }
             else -> return false
         }
-        _state.value = MineEditState(options = dialog)
+        val shown = if (guide == null) dialog else {
+            val items = dialog.items.toMutableList().apply { add(1, ChannelOption.GUIDE) }
+            dialog.copy(items = items, focus = items.indexOf(dialog.focused))
+        }
+        _state.value = MineEditState(options = shown)
         watchHere = watch
+        guideHere = guide
         return true
     }
 
     /** Where Watch plays from for the dialog open now: the Guide's own list (M6), else Live TV's. */
     private var watchHere: ((LiveChannel) -> Unit)? = null
+
+    /** What "Open in guide" does for the dialog open now; null where it is not offered. */
+    private var guideHere: ((LiveChannel) -> Unit)? = null
 
     /** Adds [ch] to My channels (the hero's Add, the Options' Add). */
     fun add(ch: LiveChannel) {
@@ -120,6 +130,7 @@ class MineEditor(
         val ch = o.channel
         when (o.focused) {
             ChannelOption.WATCH -> (watchHere ?: watch)(ch)
+            ChannelOption.GUIDE -> guideHere?.invoke(ch)
             ChannelOption.ADD -> add(ch)
             ChannelOption.REMOVE -> scope.launch { if (runCatching { data.remove(ch) }.isSuccess) changed(null) }
             ChannelOption.MOVE -> {

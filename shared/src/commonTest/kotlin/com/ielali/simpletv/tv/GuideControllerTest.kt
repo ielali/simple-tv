@@ -160,8 +160,10 @@ class GuideControllerTest {
         assertEquals(at(20, 30), r.s.from)
     }
 
-    @Test fun `up from the top row goes to the tab row and down stops at the last`() = runTest {
+    @Test fun `up from the top row goes through the category pill to the tab row and down stops at the last`() = runTest {
         val r = Rig(this, count = 3); r.load(); r.enter()
+        assertFalse(r.press(RemoteKey.UP).toTabs)
+        assertTrue(r.s.pill)
         assertTrue(r.press(RemoteKey.UP).toTabs)
         assertFalse(r.s.active)
         r.enter()

@@ -455,9 +455,27 @@ class LiveController(
         else -> NOT_HANDLED
     }
 
+    /**
+     * "Open in guide" in Live TV's channel options (M6, Q7): set by the shell when Full mode has the
+     * Guide. It gets the channel and the list it was chosen in.
+     */
+    var openInGuide: ((LiveChannel, Place) -> Unit)? = null
+
     /** A channel's options; a number typed just before is dropped, so it cannot tune under them. */
     private fun openOptions(ch: LiveChannel, inMine: Boolean) {
-        if (editor.open(ch, inMine)) player.cancelDigits()
+        val guide = openInGuide?.let { open -> { c: LiveChannel -> open(c, placeOf(c)) } }
+        if (editor.open(ch, inMine, guide = guide)) player.cancelDigits()
+    }
+
+    /** The list [ch] is chosen in: the open category of Categories, else My channels. */
+    private fun placeOf(ch: LiveChannel): Place {
+        val s = _state.value
+        val b = s.browse
+        return if (s.screen == LiveScreen.CATEGORIES && b != null && b.open != null) {
+            Place(b.source, b.open!!, b.filter, b.channel, b.total)
+        } else {
+            Place.mine(s.mine.indexOfFirst { it.key == ch.key }.coerceAtLeast(0), s.mine.size)
+        }
     }
 
     /**
@@ -537,13 +555,9 @@ class LiveController(
         beforeReveal = null
         val s = _state.value
         val b = s.browse
-        val place = if (s.screen == LiveScreen.CATEGORIES && b != null && b.open != null) {
-            // Leaving Categories this way keeps its place too, as BACK does.
-            remembered[b.source.id] = b.open!!.id to b.channel
-            Place(b.source, b.open!!, b.filter, b.channel, b.total)
-        } else {
-            Place.mine(s.mine.indexOfFirst { it.key == ch.key }.coerceAtLeast(0), s.mine.size)
-        }
+        // Leaving Categories this way keeps its place too, as BACK does.
+        if (s.screen == LiveScreen.CATEGORIES && b != null && b.open != null) remembered[b.source.id] = b.open!!.id to b.channel
+        val place = placeOf(ch)
         dropList()
         _state.value = s.copy(active = true, playing = ch)
         player.open(ch, place)

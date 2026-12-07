@@ -254,4 +254,7 @@
     <string name="guide_cell_description">%1$s, %2$s to %3$s, %4$s</string>
     <string name="hint_watch_channel">Watch channel</string>
     <string name="hint_tabs">Tabs</string>
+    <string name="option_guide">Open in guide</string>
+    <string name="guide_limited">Your guide is kept for My channels only, so some channels here have no listings.</string>
+    <string name="guide_categories">Show in the guide</string>
 </resources>
