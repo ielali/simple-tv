@@ -4,6 +4,7 @@ import com.ielali.simpletv.data.Programme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -39,10 +40,18 @@ class GuideCategoriesTest {
         )
         val hidden = mutableSetOf("Adult")
         var gate: CompletableDeferred<Unit>? = null
+        /** Holds the category lists' reads (the visibility checks) until completed. */
+        var catGate: CompletableDeferred<Unit>? = null
         var reads = 0
         override suspend fun mine() = mine
         override suspend fun sources() = listOf(LiveSource(Place.MINE_ID, SourceKind.MINE, "My channels", mine.size), sub, youtube)
-        override suspend fun categories(source: LiveSource) = when (source.kind) {
+        override suspend fun shown(channel: LiveChannel) =
+            channel.lineupId != null || groups.none { (k, v) -> k in hidden && v.any { it.key == channel.key } }
+        override suspend fun categories(source: LiveSource): List<LiveCategory> {
+            catGate?.await()
+            return cats(source)
+        }
+        private fun cats(source: LiveSource) = when (source.kind) {
             SourceKind.MINE -> listOf(LiveCategory(Place.MINE_ID, "", mine.size, CategoryKind.MINE))
             SourceKind.YOUTUBE -> listOf(LiveCategory("youtube", "", 1, CategoryKind.YOUTUBE))
             SourceKind.SUBSCRIPTION -> listOf(LiveCategory(Place.MINE_ID, "", mine.size, CategoryKind.MINE)) +
@@ -62,12 +71,12 @@ class GuideCategoriesTest {
     }
 
     private inner class Guide : GuideData {
-        var limited = false
+        var limited = setOf<String>()
         override suspend fun keys(rows: List<LiveChannel>) = rows.associate { it.key to listOf("g|${it.key}") }
         override suspend fun programmes(keys: Collection<String>, from: Long, to: Long) =
             keys.associateWith { k -> listOf(Programme(at(20, 0), at(21, 0), "$k on")) }
         override fun keptUntil() = start + 24 * 60 * min
-        override fun limited() = limited
+        override fun limited(source: LiveSource) = source.id in limited
     }
 
     private inner class Rig(val scope: TestScope) {
@@ -184,7 +193,7 @@ class GuideCategoriesTest {
 
     @Test fun `a guide kept for My channels only is noted on a subscription's category`() = runTest {
         val r = Rig(this)
-        r.guide.limited = true
+        r.guide.limited = setOf("s1")
         r.enter()
         assertFalse(r.s.limited)
         r.choose("News")
@@ -300,5 +309,116 @@ class GuideCategoriesTest {
         // The Guide's own options have no Open in guide.
         r.shell.onKey(RemoteKey.MENU, rtl = false); runCurrent()
         assertFalse(ChannelOption.GUIDE in assertNotNull(r.live.editor.state.value.options).items)
+    }
+    // Review of slice 4: what may be shown, at every end (F4)
+
+    @Test fun `the limited note follows the subscription shown and a guide swapped in`() = runTest {
+        val r = Rig(this); r.enter()
+        r.guide.limited = setOf("other")
+        r.choose("News")
+        assertFalse(r.s.limited)
+        r.guide.limited = setOf("s1")
+        r.ctl.guideChanged(); runCurrent()
+        assertTrue(r.s.limited)
+    }
+
+    @Test fun `Watch in options opened before the category hid plays nothing`() = runTest {
+        val r = Rig(this); r.enter()
+        r.choose("Sport")
+        r.press(RemoteKey.MENU)
+        val o = assertNotNull(r.live.editor.state.value.options)
+        assertEquals("Sport 1", o.channel.name)
+        // Hidden on the page; nothing has told the TV yet when Watch is chosen.
+        r.data.hidden += "Sport"
+        r.live.editor.chooseAt(o.items.indexOf(ChannelOption.WATCH)); runCurrent()
+        assertNull(r.live.player.state.value)
+    }
+
+    @Test fun `a catalog move into a hidden category closes the Guide's options on that channel`() = runTest {
+        val r = Rig(this); r.enter()
+        r.choose("Sport")
+        r.press(RemoteKey.MENU)
+        assertNotNull(r.live.editor.state.value.options)
+        r.data.hidden += "Sport"
+        // What ShellViewModel does when a catalog lands.
+        r.live.refreshCategories(); r.ctl.visibilityChanged(); runCurrent()
+        assertNull(r.live.editor.state.value.options)
+        assertEquals(CategoryKind.MINE, r.s.category?.kind)
+    }
+
+    @Test fun `the PIN's reveal ending stops a hidden channel played from the Guide`() = runTest {
+        val r = Rig(this); r.enter()
+        r.live.hiddenShown()
+        r.data.hidden -= "Adult"
+        r.choose("Adult")
+        r.press(RemoteKey.OK)
+        assertEquals("Adult 1", r.live.player.state.value?.channel?.name)
+        r.data.hidden += "Adult"
+        r.live.hiddenHid(); r.live.refreshCategories(); r.ctl.visibilityChanged(); runCurrent()
+        assertNull(r.live.player.state.value)
+        assertEquals(CategoryKind.MINE, r.s.category?.kind)
+        assertTrue(r.names.none { it?.startsWith("Adult") == true })
+    }
+
+    @Test fun `open in guide on a category hidden meanwhile opens My channels and never names it`() = runTest {
+        val r = Rig(this)
+        val sport = LiveCategory("Sport", "Sport", 3)
+        r.data.hidden += "Sport"
+        val seen = mutableListOf<String?>()
+        val watcher = backgroundScope.launch { r.ctl.state.collect { seen += it.category?.id } }
+        r.ctl.openAt(Place(sub, sport, "", 1, 3), r.data.groups.getValue("Sport")[1]); runCurrent()
+        assertEquals(CategoryKind.MINE, r.s.category?.kind)
+        assertTrue(r.s.active)
+        assertFalse("Sport" in seen)
+        watcher.cancel()
+    }
+
+    @Test fun `the pill is blank until the check answers and a refresh meanwhile does not cancel it`() = runTest {
+        val r = Rig(this); r.enter()
+        r.choose("Sport")
+        val gate = CompletableDeferred<Unit>().also { r.data.catGate = it }
+        r.data.hidden += "Sport"
+        r.ctl.visibilityChanged(); runCurrent()
+        assertTrue(r.s.checking)
+        assertTrue(r.names.all { it == null })
+        // My channels changed meanwhile: the rows are not read under the old rules.
+        val reads = r.data.reads
+        r.ctl.refresh(); r.ctl.guideChanged(); runCurrent()
+        assertEquals(reads, r.data.reads)
+        assertFalse(r.ctl.openOptions())
+        gate.complete(Unit); r.data.catGate = null; runCurrent()
+        assertFalse(r.s.checking)
+        assertEquals(CategoryKind.MINE, r.s.category?.kind)
+        assertEquals(listOf("Mine 1", "Mine 2", "Mine 3"), r.names)
+    }
+
+    @Test fun `a category still shown after the check is read again and named`() = runTest {
+        val r = Rig(this); r.enter()
+        r.choose("Sport")
+        val gate = CompletableDeferred<Unit>().also { r.data.catGate = it }
+        r.ctl.visibilityChanged(); runCurrent()
+        assertTrue(r.s.checking)
+        gate.complete(Unit); r.data.catGate = null; runCurrent()
+        assertFalse(r.s.checking)
+        assertEquals("Sport", r.s.category?.id)
+        assertEquals(listOf("Sport 1", "Sport 2", "Sport 3"), r.names)
+    }
+
+    // Touch and TalkBack
+
+    @Test fun `a tap on the pill opens the list and a tap on a category shows it`() = runTest {
+        val r = Rig(this)
+        r.ctl.open(); runCurrent()
+        r.ctl.tapPill(); runCurrent()
+        val sw = assertNotNull(r.s.switcher)
+        assertTrue(r.s.active)
+        r.ctl.chooseCategoryAt(sw.items.indexOfFirst { it.category.id == "Sport" }); runCurrent()
+        assertEquals("Sport", r.s.category?.id)
+        assertNull(r.s.switcher)
+        r.ctl.tapPill(); runCurrent()
+        assertNotNull(r.s.switcher)
+        r.ctl.closeSwitcher()
+        assertNull(r.s.switcher)
+        assertEquals("Sport", r.s.category?.id)
     }
 }

@@ -22,10 +22,10 @@ interface GuideData {
     fun keptUntil(): Long
 
     /**
-     * Whether a guide is kept for My channels only (ADR-038: too big to keep whole), so a
-     * subscription's channels outside My channels may find no listings in it.
+     * Whether a guide [source]'s channels read is kept for My channels only (ADR-038: too big to keep
+     * whole), so its channels outside My channels may find no listings in it.
      */
-    fun limited(): Boolean = false
+    fun limited(source: LiveSource): Boolean = false
 }
 
 /** A list the Guide can show (Q2): My channels, or one of a subscription's live categories. */
@@ -60,6 +60,11 @@ data class GuideState(
     val switcher: GuideSwitcher? = null,
     /** A subscription's category over a guide kept for My channels only: the screen notes rows may be empty. */
     val limited: Boolean = false,
+    /**
+     * What may be shown changed and the category is being checked (F4): its name, rows and programmes
+     * are not drawn until it is known to be still shown.
+     */
+    val checking: Boolean = false,
 ) {
     val focusedRow: GuideRow? get() = rows.getOrNull(row - first)
     val cell: Int? get() = focusedRow?.cells?.let { GuideGrid.cellAt(it, time) }
@@ -125,6 +130,14 @@ class GuideController(
     private var switcherGen = 0
     /** A channel to focus once its list is read ("Open in guide" from a filtered list). */
     private var want: String? = null
+    /**
+     * Counts the checks of what may be shown (a category still shown, a channel still playable): one
+     * answering after the Guide has moved on is dropped. Kept apart from [jobs], which a refresh
+     * cancels, so a check always answers.
+     */
+    private var checkGen = 0
+    /** Counts the plays asked for: a subscription's channel checked (F4) plays only if nothing has happened since. */
+    private var playGen = 0
 
     /** Focus comes into the Guide: the first time (or after [reset]) on My channels, on the channel playing now. */
     fun enter() = show(active = true)
@@ -159,6 +172,7 @@ class GuideController(
     /** Focus leaves the Guide's content (to the tab row, full screen); the grid stays drawn and on time. */
     fun leave() {
         switcherGen++
+        playGen++
         _state.value = _state.value.copy(active = false, pill = false, switcher = null)
     }
 
@@ -172,6 +186,8 @@ class GuideController(
     fun reset() {
         ticker?.cancel()
         switcherGen++
+        checkGen++
+        playGen++
         want = null
         drop()
         _state.value = GuideState()
@@ -179,7 +195,12 @@ class GuideController(
 
     /** The guide changed (a source swapped in, a match edited): the rows' programmes are read again. */
     fun guideChanged() {
-        if (_state.value.category == null) return
+        val s = _state.value
+        val source = s.source ?: return
+        val category = s.category ?: return
+        // A guide swapped in may have been kept whole, or no longer.
+        _state.value = s.copy(limited = limitedFor(source, category))
+        if (s.checking) return
         val shown = HashMap(stale).apply { putAll(cells) }
         dropCells()
         stale += shown
@@ -189,7 +210,7 @@ class GuideController(
     /** My channels changed (an edit, the page): rows are read again where focus is. */
     fun refresh() {
         val s = _state.value
-        if (s.category == null) return
+        if (s.category == null || s.checking) return
         openList(s.row)
     }
 
@@ -280,12 +301,13 @@ class GuideController(
     /** The Guide on [category] of [source] from scratch, focus on row [row]. */
     private fun start(source: LiveSource, category: LiveCategory, row: Int, total: Int, active: Boolean) {
         drop()
+        playGen++
         want = null
         val now = clock()
         _state.value = GuideState(
             active = active, source = source, category = category, total = total, row = row,
             from = GuideGrid.liveStart(now, zone()), time = now, now = now,
-            limited = category.kind == CategoryKind.GROUP && guide.limited(),
+            limited = limitedFor(source, category),
         )
         openList(row)
         tick()
@@ -297,19 +319,24 @@ class GuideController(
      * (no guide of its own) opens My channels.
      */
     fun openAt(place: Place, ch: LiveChannel) {
-        when (place.category.kind) {
-            CategoryKind.GROUP -> {
-                val whole = place.filter.isEmpty()
-                start(place.source, place.category, if (whole) place.index else 0, if (whole) place.total else place.category.count, active = true)
-                // Read when the first page lands: the channel may have moved since Live TV's list was read.
-                want = ch.key
-            }
-            else -> {
-                val mine = live.state.value.mine
-                val row = mine.indexOfFirst { it.key == ch.key || (it.lineupId != null && it.lineupId == ch.lineupId) }.coerceAtLeast(0)
-                val p = Place.mine(row, mine.size)
-                start(p.source, p.category, row, mine.size, active = true)
-            }
+        val g = ++checkGen
+        val mine = {
+            val list = live.state.value.mine
+            val row = list.indexOfFirst { it.key == ch.key || (it.lineupId != null && it.lineupId == ch.lineupId) }.coerceAtLeast(0)
+            val p = Place.mine(row, list.size)
+            start(p.source, p.category, row, list.size, active = true)
+        }
+        if (place.category.kind != CategoryKind.GROUP) { mine(); return }
+        // Options opened just before the category hid (F4): its name is never drawn, My channels open instead.
+        _state.value = _state.value.copy(active = true, switcher = null, pill = false)
+        scope.launch {
+            val shown = shownNow(place.source, place.category)
+            if (g != checkGen) return@launch
+            if (!shown) { mine(); return@launch }
+            val whole = place.filter.isEmpty()
+            start(place.source, place.category, if (whole) place.index else 0, if (whole) place.total else place.category.count, active = true)
+            // Read when the first page lands: the channel may have moved since Live TV's list was read.
+            want = ch.key
         }
     }
 
@@ -328,13 +355,17 @@ class GuideController(
         _state.value = s.copy(switcher = null)
         if (category.kind != CategoryKind.GROUP) return
         drop()
-        _state.value = _state.value.copy(rows = s.rows.map { null })
-        val g = gen
-        jobs += scope.launch {
-            val shown = runCatching { data.categories(source).any { it.kind == CategoryKind.GROUP && it.id == category.id } }.getOrDefault(false)
-            if (g != gen) return@launch
+        playGen++
+        _state.value = _state.value.copy(rows = s.rows.map { null }, checking = true)
+        val g = ++checkGen
+        scope.launch {
+            val shown = shownNow(source, category)
+            if (g != checkGen) return@launch
             val now = _state.value
-            if (shown) openList(now.row) else {
+            if (shown) {
+                _state.value = now.copy(checking = false)
+                openList(now.row)
+            } else {
                 val mine = live.state.value.mine
                 val p = Place.mine(0, mine.size)
                 start(p.source, p.category, 0, mine.size, active = now.active)
@@ -343,10 +374,17 @@ class GuideController(
         }
     }
 
+    /** Whether [category] of [source] is a category the TV shows now (F4); false when that cannot be read. */
+    private suspend fun shownNow(source: LiveSource, category: LiveCategory): Boolean =
+        runCatching { data.categories(source).any { it.kind == CategoryKind.GROUP && it.id == category.id } }.getOrDefault(false)
+
+    private fun limitedFor(source: LiveSource, category: LiveCategory) =
+        category.kind == CategoryKind.GROUP && guide.limited(source)
+
     /** The focused row's options (MENU, or a long OK); whether they opened. Watch plays from the Guide. */
     fun openOptions(): Boolean {
         val s = _state.value
-        if (s.pill || s.switcher != null) return false
+        if (s.pill || s.switcher != null || s.checking) return false
         val ch = s.focusedRow?.channel ?: return false
         return live.editor.open(ch, inMine = s.category?.kind == CategoryKind.MINE, watch = ::play)
     }
@@ -381,6 +419,27 @@ class GuideController(
 
     /** A swipe across the timeline: the window an hour later or earlier. */
     fun pageTime(later: Boolean) = page(if (later) 1 else -1)
+
+    /** A tap, or TalkBack's activate, on the category pill: the category list opens. */
+    fun tapPill() {
+        val s = _state.value
+        if (s.category == null || s.checking) return
+        _state.value = s.copy(active = true, pill = true)
+        openSwitcher()
+    }
+
+    /** A tap on row [i] of the category list: that category is shown. */
+    fun chooseCategoryAt(i: Int) {
+        val sw = _state.value.switcher ?: return
+        sw.items.getOrNull(i)?.let(::choose)
+    }
+
+    /** The category list closed by a tap outside it, or TalkBack's dismiss. */
+    fun closeSwitcher() {
+        if (_state.value.switcher == null) return
+        switcherGen++
+        _state.value = _state.value.copy(switcher = null)
+    }
 
     // Moving
 
@@ -478,10 +537,20 @@ class GuideController(
         val s = _state.value
         val source = s.source ?: return
         val category = s.category ?: return
+        if (s.checking) return
         val index = s.rows.getOrNull(s.row - s.first)?.takeIf { it.channel.key == ch.key }?.let { s.row }
             ?: (s.rows.indexOfFirst { it?.channel?.key == ch.key }.takeIf { it >= 0 }?.plus(s.first)) ?: s.row
-        leave()
-        live.play(ch, Place(source, category, "", index, s.total), origin = PlayOrigin.GUIDE)
+        val place = Place(source, category, "", index, s.total)
+        // My channels' entries always play (plan Q6). A subscription's channel is checked first: Watch
+        // in options opened just before its category hid must not play it (F4).
+        if (ch.lineupId != null) { leave(); live.play(ch, place, origin = PlayOrigin.GUIDE); return }
+        val g = ++playGen
+        scope.launch {
+            val shown = runCatching { data.shown(ch) }.getOrDefault(false)
+            if (g != playGen || !shown) return@launch
+            leave()
+            live.play(ch, place, origin = PlayOrigin.GUIDE)
+        }
     }
 
     // Reading
@@ -505,6 +574,7 @@ class GuideController(
 
     /** Starts the list over (opened, or My channels changed), focus on [focus]. */
     private fun openList(focus: Int) {
+        if (_state.value.checking) return
         drop()
         listFocus = focus
         val s = _state.value
@@ -534,7 +604,7 @@ class GuideController(
     }
 
     /**
-     * Looks for [key] page by page (at most [LOCATE_PAGES]), skipping [read], and focuses it if the
+     * Looks for [key] page by page through the whole category, skipping [read], and focuses it if the
      * viewer is still on row [from], where the Guide opened.
      */
     private fun locate(key: String, read: Int, from: Int) {
@@ -544,7 +614,7 @@ class GuideController(
         val g = gen
         jobs += scope.launch {
             var p = 0
-            while (p * PAGE < _state.value.total && p < LOCATE_PAGES) {
+            while (p * PAGE < _state.value.total) {
                 if (p != read) {
                     val got = runCatching { data.channels(source, category, "", p * PAGE, PAGE) }.getOrNull() ?: return@launch
                     if (g != gen) return@launch
@@ -607,6 +677,7 @@ class GuideController(
 
     private fun loadPage(page: Int) {
         val s = _state.value
+        if (s.checking) return
         val source = s.source ?: return
         val category = s.category ?: return
         val g = gen
@@ -667,9 +738,7 @@ class GuideController(
         const val KEPT_CELLS = 4 * LOOKAHEAD + VISIBLE_ROWS
         const val TICK_MS = 60_000L
         /** Rows the category list draws, and pages by. */
-        const val SWITCHER_ROWS = 7
-        /** How far "Open in guide" looks for a channel a filtered list found: 2,000 channels. */
-        const val LOCATE_PAGES = 40
+        const val SWITCHER_ROWS = 6
         private val PAGE_DOWN_KEYS = setOf(RemoteKey.CHANNEL_DOWN, RemoteKey.PAGE_DOWN)
         private val PAGE_UP_KEYS = setOf(RemoteKey.CHANNEL_UP, RemoteKey.PAGE_UP)
         private val MOVES = setOf(RemoteKey.UP, RemoteKey.DOWN, RemoteKey.LEFT, RemoteKey.RIGHT) + PAGE_DOWN_KEYS + PAGE_UP_KEYS

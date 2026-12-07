@@ -75,14 +75,20 @@ private val MaxLift = 16.dp
  * direction); times and numbers stay left to right (handover section 6).
  */
 @Composable
-fun GuideView(state: GuideState, onCell: (row: Int, cell: Int) -> Unit = { _, _ -> }) {
+fun GuideView(
+    state: GuideState,
+    onCell: (row: Int, cell: Int) -> Unit = { _, _ -> },
+    onPill: () -> Unit = {},
+    onCategory: (Int) -> Unit = {},
+    onDismiss: () -> Unit = {},
+) {
     val empty = state.category != null && state.total == 0
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 val timeline = maxWidth - ChannelColumn
                 Column(Modifier.fillMaxSize()) {
-                    TimeRow(state, timeline)
+                    TimeRow(state, timeline, onPill)
                     if (empty) Empty(state) else Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (i in 0 until GuideController.VISIBLE_ROWS) {
                             val index = state.first + i
@@ -98,7 +104,7 @@ fun GuideView(state: GuideState, onCell: (row: Int, cell: Int) -> Unit = { _, _ 
             if (!empty) Detail(state)
             Hints(state)
         }
-        state.switcher?.let { SwitcherView(it) }
+        state.switcher?.let { SwitcherView(it, onCategory, onDismiss) }
     }
 }
 
@@ -121,17 +127,24 @@ private fun Empty(state: GuideState) {
 
 /** The list shown, as the pill and the category list name it. */
 @Composable
-private fun categoryName(c: LiveCategory?): String =
-    if (c == null || c.kind == CategoryKind.MINE) stringResource(R.string.my_channels) else c.name
+private fun categoryName(c: LiveCategory?): String = when {
+    c == null || c.kind == CategoryKind.MINE -> stringResource(R.string.my_channels)
+    // The subscription's channels with no category, as Live TV names them.
+    c.kind == CategoryKind.GROUP && c.id.isEmpty() -> stringResource(R.string.no_category)
+    else -> c.name
+}
 
 /**
  * The category list (Q2): a solid dialog (ADR-036) of My channels and each subscription's live
- * categories, the subscription's name beside each; seven rows, focus white and lifted.
+ * categories, the subscription's name beside each; six rows and its keys, focus white and lifted.
  */
 @Composable
-private fun SwitcherView(sw: GuideSwitcher) {
+private fun SwitcherView(sw: GuideSwitcher, onCategory: (Int) -> Unit, onDismiss: () -> Unit) {
     val title = stringResource(R.string.guide_categories)
-    Box(Modifier.fillMaxSize().background(TellyColors.Scrim), contentAlignment = Alignment.Center) {
+    Box(
+        Modifier.fillMaxSize().background(TellyColors.Scrim).semantics { onClick { onDismiss(); true } },
+        contentAlignment = Alignment.Center,
+    ) {
         Column(
             Modifier.width(520.dp).background(TellyColors.Dialog, RoundedCornerShape(TellyDimens.RadiusDialog))
                 .border(1.dp, TellyColors.Line, RoundedCornerShape(TellyDimens.RadiusDialog))
@@ -144,8 +157,13 @@ private fun SwitcherView(sw: GuideSwitcher) {
             val first = LiveController.window(sw.focus, 0, sw.items.size, rows)
             sw.items.drop(first).take(rows).forEachIndexed { i, item ->
                 val focused = first + i == sw.focus
-                TellySurface(focused, Modifier.fillMaxWidth().heightIn(min = 44.dp), shape = RoundedCornerShape(12.dp)) { ink ->
-                    Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val at = first + i
+                TellySurface(
+                    focused,
+                    Modifier.fillMaxWidth().heightIn(min = 44.dp).semantics { role = Role.Button; selected = focused; onClick { onCategory(at); true } },
+                    shape = RoundedCornerShape(12.dp),
+                ) { ink ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(categoryName(item.category), color = ink, fontSize = TellyType.Body, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                         if (item.source.kind == SourceKind.SUBSCRIPTION) {
                             Text(item.source.name, color = if (focused) TellyColors.TextOnFocusMuted else TellyColors.Muted, fontSize = captionSize(), maxLines = 1)
@@ -153,20 +171,30 @@ private fun SwitcherView(sw: GuideSwitcher) {
                     }
                 }
             }
+            // Its own keys, inside the dialog: the backdrop covers the Guide's hint bar.
+            Row(Modifier.align(Alignment.End).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                KeyHint(stringResource(R.string.hint_ok), stringResource(R.string.hint_choose))
+                KeyHint(stringResource(R.string.hint_back), stringResource(R.string.hint_close))
+            }
         }
     }
 }
 
 @Composable
-private fun TimeRow(state: GuideState, timeline: Dp) {
+private fun TimeRow(state: GuideState, timeline: Dp, onPill: () -> Unit) {
     val from = state.from
     val columns = (GuideGrid.LENGTH / GuideGrid.SLOT).toInt()
     Box(Modifier.fillMaxWidth().heightIn(min = 30.dp).padding(bottom = 6.dp)) {
         // The category pill (Q2) at the start of the time row: UP from the top row reaches it.
         Box(Modifier.width(ChannelColumn).padding(end = 12.dp)) {
-            TellySurface(state.active && state.pill && state.switcher == null) { ink ->
+            // Blank while a change to what may be shown is checked (F4): a category just hidden is not named.
+            val name = if (state.checking) "" else categoryName(state.category)
+            TellySurface(
+                state.active && state.pill && state.switcher == null,
+                Modifier.semantics { role = Role.Button; onClick { onPill(); true } },
+            ) { ink ->
                 Text(
-                    categoryName(state.category), color = ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    name, color = ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
                 )
             }

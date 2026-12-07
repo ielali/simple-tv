@@ -36,10 +36,12 @@ object GuidePlan {
      * The programme lists the Guide grid reads for a My channels entry, first with programmes wins,
      * following [nowNext]'s choice so the grid and the banner agree: the provider's short guide
      * ([short], its key) for a "provider" match; a hand-picked guide channel, else the short guide
-     * meanwhile; the matched guide channel; nothing when the guide is off or nothing matched.
+     * meanwhile; the matched guide channel; nothing when the guide is off or nothing matched. A
+     * "provider" match whose short guide has not come yet (or runs out within the window) also reads
+     * [fallback], the guide channel the XMLTV guides match it to, so its row is not left empty.
      */
-    fun gridKeys(how: String, key: String?, short: String?): List<String> = when (how) {
-        "provider" -> listOfNotNull(short)
+    fun gridKeys(how: String, key: String?, short: String?, fallback: String? = null): List<String> = when (how) {
+        "provider" -> listOfNotNull(short, fallback).distinct()
         "override" -> listOfNotNull(key, short)
         "off", "none" -> emptyList()
         else -> listOfNotNull(key)

@@ -81,6 +81,10 @@ class GuideMatchTest {
     fun `the grid reads the same list now and next comes from`() {
         assertEquals(listOf("short|c1|f"), GuidePlan.gridKeys("provider", null, "short|c1|f"))
         assertEquals(emptyList(), GuidePlan.gridKeys("provider", null, null))
+        // The XMLTV match comes after the short guide, and alone while the short guide has not come.
+        assertEquals(listOf("short|c1|f", "g|1"), GuidePlan.gridKeys("provider", null, "short|c1|f", fallback = "g|1"))
+        assertEquals(listOf("g|1"), GuidePlan.gridKeys("provider", null, null, fallback = "g|1"))
+        assertEquals(listOf("g|1"), GuidePlan.gridKeys("id", "g|1", null, fallback = "g|2"))
         // Matched by hand: that guide channel, else the provider's short guide meanwhile (plan Q3 of M2).
         assertEquals(listOf("g|1", "short|c1|f"), GuidePlan.gridKeys("override", "g|1", "short|c1|f"))
         assertEquals(listOf("g|1"), GuidePlan.gridKeys("id", "g|1", "short|c1|f"))

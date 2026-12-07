@@ -189,7 +189,9 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
                     // hidden category (F4). Focus returns to the result it was on if that one is still there.
                     if (ids.isNotEmpty()) search.refresh()
                     // The Guide's category may have lost a channel, or one moved into a hidden category.
-                    if (ids.isNotEmpty()) guide.visibilityChanged()
+                    // Live TV's checks also close the options or full screen of a channel now hidden,
+                    // opened from the Guide as from anywhere.
+                    if (ids.isNotEmpty()) { live.refreshCategories(); guide.visibilityChanged() }
                     // The film open, or being opened, may have left its subscription or moved into a hidden category.
                     if (details.target?.providerId in ids) details.recheck()
                     if (show.target?.providerId in ids) show.recheck()

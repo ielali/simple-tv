@@ -380,14 +380,20 @@ class GuideService(
             lineup[id]?.takeIf { it.type == SourceType.STREAM }?.let { ch ->
                 val m = match(ch)
                 val shortKey = shortKeyFor(ch)?.takeIf { short[ch.id]?.second?.isNotEmpty() == true }
-                GuidePlan.gridKeys(m.how, m.key, shortKey)
+                GuidePlan.gridKeys(m.how, m.key, shortKey, fallback = if (m.how == "provider") guideKey(ch) else null)
             }.orEmpty()
         }
         return rows.associate { row -> row.key to GuideRows.keys(row, lineupKeys, sc) }
     }
 
-    /** Whether a guide was kept for My channels only (too big to keep whole, ADR-038). */
-    fun limited(): Boolean = statuses.current().sources.values.any { it.limited }
+    /**
+     * Whether a guide subscription [providerId]'s channels read was kept for My channels only (too big
+     * to keep whole, ADR-038): its own guide or one of the free guides.
+     */
+    fun limited(providerId: String): Boolean {
+        val own = GuidePlan.providerSources(providerId)
+        return statuses.current().sources.any { (id, st) -> st.limited && (id in own || !GuidePlan.isProviderSource(id)) }
+    }
 
     /** How far ahead the guide reaches: a day after the latest guide read that worked (GuidePlan.window). */
     fun keptUntil(): Long =
