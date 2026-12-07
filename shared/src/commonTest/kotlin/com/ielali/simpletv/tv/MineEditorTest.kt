@@ -372,4 +372,44 @@ class MineEditorTest {
         assertNull(c.options())
         assertFalse(c.editor.isOpen)
     }
+
+    // Open in guide (M6 slice 4, Q7): offered only where the caller passes it, after Watch.
+
+    @Test fun `with a guide action each dialog offers Open in guide after Watch and keeps its focus`() = runTest {
+        val data = EditData()
+        val mine = data.mine()
+        val asked = mutableListOf<String>()
+        val ed = MineEditor(backgroundScope, data, mine = { mine }, watch = {}, changed = {})
+        val sub = LiveChannel("item:sub:4", "News 4", providerId = "sub", itemId = "4")
+
+        assertTrue(ed.open(mine[0], inMine = true, guide = { asked += it.key }))
+        assertEquals(listOf(ChannelOption.WATCH, ChannelOption.GUIDE, ChannelOption.MOVE, ChannelOption.REMOVE), ed.state.value.options!!.items)
+        assertEquals(ChannelOption.MOVE, ed.state.value.options!!.focused)
+
+        assertTrue(ed.open(mine[0], inMine = false, guide = { asked += it.key }))
+        assertEquals(listOf(ChannelOption.WATCH, ChannelOption.GUIDE, ChannelOption.REMOVE), ed.state.value.options!!.items)
+        assertEquals(ChannelOption.WATCH, ed.state.value.options!!.focused)
+
+        assertTrue(ed.open(sub, inMine = false, guide = { asked += it.key }))
+        assertEquals(listOf(ChannelOption.WATCH, ChannelOption.GUIDE, ChannelOption.ADD), ed.state.value.options!!.items)
+        assertEquals(ChannelOption.ADD, ed.state.value.options!!.focused)
+
+        ed.onKey(RemoteKey.UP, repeat = false)
+        ed.onKey(RemoteKey.OK, repeat = false)
+        assertEquals(listOf("item:sub:4"), asked)
+        assertNull(ed.state.value.options)
+    }
+
+    @Test fun `without a guide action the dialogs are as before`() = runTest {
+        val data = EditData()
+        val mine = data.mine()
+        val ed = MineEditor(backgroundScope, data, mine = { mine }, watch = {}, changed = {})
+        ed.open(mine[0], inMine = true)
+        assertEquals(listOf(ChannelOption.WATCH, ChannelOption.MOVE, ChannelOption.REMOVE), ed.state.value.options!!.items)
+        // A guide action from an earlier dialog is not carried over.
+        ed.open(mine[0], inMine = true, guide = {})
+        ed.close()
+        ed.open(mine[0], inMine = false)
+        assertFalse(ChannelOption.GUIDE in ed.state.value.options!!.items)
+    }
 }

@@ -248,4 +248,13 @@
     <string name="tracks_on">Any language</string>
     <string name="tracks_one_sound">The sound plays as it comes.</string>
     <string name="hint_details">Details</string>
+    <string name="guide_no_data">No guide data</string>
+    <string name="guide_now_pill">NOW</string>
+    <string name="guide_span">%1$s to %2$s · %3$s</string>
+    <string name="guide_cell_description">%1$s, %2$s to %3$s, %4$s</string>
+    <string name="hint_watch_channel">Watch channel</string>
+    <string name="hint_tabs">Tabs</string>
+    <string name="option_guide">Open in guide</string>
+    <string name="guide_limited">Your guide is kept for My channels only, so some channels here have no listings.</string>
+    <string name="guide_categories">Show in the guide</string>
 </resources>

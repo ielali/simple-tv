@@ -24,8 +24,35 @@ object GuidePlan {
      * Where a short guide comes from: the provider's address, account and stream. A cached one is
      * only shown for the same, so a subscription moved to another server never shows the old titles.
      */
-    fun shortFrom(url: String, username: String?, streamId: String): String =
-        "$url|${username.orEmpty()}|$streamId".hashCode().toUInt().toString(16)
+    fun shortFrom(url: String, username: String?, streamId: String): String {
+        // FNV-1a over 64 bits: String.hashCode's 32 bits let two accounts collide ("Aa" and "BB").
+        var h = 0xcbf29ce484222325uL
+        for (c in "$url|${username.orEmpty()}|$streamId") {
+            h = h xor c.code.toULong()
+            h *= 0x100000001b3uL
+        }
+        return h.toString(16)
+    }
+
+    /** The guide sources a subscription publishes itself: Xtream's xmltv.php, or an M3U header's guide. */
+    fun providerSources(providerId: String): List<String> = listOf("xt:$providerId", "m3u:$providerId")
+
+    fun isProviderSource(sourceId: String): Boolean = sourceId.startsWith("xt:") || sourceId.startsWith("m3u:")
+
+    /**
+     * The programme lists the Guide grid reads for a My channels entry, first with programmes wins,
+     * following [nowNext]'s choice so the grid and the banner agree: the provider's short guide
+     * ([short], its key) for a "provider" match; a hand-picked guide channel, else the short guide
+     * meanwhile; the matched guide channel; nothing when the guide is off or nothing matched. A
+     * "provider" match whose short guide has not come yet (or runs out within the window) also reads
+     * [fallback], the guide channel the XMLTV guides match it to, so its row is not left empty.
+     */
+    fun gridKeys(how: String, key: String?, short: String?, fallback: String? = null): List<String> = when (how) {
+        "provider" -> listOfNotNull(short, fallback).distinct()
+        "override" -> listOfNotNull(key, short)
+        "off", "none" -> emptyList()
+        else -> listOfNotNull(key)
+    }
 
     /**
      * Now and next for a lineup channel whose match is [how] ("provider", "override", "id", "name",

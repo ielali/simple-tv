@@ -82,6 +82,26 @@ abstract class GuideDao {
     open suspend fun programmesByChannel(prefix: String): Map<String, List<Programme>> =
         prefixRows(prefix).groupBy({ it.channel }, { it.toProgramme() })
 
+    /**
+     * The Guide grid's rows (M6): every programme of the guide channels [keys] that overlaps [from] to
+     * [to] (end exclusive), each channel's in start order with ties in the order written, as NowNext.of
+     * reads them. Channels with none are left out. Asked in batches below SQLite's variable limit, all
+     * in one read transaction so a guide swapped in meanwhile is seen whole or not at all. A staged
+     * key (a guide still being read, GuideImport) is never read, even asked for by name.
+     */
+    @Transaction
+    open suspend fun programmesIn(keys: Collection<String>, from: Long, to: Long): Map<String, List<Programme>> {
+        val out = LinkedHashMap<String, MutableList<Programme>>()
+        for (batch in keys.filterNot { it.startsWith(GuideImport.STAGE) }.distinct().chunked(MAX_KEYS)) {
+            for (row in windowRows(batch, from, to)) out.getOrPut(row.channel) { ArrayList() } += row.toProgramme()
+        }
+        return out
+    }
+
+    /** Uses the (channel, start) index: one range per key, bounded above by [to]. */
+    @Query("SELECT * FROM programme WHERE channel IN (:keys) AND start < :to AND stop > :from ORDER BY channel, start, seq")
+    protected abstract suspend fun windowRows(keys: List<String>, from: Long, to: Long): List<ProgrammeRow>
+
     @Query("SELECT * FROM programme WHERE channel = :channel ORDER BY start, seq")
     protected abstract suspend fun programmeRows(channel: String): List<ProgrammeRow>
 
@@ -123,4 +143,9 @@ abstract class GuideDao {
 
     @Query("DELETE FROM guide_channel WHERE source = :source")
     protected abstract suspend fun deleteChannels(source: String)
+
+    private companion object {
+        /** Below SQLite's oldest limit on bound variables (999), with room for the two times. */
+        const val MAX_KEYS = 500
+    }
 }

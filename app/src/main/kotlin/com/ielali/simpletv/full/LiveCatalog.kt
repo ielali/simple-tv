@@ -122,7 +122,7 @@ class LiveCatalog(
             key = lineupKey(ch.id), name = parts.name, chips = parts.chips, number = ch.number.takeIf { numbered },
             logo = ch.logoUrl?.takeIf { it.isNotBlank() } ?: logo(ch), lineupId = ch.id, providerId = ch.providerId,
             itemId = ch.sourceId, youtube = ch.type == SourceType.YOUTUBE,
-            queue = ch.playlist != null && ch.playsOnSimpleTv,
+            queue = ch.playlist != null && ch.playsOnSimpleTv, rawName = ch.name, epgId = ch.epgId,
         )
     }
 
@@ -131,6 +131,7 @@ class LiveCatalog(
         return LiveChannel(
             key = "item:$provider:${item.id}", name = parts.name, chips = parts.chips,
             logo = item.logo?.takeIf { it.isNotBlank() }, providerId = provider, itemId = item.id,
+            rawName = item.name, epgId = item.epgId,
         )
     }
 

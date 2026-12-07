@@ -171,8 +171,6 @@ Screens follow the design handover in `docs/design/full-mode-handover` (ADR-036)
 lists each screen's board, landing focus and component. The milestone that builds a screen settles
 the handover's open questions for it (section 8) and records them in ADR-036.
 
-23. **M6 Guide grid (#9).** Times across, channels down, opening on My channels with a category switcher;
-    OK on a programme on now tunes the channel.
 24. **M7 First run, typing on the TV, Settings (#10).** First run: language, a subscription, My channels
     (can be skipped), "Who is this TV for?" which sets the mode, then a PIN in either mode. The PIN is
     required from then on: "Remove the PIN" becomes "Change the PIN", and a TV updated without one
@@ -233,6 +231,11 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Later
 
+- "Open in guide" from Search: Search's live results have no Channel options, so the Guide opens only
+  from Live TV's (M6 Q7). Give live results the same options (Watch, Add, Open in guide) with MENU
+  or a long OK.
+- The Guide on the Kogan: its speed with a full provider guide, and the short-guide requests for
+  subscription rows on a real panel (M6 slice 5; checked on the emulator only).
 - Series in Continue watching: a series stays in the row while the episode it is on stopped part
   way, and leaves it when that episode is watched to its end, though the next one waits ("Play S2
   E4" on its screen). Keep it in the row with its next episode, which needs its episode list read
@@ -399,6 +402,14 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Done
 
+- M6 Guide grid (#9, ADR-020, ADR-036, ADR-038): the grid's model and programme reads per screen,
+  with a provider-scoped matching rule (#64); the Guide's controller, its keys and playback from it
+  (#65); the Guide tab on My channels: 2.5 hours across, five rows down, the gold now line, the
+  detail panel, OK to watch and a long OK for Channel options (#66); a category pill and list over
+  each subscription's live categories, "Open in guide" from Live TV's options, and nothing hidden
+  ever coming back when the page or the PIN hides it (#67); the provider's short guide for a
+  subscription's rows the XMLTV guides leave empty, shared with the lineup's sweep (#68). Checked
+  on a Google TV emulator (Android 14) in English and Arabic.
 - Switching TV inputs in Simple mode (Kogan, ADR-040): holding Settings or the remote's gear for 4 s
   opens Google TV's quick-settings panel, which the guard then leaves up for 2 minutes; a short press
   does nothing. Before, the guard covered the panel at once, and the Kogan has no Input button.

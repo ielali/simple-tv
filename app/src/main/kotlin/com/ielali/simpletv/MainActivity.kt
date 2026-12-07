@@ -56,6 +56,7 @@ import com.ielali.simpletv.tv.playKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import com.ielali.simpletv.tv.Tab
+import com.ielali.simpletv.full.GuideView
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import com.ielali.simpletv.full.ShellViewModel
@@ -148,6 +149,7 @@ class MainActivity : ComponentActivity() {
                 val unplayable by shellVm.unplayable.collectAsStateWithLifecycle()
                 val guideVersion by shellVm.guideVersion.collectAsStateWithLifecycle()
                 val player by shellVm.live.player.state.collectAsStateWithLifecycle()
+                val guideState by shellVm.guide.state.collectAsStateWithLifecycle()
                 val digits by shellVm.live.player.digits.collectAsStateWithLifecycle()
                 val editState by shellVm.live.editor.state.collectAsStateWithLifecycle()
                 val padState by shellVm.pad.state.collectAsStateWithLifecycle()
@@ -201,6 +203,12 @@ class MainActivity : ComponentActivity() {
                     search = { SearchView(searchState, active = shellState.focus == ShellFocus.CONTENT, taps = searchTaps) },
                     films = { Library(filmsState, filmTaps) },
                     series = { Library(seriesState, seriesTaps) },
+                    guide = {
+                        GuideView(
+                            guideState, onCell = shellVm.guide::chooseCell, onPill = shellVm.guide::tapPill,
+                            onCategory = shellVm.guide::chooseCategoryAt, onDismiss = shellVm.guide::closeSwitcher,
+                        )
+                    },
                     overlay = {
                         MineEditView(editState, choose = shellVm.live.editor::chooseAt)
                         padState?.let { PinPadView(it, address = { NetworkAddress.configUrl(app.page) }, press = shellVm.pad::press, back = shellVm.pad::back) }

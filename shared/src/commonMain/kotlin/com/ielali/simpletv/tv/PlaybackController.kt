@@ -45,6 +45,9 @@ data class Place(
  */
 enum class PlayerStage { LOADING, PLAYING, NO_SIGNAL, EMPTY, ELSEWHERE }
 
+/** The tab full screen was opened from, when it is not Live TV: BACK returns there (M6 Q8). */
+enum class PlayOrigin { GUIDE }
+
 data class Player(
     val channel: LiveChannel,
     val place: Place,
@@ -57,6 +60,11 @@ data class Player(
     val paused: Boolean = false,
     /** [PlayerStage.EMPTY] while the channel's films are still being checked (ratings, years). */
     val checking: Boolean = false,
+    /**
+     * Opened from the Guide: up and down keep to the Guide's list and BACK returns there. A number
+     * tuned meanwhile plays from My channels with no origin: BACK then goes to Live TV (Q8).
+     */
+    val origin: PlayOrigin? = null,
 )
 
 /** [closed]: BACK left full screen; Live TV returns to this channel's row. */
@@ -112,10 +120,10 @@ class PlaybackController(
         scope.launch { tuner.tuneRequests.collect(::tuneNumber) }
     }
 
-    /** Plays [ch] full screen; [place] is the list it was chosen from. */
-    fun open(ch: LiveChannel, place: Place) {
+    /** Plays [ch] full screen; [place] is the list it was chosen from, [origin] the tab it was chosen on. */
+    fun open(ch: LiveChannel, place: Place, origin: PlayOrigin? = null) {
         stepJob?.cancel(); target = null
-        show(ch, place)
+        show(ch, place, origin)
     }
 
     fun close() {
@@ -176,8 +184,10 @@ class PlaybackController(
                 pending -> { tuner.onCancel(); HANDLED }
                 else -> { close(); PlayerResult(true, closed = p) }
             }
+            // MENU drops a number being typed, as on Live TV's screens (M6 slice 2 review).
+            RemoteKey.MENU -> { if (pending && !repeat) tuner.onCancel(); HANDLED }
             // Kept for the channel list over the video and Options (boards Mini-list, Options), later.
-            RemoteKey.LEFT, RemoteKey.RIGHT, RemoteKey.MENU, RemoteKey.SETTINGS -> HANDLED
+            RemoteKey.LEFT, RemoteKey.RIGHT, RemoteKey.SETTINGS -> HANDLED
             else -> NOT_HANDLED
         }
     }
@@ -255,18 +265,18 @@ class PlaybackController(
         if (blocked?.first == key) blocked = null
     }
 
-    private fun show(ch: LiveChannel, place: Place) {
+    private fun show(ch: LiveChannel, place: Place, origin: PlayOrigin?) {
         bannerJob?.cancel(); stageJob?.cancel()
         target = null
         blocked?.takeIf { it.first == ch.key }?.let { (_, elsewhere) ->
-            _state.value = Player(ch, place, if (elsewhere) PlayerStage.ELSEWHERE else PlayerStage.NO_SIGNAL)
+            _state.value = Player(ch, place, if (elsewhere) PlayerStage.ELSEWHERE else PlayerStage.NO_SIGNAL, origin = origin)
             return
         }
         val (id, st) = stream
         // Already on screen in the window: no Loading card for it; already failing: No signal at once.
         val playing = ch.matches(id) && (st == PlaybackState.PLAYING || st == PlaybackState.REBUFFERING)
         val failing = ch.matches(id) && st == PlaybackState.ERROR
-        _state.value = Player(ch, place, if (playing) PlayerStage.PLAYING else if (failing) PlayerStage.NO_SIGNAL else PlayerStage.LOADING)
+        _state.value = Player(ch, place, if (playing) PlayerStage.PLAYING else if (failing) PlayerStage.NO_SIGNAL else PlayerStage.LOADING, origin = origin)
         if (playing) showBanner() else if (!failing) waitForPicture(ch)
     }
 
@@ -307,7 +317,7 @@ class PlaybackController(
             val ch = if (place.mine && place.filter.isEmpty()) mine().getOrNull(index)
             else runCatching { data.channels(place.source, place.category, place.filter, index, 1) }.getOrNull()?.items?.firstOrNull()
             if (target != index) return@launch
-            if (ch != null) show(ch, place) else target = null
+            if (ch != null) show(ch, place, _state.value?.origin) else target = null
         }
     }
 
@@ -315,7 +325,7 @@ class PlaybackController(
         val list = mine()
         val ch = resolve(number, list) ?: return
         stepJob?.cancel(); target = null
-        show(ch, Place.mine(list.indexOf(ch), list.size))
+        show(ch, Place.mine(list.indexOf(ch), list.size), origin = null)
     }
 
     companion object {

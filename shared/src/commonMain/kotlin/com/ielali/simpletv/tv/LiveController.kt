@@ -50,6 +50,10 @@ data class LiveChannel(
     val youtube: Boolean = false,
     /** A film or series channel of My channels: full screen, Right, Left and OK move within it (ADR-019, M5 Q9). */
     val queue: Boolean = false,
+    /** The name as the provider sends it, prefixes and all: the Guide matches this, not [name] (M6). */
+    val rawName: String? = null,
+    /** The provider's guide id (`epg_channel_id` / `tvg-id`), for the Guide (M6). */
+    val epgId: String? = null,
 )
 
 /** One page of a category: the [total] it comes from and the items from [offset]. */
@@ -370,6 +374,8 @@ class LiveController(
         }
         // Number keys tune My channels from every Live TV screen (F3); OK tunes them at once, BACK drops them.
         key.digit?.let { if (!repeat) player.digit(it); return HANDLED }
+        // MENU drops them and still does what it does there (ADR-036 M4: a number typed just before MENU is dropped).
+        if (player.digits.value.isNotEmpty() && key == RemoteKey.MENU && !repeat) player.cancelDigits()
         if (player.digits.value.isNotEmpty() && (key == RemoteKey.OK || key == RemoteKey.BACK || key == RemoteKey.ESCAPE)) {
             if (!repeat) { if (key == RemoteKey.OK) player.confirmDigits() else player.cancelDigits() }
             return HANDLED
@@ -449,9 +455,27 @@ class LiveController(
         else -> NOT_HANDLED
     }
 
+    /**
+     * "Open in guide" in Live TV's channel options (M6, Q7): set by the shell when Full mode has the
+     * Guide. It gets the channel and the list it was chosen in.
+     */
+    var openInGuide: ((LiveChannel, Place) -> Unit)? = null
+
     /** A channel's options; a number typed just before is dropped, so it cannot tune under them. */
     private fun openOptions(ch: LiveChannel, inMine: Boolean) {
-        if (editor.open(ch, inMine)) player.cancelDigits()
+        val guide = openInGuide?.let { open -> { c: LiveChannel -> open(c, placeOf(c)) } }
+        if (editor.open(ch, inMine, guide = guide)) player.cancelDigits()
+    }
+
+    /** The list [ch] is chosen in: the open category of Categories, else My channels. */
+    private fun placeOf(ch: LiveChannel): Place {
+        val s = _state.value
+        val b = s.browse
+        return if (s.screen == LiveScreen.CATEGORIES && b != null && b.open != null) {
+            Place(b.source, b.open!!, b.filter, b.channel, b.total)
+        } else {
+            Place.mine(s.mine.indexOfFirst { it.key == ch.key }.coerceAtLeast(0), s.mine.size)
+        }
     }
 
     /**
@@ -514,16 +538,16 @@ class LiveController(
         }
     }
 
-    /** Plays [ch] full screen; up and down then move through the list it was chosen from. */
     /**
-     * Plays [ch] full screen from another tab (Search): [place] is the list up and down move through.
-     * Live TV's screens stay as they were; BACK there is the other tab's to handle.
+     * Plays [ch] full screen from another tab (Search, the Guide): [place] is the list up and down move
+     * through, [origin] the tab BACK returns to. Live TV's screens stay as they were; BACK there is the
+     * other tab's to handle.
      */
-    fun play(ch: LiveChannel, place: Place) {
+    fun play(ch: LiveChannel, place: Place, origin: PlayOrigin? = null) {
         previewJob?.cancel()
         beforeReveal = null
         _state.update { it.copy(playing = ch) }
-        player.open(ch, place)
+        player.open(ch, place, origin)
     }
 
     private fun watch(ch: LiveChannel) {
@@ -531,13 +555,9 @@ class LiveController(
         beforeReveal = null
         val s = _state.value
         val b = s.browse
-        val place = if (s.screen == LiveScreen.CATEGORIES && b != null && b.open != null) {
-            // Leaving Categories this way keeps its place too, as BACK does.
-            remembered[b.source.id] = b.open!!.id to b.channel
-            Place(b.source, b.open!!, b.filter, b.channel, b.total)
-        } else {
-            Place.mine(s.mine.indexOfFirst { it.key == ch.key }.coerceAtLeast(0), s.mine.size)
-        }
+        // Leaving Categories this way keeps its place too, as BACK does.
+        if (s.screen == LiveScreen.CATEGORIES && b != null && b.open != null) remembered[b.source.id] = b.open!!.id to b.channel
+        val place = placeOf(ch)
         dropList()
         _state.value = s.copy(active = true, playing = ch)
         player.open(ch, place)
