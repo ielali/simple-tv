@@ -23,14 +23,12 @@ import com.ielali.simpletv.tv.SearchController
 import com.ielali.simpletv.tv.SeriesController
 import com.ielali.simpletv.tv.SettingsController
 import com.ielali.simpletv.tv.ShellController
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * Keeps Full mode's shell (the open tab, focus, the TV mode dialog) and Live TV across a language
@@ -70,13 +68,10 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope,
         language = { tv.settings.current().language },
         // The screen is built again in the new language, as after the page changes it.
-        setLanguage = { tag -> viewModelScope.launch { tv.settings.update { it.copy(language = TvLanguage.normalise(tag)) } } },
+        // A write that fails (a full disk) leaves the language as it was; the app stays up.
+        setLanguage = { tag -> viewModelScope.launch { runCatching { tv.settings.update { it.copy(language = TvLanguage.normalise(tag)) } } } },
         pageOn = { ModeRules.pageRuns(tv.settings.current()) },
-        setPage = { on ->
-            tv.savePageServer(on).also { refused ->
-                if (refused == null && !on) withContext(Dispatchers.IO) { tv.stopPageServer() }
-            }
-        },
+        setPage = tv::setPageFromTv,
     )
     /** Search (M4): every subscription's names, hidden categories left out unless shown. */
     val search = SearchController(viewModelScope, catalog)

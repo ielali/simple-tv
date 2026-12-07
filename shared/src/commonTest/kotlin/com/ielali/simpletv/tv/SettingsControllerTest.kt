@@ -186,4 +186,15 @@ class SettingsControllerTest {
         assertEquals("ar", r.language)
         assertFalse(r.c.tap(SettingsItem.ABOUT, 0).handled)
     }
+
+    @Test fun `a write that fails says so and the TV stays up`() = runTest {
+        val c = SettingsController(
+            backgroundScope, language = { "" }, setLanguage = {}, pageOn = { false },
+            setPage = { throw IllegalStateException("disk full") },
+        )
+        c.page()
+        runCurrent()
+        assertEquals(PageRefusal.FAILED, c.state.value.refused)
+        assertFalse(c.state.value.busy)
+    }
 }

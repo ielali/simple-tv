@@ -334,4 +334,16 @@
     <string name="pin_changed_title">تغيّر رمز PIN</string>
     <string name="pin_changed_body">استخدم الرمز الجديد على هذا التلفاز وفي صفحة الإعداد.</string>
     <string name="pin_change_none_body">اختر رمز PIN من صفحة الويب أولًا.</string>
+    <string name="settings_phone_off">صفحة الإعداد متوقفة. شغّلها من «صفحة الإعداد».</string>
+    <string name="settings_no_network">غير متصل بشبكة</string>
+    <string name="settings_page_failed">تعذّر تغيير صفحة الإعداد. حاول مرة أخرى.</string>
+    <string name="pin_note_failed">تعذّر حفظ رمز PIN. حاول مرة أخرى.</string>
+    <plurals name="settings_more">
+        <item quantity="zero">لا مزيد</item>
+        <item quantity="one">اشتراك آخر في صفحة الإعداد</item>
+        <item quantity="two">اشتراكان آخران في صفحة الإعداد</item>
+        <item quantity="few">%1$d اشتراكات أخرى في صفحة الإعداد</item>
+        <item quantity="many">%1$d اشتراكًا آخر في صفحة الإعداد</item>
+        <item quantity="other">%1$d اشتراك آخر في صفحة الإعداد</item>
+    </plurals>
 </resources>

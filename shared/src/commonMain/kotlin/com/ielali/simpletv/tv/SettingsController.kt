@@ -2,6 +2,7 @@ package com.ielali.simpletv.tv
 
 import com.ielali.simpletv.data.PageRefusal
 import com.ielali.simpletv.data.TvLanguage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -86,7 +87,16 @@ class SettingsController(
     private fun save(on: Boolean) {
         _state.value = _state.value.copy(confirmOff = false, busy = true, refused = null)
         scope.launch {
-            val why = try { setPage(on) } finally { _state.value = _state.value.copy(busy = false) }
+            val why = try {
+                setPage(on)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A write that failed (a full disk): the TV stays up and says so.
+                PageRefusal.FAILED
+            } finally {
+                _state.value = _state.value.copy(busy = false)
+            }
             _state.value = _state.value.copy(refused = why)
         }
     }

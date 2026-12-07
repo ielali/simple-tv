@@ -133,4 +133,40 @@ class ShellSettingsTest {
         r.shell.openSettingsItem(SettingsItem.PIN)
         assertTrue(r.pad.isOpen)
     }
+
+    @Test fun `BACK to the tab row drops the confirmation and its message`() = runTest {
+        val r = rig()
+        r.to(SettingsItem.SETUP_PAGE)
+        r.shell.press(RemoteKey.OK)
+        assertTrue(r.settings.state.value.confirmOff)
+        // BACK from the confirmation keeps the page on; BACK again leaves for the tab row.
+        r.shell.press(RemoteKey.BACK)
+        assertFalse(r.settings.isOpen)
+        r.settings.enter(SettingsItem.LANGUAGE)
+        r.shell.press(RemoteKey.BACK, RemoteKey.BACK)
+        assertEquals(ShellFocus.TABS, r.shell.state.value.focus)
+        assertFalse(r.settings.isOpen)
+    }
+
+    @Test fun `Settings opens again on its first section with nothing left open`() = runTest {
+        val r = rig()
+        r.to(SettingsItem.SETUP_PAGE)
+        r.shell.press(RemoteKey.OK)
+        r.shell.selectTab(Tab.LIVE)
+        assertFalse(r.settings.isOpen)
+        r.shell.selectTab(Tab.SETTINGS)
+        assertEquals(SettingsItem.SUBSCRIPTIONS, r.shell.state.value.settingsItem)
+        r.shell.press(RemoteKey.DOWN)
+        assertEquals(SettingsItem.SUBSCRIPTIONS, r.shell.state.value.settingsItem)
+        assertFalse(r.settings.isOpen)
+    }
+
+    @Test fun `a held key in a list is the list's on every repeat`() = runTest {
+        val r = rig()
+        r.to(SettingsItem.LANGUAGE)
+        r.shell.press(RemoteKey.RIGHT)
+        assertTrue(r.shell.onKey(RemoteKey.MENU, rtl = false).handled)
+        assertTrue(r.shell.onKey(RemoteKey.MENU, rtl = false, repeat = true).handled)
+        assertTrue(r.shell.onKey(RemoteKey.CHANNEL_UP, rtl = false, repeat = true).handled)
+    }
 }

@@ -1,6 +1,7 @@
 package com.ielali.simpletv.full
 
-import android.text.format.DateUtils
+import android.icu.text.RelativeDateTimeFormatter
+import android.icu.util.ULocale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -21,7 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -63,6 +64,8 @@ data class SettingsInfo(
     val pageOn: Boolean = true,
     val address: String = "",
     val pageUrl: String? = null,
+    /** The TV has a network address; without one there is no address or QR code to give. */
+    val online: Boolean = true,
     val version: String = "",
     val hiddenShown: Boolean = false,
 )
@@ -134,62 +137,94 @@ fun SettingsView(state: ShellState, items: List<SettingsItem>, panel: SettingsSt
                 }
                 SettingsItem.ABOUT -> {
                     Fact(stringResource(R.string.settings_about_version), info.version)
-                    Fact(stringResource(R.string.settings_about_address), info.address)
+                    Fact(stringResource(R.string.settings_about_address), pageAddress(info))
                 }
             }
         }
     }
 }
 
-/** The subscriptions, Add subscription (dashed, as the board's) and "Set up from your phone". */
+/**
+ * The subscriptions, Add subscription (outlined, as the board's) and "Set up from your phone" beside
+ * them, so the QR code stays on screen whatever the list holds. More than [MAX_ROWS] subscriptions:
+ * the rest are counted, and listed on the page.
+ */
 @Composable
 private fun Subscriptions(info: SettingsInfo, addFocused: Boolean, taps: SettingsTaps) {
-    val context = LocalContext.current
-    if (info.subscriptions.isEmpty()) Text(stringResource(R.string.settings_no_subscriptions), color = TellyColors.Muted, fontSize = 18.sp)
-    for (sub in info.subscriptions.take(MAX_ROWS)) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 68.dp).background(TellyColors.Card, RoundedCornerShape(TellyDimens.RadiusCard)).padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+    val locale = LocalConfiguration.current.locales[0]
+    val now = System.currentTimeMillis()
+    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (info.subscriptions.isEmpty()) Text(stringResource(R.string.settings_no_subscriptions), color = TellyColors.Muted, fontSize = 18.sp)
+            for (sub in info.subscriptions.take(MAX_ROWS)) {
+                Column(
+                    Modifier.fillMaxWidth().heightIn(min = 56.dp).background(TellyColors.Card, RoundedCornerShape(TellyDimens.RadiusCard))
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                ) {
+                    Text(sub.name, color = TellyColors.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val updated = if (sub.updatedAt > 0) stringResource(R.string.settings_updated, ago(sub.updatedAt, now, locale))
+                    else stringResource(R.string.settings_not_downloaded)
+                    val count = sub.channels?.let { pluralStringResource(R.plurals.live_channels, it, it) }
+                    Text(listOfNotNull(count, updated).joinToString(" · "), color = TellyColors.Muted, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            val more = info.subscriptions.size - MAX_ROWS
+            if (more > 0) Text(pluralStringResource(R.plurals.settings_more, more, more), color = TellyColors.Muted, fontSize = 18.sp)
+            val shape = RoundedCornerShape(TellyDimens.RadiusCard)
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 52.dp).scale(if (addFocused) TellyDimens.FocusScale else 1f)
+                    .background(if (addFocused) TellyColors.Text else Color.Transparent, shape)
+                    .border(2.dp, if (addFocused) TellyColors.Text else TellyColors.LineDashed, shape)
+                    .semantics { role = Role.Button; onClick { taps.list(SettingsItem.SUBSCRIPTIONS, 0); true } }
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                val ink = if (addFocused) TellyColors.TextOnFocus else TellyColors.Text
+                Icon(Icons.Filled.Add, contentDescription = null, tint = ink, modifier = Modifier.size(24.dp))
+                Text(stringResource(R.string.form_add_subscription), color = ink, fontSize = TellyType.Body, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        Column(
+            Modifier.width(240.dp).background(TellyColors.Dialog, RoundedCornerShape(TellyDimens.RadiusCard))
+                .border(1.dp, TellyColors.Line, RoundedCornerShape(TellyDimens.RadiusCard)).padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Column {
-                Text(sub.name, color = TellyColors.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val updated = if (sub.updatedAt > 0) {
-                    stringResource(
-                        R.string.settings_updated,
-                        DateUtils.getRelativeDateTimeString(context, sub.updatedAt, DateUtils.DAY_IN_MILLIS, DateUtils.WEEK_IN_MILLIS, 0).toString(),
-                    )
-                } else stringResource(R.string.settings_not_downloaded)
-                val count = sub.channels?.let { pluralStringResource(R.plurals.live_channels, it, it) }
-                Text(listOfNotNull(count, updated).joinToString(" · "), color = TellyColors.Muted, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(stringResource(R.string.settings_phone_title), color = TellyColors.Text, fontSize = TellyType.Body, fontWeight = FontWeight.SemiBold)
+            val off = pageOffNote(info)
+            if (off != null) Text(stringResource(off), color = TellyColors.Muted, fontSize = 18.sp)
+            else {
+                info.pageUrl?.let { QrCodeView(text = it, size = 112.dp) }
+                Text(stringResource(R.string.settings_phone_body), color = TellyColors.Muted, fontSize = 18.sp)
+                Text(info.address, color = TellyColors.Sky, fontSize = 20.sp, fontWeight = FontWeight.Bold, style = TextStyle(textDirection = TextDirection.Ltr))
             }
         }
     }
-    val shape = RoundedCornerShape(TellyDimens.RadiusCard)
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).scale(if (addFocused) TellyDimens.FocusScale else 1f)
-            .background(if (addFocused) TellyColors.Text else Color.Transparent, shape)
-            .border(2.dp, if (addFocused) TellyColors.Text else TellyColors.LineDashed, shape)
-            .semantics { role = Role.Button; onClick { taps.list(SettingsItem.SUBSCRIPTIONS, 0); true } }
-            .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        val ink = if (addFocused) TellyColors.TextOnFocus else TellyColors.Text
-        Icon(Icons.Filled.Add, contentDescription = null, tint = ink, modifier = Modifier.size(24.dp))
-        Text(stringResource(R.string.form_add_subscription), color = ink, fontSize = TellyType.Body, fontWeight = FontWeight.SemiBold)
-    }
-    Row(
-        Modifier.fillMaxWidth().background(TellyColors.Dialog, RoundedCornerShape(TellyDimens.RadiusCard))
-            .border(1.dp, TellyColors.Line, RoundedCornerShape(TellyDimens.RadiusCard)).padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(stringResource(R.string.settings_phone_title), color = TellyColors.Text, fontSize = TellyType.Body, fontWeight = FontWeight.SemiBold)
-            if (info.pageOn) {
-                Text(stringResource(R.string.settings_phone_body), color = TellyColors.Muted, fontSize = 18.sp)
-                Text(info.address, color = TellyColors.Sky, fontSize = 24.sp, fontWeight = FontWeight.Bold, style = TextStyle(textDirection = TextDirection.Ltr))
-            } else Text(stringResource(R.string.form_page_off), color = TellyColors.Muted, fontSize = 18.sp)
-        }
-        info.pageUrl?.let { QrCodeView(text = it, size = 96.dp) }
+}
+
+/** Why there is no address to give: the TV has no network, or the page is off. Null when there is one. */
+private fun pageOffNote(info: SettingsInfo): Int? = when {
+    !info.online -> R.string.form_offline
+    !info.pageOn -> R.string.settings_phone_off
+    else -> null
+}
+
+/** The page's address, or why there is none. */
+@Composable
+private fun pageAddress(info: SettingsInfo): String = when {
+    !info.online -> stringResource(R.string.settings_no_network)
+    !info.pageOn -> stringResource(R.string.settings_page_off)
+    else -> info.address
+}
+
+/** How long ago [at] was, in the TV's language (the process's default may be the system's, A3). */
+private fun ago(at: Long, now: Long, locale: java.util.Locale): String {
+    val f = RelativeDateTimeFormatter.getInstance(ULocale.forLocale(locale))
+    val minutes = (now - at).coerceAtLeast(0) / 60_000
+    return when {
+        minutes < 1 -> f.format(RelativeDateTimeFormatter.Direction.PLAIN, RelativeDateTimeFormatter.AbsoluteUnit.NOW)
+        minutes < 60 -> f.format(minutes.toDouble(), RelativeDateTimeFormatter.Direction.LAST, RelativeDateTimeFormatter.RelativeUnit.MINUTES)
+        minutes < 60 * 24 -> f.format((minutes / 60).toDouble(), RelativeDateTimeFormatter.Direction.LAST, RelativeDateTimeFormatter.RelativeUnit.HOURS)
+        else -> f.format((minutes / (60 * 24)).toDouble(), RelativeDateTimeFormatter.Direction.LAST, RelativeDateTimeFormatter.RelativeUnit.DAYS)
     }
 }
 
@@ -224,15 +259,23 @@ private fun SetupPage(info: SettingsInfo, panel: SettingsState, taps: SettingsTa
         )
         if (!panel.busy) KeyHint(stringResource(R.string.hint_ok), stringResource(if (info.pageOn) R.string.settings_page_turn_off else R.string.settings_page_turn_on))
     }
-    if (info.pageOn) Fact(stringResource(R.string.settings_about_address), info.address)
-    Note(if (info.pageOn) R.string.settings_page_desc_on else R.string.settings_page_desc_off)
     panel.refused?.let {
         Text(
-            stringResource(if (it == PageRefusal.RESTORING) R.string.settings_page_restoring else R.string.settings_page_simple),
+            stringResource(
+                when (it) {
+                    PageRefusal.RESTORING -> R.string.settings_page_restoring
+                    PageRefusal.SIMPLE -> R.string.settings_page_simple
+                    PageRefusal.FAILED -> R.string.settings_page_failed
+                },
+            ),
             color = TellyColors.Alert, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
         )
     }
-    if (panel.confirmOff) {
+    // The confirmation takes the address's and the note's place, so its buttons stay on screen.
+    if (!panel.confirmOff) {
+        if (info.pageOn) Fact(stringResource(R.string.settings_about_address), pageAddress(info))
+        Note(if (info.pageOn) R.string.settings_page_desc_on else R.string.settings_page_desc_off)
+    } else {
         Column(
             Modifier.fillMaxWidth().background(TellyColors.Dialog, RoundedCornerShape(TellyDimens.RadiusDialog))
                 .border(1.dp, TellyColors.Line, RoundedCornerShape(TellyDimens.RadiusDialog)).padding(20.dp),

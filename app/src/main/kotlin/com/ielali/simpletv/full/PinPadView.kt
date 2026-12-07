@@ -65,13 +65,13 @@ import kotlinx.coroutines.delay
  * [press] is a tap on a key, [back] a tap on a panel's BACK.
  */
 @Composable
-fun PinPadView(state: PinPadState, address: () -> String, press: (Int) -> Unit, back: () -> Unit) {
+fun PinPadView(state: PinPadState, address: () -> String, press: (Int) -> Unit, back: () -> Unit, offNote: Int? = null) {
     Box(Modifier.fillMaxSize().background(TellyColors.Scrim), contentAlignment = Alignment.Center) {
         when (state.panel) {
             PadPanel.PAD -> Pad(state, press)
-            PadPanel.FORGOT -> AddressPanel(R.string.pin_forgot_title, R.string.pin_forgot_body, address, back)
+            PadPanel.FORGOT -> AddressPanel(R.string.pin_forgot_title, R.string.pin_forgot_body, address, back, offNote)
             PadPanel.NO_PIN -> AddressPanel(
-                R.string.pin_none_title, if (state.step == PinStep.UNLOCK) R.string.pin_none_body else R.string.pin_change_none_body, address, back,
+                R.string.pin_none_title, if (state.step == PinStep.UNLOCK) R.string.pin_none_body else R.string.pin_change_none_body, address, back, offNote,
             )
             PadPanel.CHANGED -> Changed(back)
         }
@@ -104,6 +104,7 @@ private fun Pad(state: PinPadState, press: (Int) -> Unit) {
                 state.note == PinNote.TOO_SHORT -> stringResource(R.string.pin_note_too_short)
                 state.note == PinNote.MISMATCH -> stringResource(R.string.pin_note_mismatch)
                 state.note == PinNote.RESTORING -> stringResource(R.string.pin_note_restoring)
+                state.note == PinNote.FAILED -> stringResource(R.string.pin_note_failed)
                 else -> stringResource(
                     when (state.step) {
                         PinStep.UNLOCK -> R.string.pin_body
@@ -172,9 +173,12 @@ private fun PadKey(key: String, focused: Boolean, primary: Boolean, modifier: Mo
     }
 }
 
-/** Forgot PIN? and no PIN yet: the page's address and QR code, and what to do there. OK or BACK goes back. */
+/**
+ * Forgot PIN? and no PIN yet: the page's address and QR code, and what to do there. OK or BACK goes
+ * back. With [offNote] (no network, or the page off, Q6) that note stands in for the address and code.
+ */
 @Composable
-private fun AddressPanel(title: Int, body: Int, addressOf: () -> String, back: () -> Unit) {
+private fun AddressPanel(title: Int, body: Int, addressOf: () -> String, back: () -> Unit, offNote: Int?) {
     val t = stringResource(title)
     val address = remember { addressOf() }
     Row(
@@ -186,7 +190,8 @@ private fun AddressPanel(title: Int, body: Int, addressOf: () -> String, back: (
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(t, color = TellyColors.Text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
             Text(stringResource(body), color = TellyColors.Muted, fontSize = 20.sp)
-            Text(address, color = TellyColors.Sky, fontSize = 24.sp, fontWeight = FontWeight.Bold, style = TextStyle(textDirection = TextDirection.Ltr))
+            if (offNote != null) Text(stringResource(offNote), color = TellyColors.Alert, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            else Text(address, color = TellyColors.Sky, fontSize = 24.sp, fontWeight = FontWeight.Bold, style = TextStyle(textDirection = TextDirection.Ltr))
             Text(
                 stringResource(R.string.pin_never_shown), color = TellyColors.Muted,
                 fontSize = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 18.sp else 16.sp,
@@ -195,7 +200,7 @@ private fun AddressPanel(title: Int, body: Int, addressOf: () -> String, back: (
                 KeyHint(stringResource(R.string.hint_back), stringResource(R.string.hint_close))
             }
         }
-        QrCodeView(text = address, size = 220.dp)
+        if (offNote == null) QrCodeView(text = address, size = 220.dp)
     }
 }
 

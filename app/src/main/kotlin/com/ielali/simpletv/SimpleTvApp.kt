@@ -217,10 +217,11 @@ class SimpleTvApp : Application() {
      * Simple mode needs it, or a restore waits (its progress and Cancel are on the page). Under the
      * same lock as [ensurePageServer], so a switch to Simple mid-stop always ends with the page on.
      */
-    fun stopPageServer() = synchronized(pageLock) {
-        if (com.ielali.simpletv.data.ModeRules.pageRuns(settings.current()) || restoreJournal.pending()) return@synchronized
+    fun stopPageServer(): Boolean = synchronized(pageLock) {
+        if (com.ielali.simpletv.data.ModeRules.pageRuns(settings.current()) || restoreJournal.pending()) return@synchronized false
         localName.paused = true
         runCatching { configServer?.stop() }
+        true
     }
 
     private val pageLock = Any()
@@ -287,8 +288,25 @@ class SimpleTvApp : Application() {
             if (refused != null) s else s.copy(pageServer = on)
         }
         if (refused != null) return refused
-        if (on) ensurePageServer()
+        // A page that would not start (its port taken) is not said to be on: Full mode's switch goes back off.
+        if (on && !ensurePageServer()) {
+            settings.update { s -> if (s.mode == com.ielali.simpletv.data.TvMode.FULL) s.copy(pageServer = false) else s }
+            return com.ielali.simpletv.data.PageRefusal.FAILED
+        }
         return null
+    }
+
+    /**
+     * Settings' switch for the setup page (M7 slice 4), off the main thread: saved, then started or
+     * stopped. A restore staged between the save and the stop keeps the page on (its progress and
+     * Cancel are there), and the switch goes back on to say so.
+     */
+    suspend fun setPageFromTv(on: Boolean): com.ielali.simpletv.data.PageRefusal? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val refused = savePageServer(on)
+        if (refused != null || on) return@withContext refused
+        if (stopPageServer() || !restoreJournal.pending()) return@withContext null
+        settings.update { it.copy(pageServer = true) }
+        com.ielali.simpletv.data.PageRefusal.RESTORING
     }
 
     override fun onCreate() {

@@ -324,7 +324,7 @@ class ShellController(
                 _state.value = if (i > 0) s.copy(settingsItem = settingsItems[i - 1]) else s.copy(focus = ShellFocus.TABS)
                 HANDLED
             }
-            RemoteKey.BACK, RemoteKey.ESCAPE -> { _state.value = s.copy(focus = ShellFocus.TABS); HANDLED }
+            RemoteKey.BACK, RemoteKey.ESCAPE -> { settings?.close(); _state.value = s.copy(focus = ShellFocus.TABS); HANDLED }
             RemoteKey.DOWN -> { settings?.close(); _state.value = s.copy(settingsItem = settingsItems[(i + 1).coerceAtMost(settingsItems.lastIndex)]); HANDLED }
             RemoteKey.OK -> { if (s.tab == Tab.SETTINGS) openItem(s.settingsItem, s); HANDLED }
             // Toward the end side: into the section's list, where it has one.
@@ -450,7 +450,9 @@ class ShellController(
 
     /** Whether [key] is one the shell would take, without acting on it (for a held key's repeats). */
     private fun onKeyDryRun(key: RemoteKey, s: ShellState): Boolean =
-        s.modeDialog != null || key in setOf(RemoteKey.OK, RemoteKey.BACK, RemoteKey.ESCAPE)
+        s.modeDialog != null || key in setOf(RemoteKey.OK, RemoteKey.BACK, RemoteKey.ESCAPE) ||
+            // A Settings list or the confirmation takes every named key, held ones too.
+            (s.tab == Tab.SETTINGS && s.focus == ShellFocus.CONTENT && settings?.isOpen == true)
 
     /** Full mode opens again (after Simple mode): on Live TV, the tab row focused, no dialog. */
     fun reset() {
@@ -499,7 +501,7 @@ class ShellController(
     }
 
     /** Opens [tab]; focus stays on the tab row, as after moving to it with the arrows. */
-    fun selectTab(tab: Tab) { if (_state.value.modeDialog == null && pad?.isOpen != true && !covered) move(tab) }
+    fun selectTab(tab: Tab) { if (_state.value.modeDialog == null && pad?.isOpen != true && form?.hasKeys != true && !covered) move(tab) }
 
     /**
      * A touch in Films or Series, while it is the open tab: [act] is what was touched (a poster, a
@@ -551,7 +553,11 @@ class ShellController(
     private fun move(tab: Tab) {
         leaveLibraries()
         if (tab == Tab.GUIDE) guide?.open() else guide?.hide()
-        _state.value = _state.value.copy(tab = tab, focus = ShellFocus.TABS)
+        // Settings is left as it opens: no list or confirmation, and on its first section when next opened.
+        settings?.close()
+        val s = _state.value
+        val item = if (tab == Tab.SETTINGS && s.tab != Tab.SETTINGS) settingsItems.first() else s.settingsItem
+        _state.value = s.copy(tab = tab, focus = ShellFocus.TABS, settingsItem = item)
         // Films and Series read their rows as the tab is chosen, and again each time it is.
         library(tab)?.open()
     }

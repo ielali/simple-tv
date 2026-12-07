@@ -29,6 +29,7 @@ class PageRoutes(
             when (save(on)) {
                 PageRefusal.SIMPLE -> return@put call.respond(HttpStatusCode.Conflict, ConfigServer.ErrorBody(SIMPLE_KEEPS_PAGE, "simple"))
                 PageRefusal.RESTORING -> return@put call.respond(HttpStatusCode.Conflict, ConfigServer.ErrorBody(RESTORING, "restoring"))
+                PageRefusal.FAILED -> return@put call.respond(HttpStatusCode.InternalServerError, ConfigServer.ErrorBody("The setup page could not be changed.", "failed"))
                 null -> Unit
             }
             call.respond(PageResponse(on))

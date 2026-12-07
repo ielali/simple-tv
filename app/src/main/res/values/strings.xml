@@ -316,4 +316,12 @@
     <string name="pin_changed_title">PIN changed</string>
     <string name="pin_changed_body">Use the new PIN on this TV and on the setup page.</string>
     <string name="pin_change_none_body">Choose a PIN on the web page first.</string>
+    <string name="settings_phone_off">The setup page is off. Turn it on under Setup page.</string>
+    <string name="settings_no_network">Not on a network</string>
+    <string name="settings_page_failed">The setup page could not be changed. Try again.</string>
+    <string name="pin_note_failed">The PIN could not be saved. Try again.</string>
+    <plurals name="settings_more">
+        <item quantity="one">%1$d more on the setup page</item>
+        <item quantity="other">%1$d more on the setup page</item>
+    </plurals>
 </resources>

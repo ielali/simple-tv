@@ -171,4 +171,44 @@ class PinChangeTest {
         pad.openChange()
         assertNull(pad.state.value)
     }
+
+    /** Digits by number keys, then the pad's OK reached with the arrows and pressed with the remote's OK. */
+    private fun PinPad.typeByRemote(digits: String) {
+        digits.forEach { onKey(RemoteKey.entries.first { k -> k.digit == it - '0' }) }
+        // Focus rests on 5 after each step: down to 8, down to 0, then toward OK.
+        onKey(RemoteKey.DOWN); onKey(RemoteKey.DOWN); onKey(RemoteKey.RIGHT)
+        assertEquals(PinPad.OK, state.value!!.focus)
+        onKey(RemoteKey.OK)
+    }
+
+    @Test fun `the whole change by the remote's arrows and OK`() = runTest {
+        val r = rig()
+        r.pad.openChange()
+        r.pad.typeByRemote("2468"); runCurrent()
+        assertEquals(PinStep.NEW, r.pad.state.value!!.step)
+        r.pad.typeByRemote("1357"); runCurrent()
+        assertEquals(PinStep.AGAIN, r.pad.state.value!!.step)
+        r.pad.typeByRemote("1357"); runCurrent()
+        assertEquals("1357", r.pin)
+        assertEquals(PadPanel.CHANGED, r.pad.state.value!!.panel)
+    }
+
+    @Test fun `a PIN that cannot be written says so and can be sent again`() = runTest {
+        lateinit var pad: PinPad
+        var fail = true
+        var saved: String? = null
+        pad = PinPad(
+            backgroundScope, clock = { 0L }, pinSet = { true }, lockedUntil = { 0L }, verify = { PinVerdict.Ok }, onUnlock = {},
+            change = { _, new -> if (fail) throw IllegalStateException("disk full") else { saved = new; PinChange.Done } },
+        )
+        pad.openChange()
+        pad.typeIn("2468"); runCurrent()
+        pad.typeIn("1357"); runCurrent()
+        pad.typeIn("1357"); runCurrent()
+        assertEquals(PinNote.FAILED, pad.state.value!!.note)
+        assertEquals(PinStep.AGAIN, pad.state.value!!.step)
+        fail = false
+        pad.typeIn("1357"); runCurrent()
+        assertEquals("1357", saved)
+    }
 }

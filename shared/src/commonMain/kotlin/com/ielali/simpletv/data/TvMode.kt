@@ -69,7 +69,8 @@ object ModeRules {
 }
 
 /** Why the setup page's switch was refused. */
-enum class PageRefusal { SIMPLE, RESTORING }
+/** Why the page was not turned on or off: Simple mode keeps it, a restore waits, or it failed (a full disk, a port taken). */
+enum class PageRefusal { SIMPLE, RESTORING, FAILED }
 
 /** The platform's side of a mode switch. Each step reports whether it worked; none throws but [save]. */
 interface ModeEffects {

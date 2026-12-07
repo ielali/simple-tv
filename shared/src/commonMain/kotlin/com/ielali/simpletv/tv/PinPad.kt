@@ -1,5 +1,6 @@
 package com.ielali.simpletv.tv
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,7 +25,7 @@ enum class PadPanel {
 enum class PinStep { UNLOCK, CURRENT, NEW, AGAIN }
 
 /** What a PIN change says under the pad's title: too few digits, the two new PINs differ, or a restore waits. */
-enum class PinNote { TOO_SHORT, MISMATCH, RESTORING }
+enum class PinNote { TOO_SHORT, MISMATCH, RESTORING, FAILED }
 
 /** Saving a changed PIN: done, refused while a restore waits, or the current PIN no longer right. */
 sealed interface PinChange {
@@ -229,6 +230,11 @@ class PinPad(
         scope.launch {
             try {
                 if (s.step == PinStep.AGAIN) save(current.orEmpty(), attempt, mine) else check(s.step, attempt, mine)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Nothing saved (a full disk): the pad says so and the same PIN can be sent again.
+                if (mine == session) _state.value = _state.value?.copy(digits = 0, note = PinNote.FAILED)
             } finally {
                 if (mine == session) checking = false
             }
