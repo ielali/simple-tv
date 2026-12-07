@@ -11,6 +11,7 @@ import com.ielali.simpletv.data.Channel
 import com.ielali.simpletv.data.NowNext
 import com.ielali.simpletv.tv.FilmDetailsController
 import com.ielali.simpletv.tv.FilmPlayerController
+import com.ielali.simpletv.tv.GuideController
 import com.ielali.simpletv.tv.LibraryController
 import com.ielali.simpletv.tv.LibraryItem
 import com.ielali.simpletv.tv.LiveChannel
@@ -96,7 +97,9 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
             tv.watch.record(p.film.providerId, p.film.type, p.film.itemId, p.positionMs, p.durationMs, p.ended, episode = p.film.episode?.id)
         }
     }
-    val shell = ShellController(live, pad, tv.reveal, search, films, series, details, film, show)
+    /** The Guide (M6): My channels across time, from the guide the banner reads. */
+    val guide = GuideController(viewModelScope, live, catalog, GuideCatalog(tv.guide), System::currentTimeMillis)
+    val shell = ShellController(live, pad, tv.reveal, search, films, series, details, film, show, guide = guide)
 
     /** The key of a channel Live TV was asked to play but cannot (gone from the catalog, no address). */
     val unplayable = MutableStateFlow<String?>(null)
@@ -108,10 +111,14 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
     private var placesWaiting = false
 
     init {
+        viewModelScope.launch {
+            // A guide was read, or a match changed: the Guide reads its rows' programmes again.
+            tv.guide.version.drop(1).collect { guide.guideChanged() }
+        }
         // Full mode starts on the channel Simple mode was on.
         live.startOn(tv.tv.current.value?.id)
         viewModelScope.launch {
-            tv.channels.channels.map { it.channels }.distinctUntilChanged().collect { live.refreshMine() }
+            tv.channels.channels.map { it.channels }.distinctUntilChanged().collect { live.refreshMine(); guide.refresh() }
         }
         viewModelScope.launch {
             // The page shows or hides a category (F4): the TV's lists follow without a restart.

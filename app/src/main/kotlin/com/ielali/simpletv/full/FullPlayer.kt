@@ -34,6 +34,7 @@ import com.ielali.simpletv.full.theme.TellyDimens
 import com.ielali.simpletv.full.theme.TellyType
 import com.ielali.simpletv.tv.CategoryKind
 import com.ielali.simpletv.tv.LiveChannel
+import com.ielali.simpletv.tv.PlayOrigin
 import com.ielali.simpletv.tv.Player
 import com.ielali.simpletv.tv.PlayerStage
 
@@ -73,7 +74,11 @@ fun FullPlayer(p: Player, digits: String, nowNext: NowNext?, video: @Composable 
 }
 
 /** Where BACK goes: Search for a channel played from its results, Live TV otherwise. */
-private fun backTo(p: Player): Int = if (p.place.category.kind == CategoryKind.SEARCH) R.string.tab_search else R.string.tab_live
+private fun backTo(p: Player): Int = when {
+    p.origin == PlayOrigin.GUIDE -> R.string.tab_guide
+    p.place.category.kind == CategoryKind.SEARCH -> R.string.tab_search
+    else -> R.string.tab_live
+}
 
 /** No picture yet (board Loading): one spinner, the channel's name, and what the keys do meanwhile. */
 @Composable

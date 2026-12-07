@@ -426,4 +426,23 @@ class GuideControllerTest {
         assertEquals(at(21, 0), r.s.time)
         assertEquals("m3", r.live.player.state.value?.channel?.key)
     }
+
+    @Test fun `a new guide is read again for the rows on screen and the old titles stay until it lands`() = runTest {
+        val r = Rig(this); r.load(); r.enter()
+        assertEquals("m1 20:30", r.title)
+        r.guide.programmes["g|m1"] = listOf(Programme(at(20, 0), at(22, 0), "News special"))
+        val gate = CompletableDeferred<Unit>().also { r.guide.gate = it }
+        r.ctl.guideChanged(); runCurrent()
+        // Nothing blanks while the new guide is read.
+        assertEquals("m1 20:30", r.title)
+        gate.complete(Unit); r.guide.gate = null; runCurrent()
+        assertEquals("News special", r.title)
+    }
+
+    @Test fun `a new guide before the Guide was opened reads nothing`() = runTest {
+        val r = Rig(this); r.load()
+        r.ctl.guideChanged(); runCurrent()
+        assertTrue(r.guide.asked.isEmpty())
+        assertNull(r.s.category)
+    }
 }

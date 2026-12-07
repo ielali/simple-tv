@@ -87,6 +87,8 @@ class GuideController(
     private val loadingPages = HashSet<Int>()
     /** Cells of the rows read for the window shown, by channel key. */
     private val cells = HashMap<String, List<GuideCell>>()
+    /** Cells of the guide before it changed: drawn until the new ones are read, so nothing blanks. */
+    private val stale = HashMap<String, List<GuideCell>>()
     private val loadingCells = HashSet<String>()
     private val jobs = mutableListOf<Job>()
     private var ticker: Job? = null
@@ -135,6 +137,15 @@ class GuideController(
         ticker?.cancel()
         drop()
         _state.value = GuideState()
+    }
+
+    /** The guide changed (a source swapped in, a match edited): the rows' programmes are read again. */
+    fun guideChanged() {
+        if (_state.value.category == null) return
+        val shown = HashMap(cells)
+        dropCells()
+        stale += shown
+        showRows(_state.value.row)
     }
 
     /** My channels changed (an edit, the page): rows are read again where focus is. */
@@ -311,7 +322,7 @@ class GuideController(
         gen++
         jobs.forEach { it.cancel() }; jobs.clear()
         pages.clear(); loadingPages.clear()
-        cells.clear(); loadingCells.clear()
+        cells.clear(); loadingCells.clear(); stale.clear()
         listRead = false
     }
 
@@ -320,7 +331,7 @@ class GuideController(
         gen++
         jobs.forEach { it.cancel() }; jobs.clear()
         loadingPages.clear()
-        cells.clear(); loadingCells.clear()
+        cells.clear(); loadingCells.clear(); stale.clear()
     }
 
     /** Starts the list over (opened, or My channels changed), focus on [focus]. */
@@ -353,7 +364,7 @@ class GuideController(
         val i = at.coerceIn(0, (s.total - 1).coerceAtLeast(0))
         val first = LiveController.window(i, s.first, s.total, VISIBLE_ROWS)
         val last = (first + VISIBLE_ROWS).coerceAtMost(s.total)
-        val rows = (first until last).map { r -> channelAt(r)?.let { GuideRow(it, cells[it.key]) } }
+        val rows = (first until last).map { r -> channelAt(r)?.let { GuideRow(it, cells[it.key] ?: stale[it.key]) } }
         var time = s.time
         if (reanchor) rows.getOrNull(i - first)?.cells?.let { c ->
             time = GuideGrid.anchor(c[GuideGrid.cellAt(c, time)], s.from)
@@ -378,6 +389,7 @@ class GuideController(
             pages[r / PAGE]?.getOrNull(r % PAGE)?.key
         }.toSet()
         cells.keys.retainAll(near)
+        stale.keys.retainAll(near)
     }
 
     private fun indexOf(ch: LiveChannel): Int? =
@@ -436,6 +448,7 @@ class GuideController(
             loadingCells -= missing.map { it.key }.toSet()
             if (read == null) return@launch
             cells += read
+            stale -= read.keys
             showRows(_state.value.row)
         }
     }
