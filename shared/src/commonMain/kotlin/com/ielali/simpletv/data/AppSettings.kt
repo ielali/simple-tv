@@ -66,6 +66,13 @@ data class AppSettings(
      */
     val firstRunDone: Boolean? = null,
     /**
+     * Where first run is (M7 slice 5, `RunStep`'s name), so a restart resumes there; null before it
+     * starts and once it is over. Written only by Telly.
+     */
+    val firstRunStep: String? = null,
+    /** Who first run said the TV is for, once chosen; switched to only once the PIN is saved (Q8). */
+    val firstRunMode: TvMode? = null,
+    /**
      * Whether the setup page runs in Full mode (M7, ADR-033). Simple mode always runs it, and entering
      * Simple mode turns it back on (`ModeRules.withMode`). Written only through its own route or the TV.
      */

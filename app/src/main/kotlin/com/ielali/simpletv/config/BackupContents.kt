@@ -57,7 +57,7 @@ object BackupContents {
         // A restore ends first run (M7): a backup taken mid-way must not reopen the page without a PIN.
         "settings.json" to Kind("settings", "damaged settings", AppSettings.serializer()) {
             // And the setup page comes back on: a restore is finished from the page (ADR-037, M7).
-            SettingsMerge.sanitize(it).copy(guardPausedUntil = 0L, firstRunDone = true, pageServer = true)
+            SettingsMerge.sanitize(it).copy(guardPausedUntil = 0L, firstRunDone = true, firstRunStep = null, firstRunMode = null, pageServer = true)
         },
         "queue_progress.json" to Kind("film and series places", "damaged film and series places", QueuePlayback.ProgressFile.serializer()),
         "watch_progress.json" to Kind("places where films and episodes stopped", "damaged places where films and episodes stopped", WatchFile.serializer()) { WatchProgress.clean(it, System.currentTimeMillis()) },

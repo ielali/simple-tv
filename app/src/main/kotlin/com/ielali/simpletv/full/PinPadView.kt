@@ -62,28 +62,36 @@ import kotlinx.coroutines.delay
  * The PIN pad (boards Pin, Pin-wrong, Pin-locked): six slots whatever the PIN's length, a 3×4 grid
  * that never mirrors, Forgot PIN? below it. Its other panels (Forgot PIN, no PIN yet) show the page's
  * address and QR code ([address] is read only for them, off the pad's every key). Keys go to PinPad;
- * [press] is a tap on a key, [back] a tap on a panel's BACK.
+ * [press] is a tap on a key, [back] a tap on a panel's BACK. [firstRun]: first run's PIN step (boards
+ * Run-pin, Run-pin2), with its own titles, over first run's screen; once saved, first run is over.
  */
 @Composable
-fun PinPadView(state: PinPadState, address: () -> String, press: (Int) -> Unit, back: () -> Unit, offNote: Int? = null) {
+fun PinPadView(state: PinPadState, address: () -> String, press: (Int) -> Unit, back: () -> Unit, offNote: Int? = null, firstRun: Boolean = false) {
     Box(Modifier.fillMaxSize().background(TellyColors.Scrim), contentAlignment = Alignment.Center) {
         when (state.panel) {
-            PadPanel.PAD -> Pad(state, press)
+            PadPanel.PAD -> Pad(state, press, firstRun)
             PadPanel.FORGOT -> AddressPanel(R.string.pin_forgot_title, R.string.pin_forgot_body, address, back, offNote)
             PadPanel.NO_PIN -> AddressPanel(
                 R.string.pin_none_title, if (state.step == PinStep.UNLOCK) R.string.pin_none_body else R.string.pin_change_none_body, address, back, offNote,
             )
-            PadPanel.CHANGED -> Changed(back)
+            // First run ends as its PIN is saved: nothing to say here.
+            PadPanel.CHANGED -> if (!firstRun) Changed(back)
         }
     }
 }
 
 @Composable
-private fun Pad(state: PinPadState, press: (Int) -> Unit) {
+private fun Pad(state: PinPadState, press: (Int) -> Unit, firstRun: Boolean) {
     val now = ticking(state.lockedUntil)
     val locked = state.locked(now)
     val failed = locked || state.triesLeft != null
-    val title = stringResource(if (state.step == PinStep.UNLOCK) R.string.pin_title else R.string.pin_change_title)
+    val title = stringResource(
+        when {
+            firstRun -> if (state.step == PinStep.AGAIN) R.string.run_pin_again_title else R.string.run_pin_title
+            state.step == PinStep.UNLOCK -> R.string.pin_title
+            else -> R.string.pin_change_title
+        },
+    )
     val noted = state.note != null
     Column(
         Modifier.width(400.dp).background(TellyColors.Dialog, RoundedCornerShape(24.dp))
@@ -105,6 +113,7 @@ private fun Pad(state: PinPadState, press: (Int) -> Unit) {
                 state.note == PinNote.MISMATCH -> stringResource(R.string.pin_note_mismatch)
                 state.note == PinNote.RESTORING -> stringResource(R.string.pin_note_restoring)
                 state.note == PinNote.FAILED -> stringResource(R.string.pin_note_failed)
+                firstRun -> stringResource(if (state.step == PinStep.AGAIN) R.string.run_pin_again_body else R.string.run_pin_body)
                 else -> stringResource(
                     when (state.step) {
                         PinStep.UNLOCK -> R.string.pin_body

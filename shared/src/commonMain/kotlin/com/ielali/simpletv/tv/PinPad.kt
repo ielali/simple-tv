@@ -108,6 +108,20 @@ class PinPad(
         _state.value = _state.value?.copy(step = PinStep.CURRENT)
     }
 
+    /**
+     * Choose the first PIN (first run, M7 slice 5): the new PIN twice, no current one, no Forgot PIN?.
+     * BACK closes it; [change] gets an empty current PIN.
+     */
+    fun openSet() {
+        if (change == null) return
+        session++
+        checking = false
+        entered = ""
+        current = ""
+        fresh = null
+        _state.value = PinPadState(step = PinStep.NEW)
+    }
+
     fun close() {
         session++
         checking = false

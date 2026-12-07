@@ -346,4 +346,40 @@
         <item quantity="many">%1$d اشتراكًا آخر في صفحة الإعداد</item>
         <item quantity="other">%1$d اشتراك آخر في صفحة الإعداد</item>
     </plurals>
+    <string name="run_language_title">اختر اللغة</string>
+    <string name="run_sub_title">أضف اشتراك IPTV الخاص بك</string>
+    <string name="run_sub_body">لا يحتوي Telly على قنوات خاصة به. أضف قنواتك من هاتف أو حاسوب على شبكة Wi-Fi نفسها.</string>
+    <string name="run_sub_step1">افتح هذا العنوان في متصفح</string>
+    <string name="run_sub_step2">أدخل الخادم واسم المستخدم وكلمة المرور، أو رابط قائمة التشغيل</string>
+    <string name="run_sub_step3">عُد إلى هنا واضغط OK</string>
+    <string name="run_sub_remote">أدخل التفاصيل بجهاز التحكم</string>
+    <string name="run_sub_added">جلب القنوات</string>
+    <string name="run_download_title">جارٍ جلب قنواتك</string>
+    <string name="run_download_body">تستغرق الاشتراكات الكبيرة دقيقة أو دقيقتين.</string>
+    <string name="run_download_failed">لم تصل القنوات. تحقق من الاشتراك في صفحة الإعداد، أو اضغط OK للمحاولة مرة أخرى.</string>
+    <string name="run_pick_title">اختر بعض القنوات</string>
+    <string name="run_pick_body">تصبح «قنواتي»، مرقّمة بترتيب اختيارك.</string>
+    <string name="run_pick_done">تم</string>
+    <string name="run_pick_skip">تخطَّ الآن</string>
+    <string name="run_pick_none">لا توجد قنوات للاختيار بعد.</string>
+    <string name="hint_pick">اختيار</string>
+    <string name="hint_previous">رجوع</string>
+    <string name="run_who_title">لمن هذا التلفاز؟</string>
+    <string name="run_who_me">لي</string>
+    <string name="run_who_me_desc">الوضع الكامل: البث المباشر والدليل والأفلام والمسلسلات والبحث.</string>
+    <string name="run_who_simple">لشخص يريده بسيطًا</string>
+    <string name="run_who_simple_desc">الوضع البسيط: قناة واحدة في كل مرة، أرقام كبيرة، بلا قوائم.</string>
+    <string name="run_who_later">يمكنك تغيير هذا لاحقًا من الإعدادات.</string>
+    <string name="run_pin_title">اختر رمز PIN</string>
+    <string name="run_pin_body">من 4 إلى 6 أرقام. يُظهر الفئات المخفية ويُخرج من الوضع البسيط.</string>
+    <string name="run_pin_again_title">أدخل رمز PIN مرة أخرى</string>
+    <string name="run_pin_again_body">اكتب الأرقام نفسها للتأكيد. إن اختلفت، تبدأ من جديد.</string>
+    <plurals name="run_picked">
+        <item quantity="zero">لم تُختر قنوات</item>
+        <item quantity="one">اخترت قناة واحدة</item>
+        <item quantity="two">اخترت قناتين</item>
+        <item quantity="few">اخترت %1$d قنوات</item>
+        <item quantity="many">اخترت %1$d قناة</item>
+        <item quantity="other">اخترت %1$d قناة</item>
+    </plurals>
 </resources>
