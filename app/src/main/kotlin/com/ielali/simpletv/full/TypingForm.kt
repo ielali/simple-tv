@@ -67,9 +67,10 @@ class FormTaps(val field: (Int) -> Unit = {}, val connect: () -> Unit = {}, val 
 
 /**
  * The phone's way in to a form typed on the TV (F1): its QR code and the page's address, or, with the
- * setup page off (Q6), where to turn it on. [url] null means the page is off.
+ * setup page off (Q6), where to turn it on. [url] null means the page is off, or the TV has no network
+ * address ([offline]).
  */
-data class PhoneLink(val url: String?, val address: String)
+data class PhoneLink(val url: String?, val address: String, val offline: Boolean = false)
 
 /**
  * Typing on the TV (M7, boards Typing, Typing-filled, Run-wrong): the fields on the start side, the
@@ -86,19 +87,25 @@ fun TypingForm(state: TvFormState, phone: PhoneLink, taps: FormTaps) {
     ) {
         Row(Modifier.height(44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null, tint = TellyColors.Muted, modifier = Modifier.size(28.dp))
-            Text(title, color = TellyColors.Text, fontSize = TellyType.Title, fontWeight = FontWeight.SemiBold)
+            Text(title, color = TellyColors.Text, fontSize = TellyType.Title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Clock()
         }
         Row(Modifier.padding(top = 14.dp).weight(1f), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
             Column(Modifier.width(440.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 state.kind.fields.forEachIndexed { i, f -> FormFieldRow(state, i, f, taps) }
                 Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TellySurface(
-                        focused = state.onConnect && !state.editing,
-                        modifier = Modifier.heightIn(min = 48.dp).semantics { role = Role.Button; onClick { taps.connect(); true } },
-                    ) { ink ->
+                    // The main action: blue, white when focused (ADR-036's colour roles).
+                    val onIt = state.onConnect && !state.editing
+                    Box(
+                        Modifier.heightIn(min = 48.dp).scale(if (onIt) TellyDimens.FocusScale else 1f)
+                            .background(if (onIt) TellyColors.Text else TellyColors.Primary, RoundedCornerShape(999.dp))
+                            .semantics { role = Role.Button; onClick { taps.connect(); true } },
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Text(
                             stringResource(if (state.busy) R.string.form_connecting else R.string.form_connect),
-                            color = ink, fontSize = TellyType.Body, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 24.dp),
+                            color = if (onIt) TellyColors.TextOnFocus else TellyColors.OnPrimary, fontSize = TellyType.Body,
+                            fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 24.dp),
                         )
                     }
                     if (state.fromPhone && !state.busy) {
@@ -187,7 +194,7 @@ internal fun PhonePanel(phone: PhoneLink, modifier: Modifier = Modifier, qrSize:
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (phone.url == null) {
             Text(
-                stringResource(R.string.form_page_off), color = TellyColors.Muted, fontSize = 18.sp,
+                stringResource(if (phone.offline) R.string.form_offline else R.string.form_page_off), color = TellyColors.Muted, fontSize = 18.sp,
                 modifier = Modifier.widthIn(max = 300.dp).background(TellyColors.Card, RoundedCornerShape(TellyDimens.RadiusCard)).padding(16.dp),
             )
             return@Column

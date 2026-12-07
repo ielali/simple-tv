@@ -177,10 +177,13 @@ class MainActivity : ComponentActivity() {
                 val formState by app.tvForm.state.collectAsStateWithLifecycle()
                 val appSettings by app.settings.settings.collectAsStateWithLifecycle()
                 // The phone's way in to the open form: its QR code, or where to turn the page on (Q6).
+                // Without a network address there is no QR code to give: the panel says so instead.
                 val phone = formState?.let { f ->
+                    val online = NetworkAddress.lanIp() != null
                     PhoneLink(
-                        url = if (com.ielali.simpletv.data.ModeRules.pageRuns(appSettings)) app.formUrl(f.token) else null,
+                        url = if (online && com.ielali.simpletv.data.ModeRules.pageRuns(appSettings)) app.formUrl(f.token) else null,
                         address = NetworkAddress.configUrl(app.page).removePrefix("http://").trimEnd('/'),
+                        offline = !online,
                     )
                 }
                 val live = player
@@ -414,8 +417,8 @@ class MainActivity : ComponentActivity() {
                 return true
             }
             // The page's Remote buttons card finds a spare button in Full mode too; never while the PIN
-            // pad is open (what is typed there is the PIN).
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && shellVm.pad.state.value == null) {
+            // pad is open (what is typed there is the PIN), nor a form (a password, a playlist link).
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && shellVm.pad.state.value == null && !app().tvForm.isOpen) {
                 KeyLog.shared.record(
                     KeyLogEntry(System.currentTimeMillis(), event.keyCode, KeyEvent.keyCodeToString(event.keyCode), "app", "HANDLED")
                 )

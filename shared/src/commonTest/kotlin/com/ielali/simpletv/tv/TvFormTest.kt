@@ -115,7 +115,7 @@ class TvFormTest {
         assertEquals(1, r.done)
     }
 
-    @Test fun `a refused login stays open on the username with the problem`() = runTest {
+    @Test fun `a refused login stays open on the password with the problem`() = runTest {
         val r = rig()
         r.answer = CompletableDeferred()
         r.form.open(FormKind.ADD_SUBSCRIPTION)
@@ -130,7 +130,7 @@ class TvFormTest {
         val s = r.form.state.value!!
         assertFalse(s.busy)
         assertEquals(FormProblem.LOGIN, s.problem)
-        assertEquals(1, s.focus)
+        assertEquals(2, s.focus)
         assertEquals(0, r.done)
     }
 
@@ -159,6 +159,22 @@ class TvFormTest {
         runCurrent()
         assertEquals(0, r.done)
         assertNull(r.form.state.value)
+    }
+
+    @Test fun `BACK while connecting stops the try so nothing is saved`() = runTest {
+        val tested = CompletableDeferred<Unit>()
+        var saved = false
+        val form = TvForm(backgroundScope, newToken = { "t" }, submit = { _, _ -> tested.await(); saved = true; null })
+        form.open(FormKind.ADD_SUBSCRIPTION, mapOf(FormField.ADDRESS to "http://tv.example/list.m3u"))
+        repeat(3) { form.onKey(RemoteKey.DOWN) }
+        form.onKey(RemoteKey.OK)
+        runCurrent()
+        form.onKey(RemoteKey.BACK)
+        // The provider answers after BACK: the subscription is not saved.
+        tested.complete(Unit)
+        runCurrent()
+        assertFalse(saved)
+        assertNull(form.state.value)
     }
 
     @Test fun `the phone fills the form with the token and a new token replaces it`() = runTest {
@@ -208,6 +224,30 @@ class TvFormTest {
         assertTrue(pw.secret)
         assertNull(pw.value)
         assertTrue(pw.set)
+    }
+
+    @Test fun `a playlist link with its login is never read back and a blank one keeps it`() = runTest {
+        val r = rig()
+        val link = "http://tv.example/get.php?username=u&password=hunter22"
+        r.form.open(FormKind.ADD_SUBSCRIPTION)
+        r.form.typeInto(0, link)
+        val token = r.form.state.value!!.token
+        val address = r.form.view(token)!!.fields.first { it.field == FormField.ADDRESS }
+        assertTrue(address.secret)
+        assertNull(address.value)
+        assertTrue(address.set)
+        r.form.fill(token, mapOf("address" to "", "username" to "", "password" to ""))
+        assertEquals(link, r.form.state.value!!.values[FormField.ADDRESS])
+    }
+
+    @Test fun `only a bare server address is shown to the phone`() {
+        assertFalse(TvForm.hidden(FormField.ADDRESS, "http://tv.example:8080/"))
+        assertFalse(TvForm.hidden(FormField.ADDRESS, "tv.example"))
+        assertTrue(TvForm.hidden(FormField.ADDRESS, "http://u:p@tv.example"))
+        assertTrue(TvForm.hidden(FormField.ADDRESS, "http://tv.example/u/p/list.m3u"))
+        assertTrue(TvForm.hidden(FormField.ADDRESS, "tv.example?password=p"))
+        assertTrue(TvForm.hidden(FormField.PASSWORD, ""))
+        assertFalse(TvForm.hidden(FormField.USERNAME, "household"))
     }
 
     @Test fun `a blank password from the phone keeps the one typed on the TV`() = runTest {

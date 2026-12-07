@@ -237,7 +237,11 @@ class SimpleTvApp : Application() {
         )
         val tried = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { loader.test(provider) }
         if (tried is ProviderLoader.Result.Failed) return com.ielali.simpletv.data.SubscriptionForm.problemOf(tried.message)
-        providers.replaceAll(com.ielali.simpletv.data.ProviderList(providers = providers.current().providers + provider))
+        // A restore staged while the details were tried would put its own list back: nothing is added.
+        if (restoreJournal.pending()) return com.ielali.simpletv.tv.FormProblem.RESTORING
+        // Added to the list as it is when saved, under the store's lock: a subscription the page saved
+        // meanwhile stays.
+        providers.add(provider)
         catalog.refreshAsync(provider.id)
         return null
     }
@@ -368,7 +372,10 @@ class SimpleTvApp : Application() {
             androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         appScope.launch {
-            settings.settings.map { it.mode }.distinctUntilChanged().collect { if (it == com.ielali.simpletv.data.TvMode.SIMPLE) reveal.hide() }
+            settings.settings.map { it.mode }.distinctUntilChanged().collect {
+                // Simple mode has no form: one left open in Full mode closes, and its QR code's token with it.
+                if (it == com.ielali.simpletv.data.TvMode.SIMPLE) { reveal.hide(); tvForm.close() }
+            }
         }
         appScope.launch {
             secrets.secrets.map { it.pin }.distinctUntilChanged().drop(1).collect { reveal.pinChanged() }

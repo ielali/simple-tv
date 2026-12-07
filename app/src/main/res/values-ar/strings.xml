@@ -286,6 +286,7 @@
     <string name="form_connecting">جارٍ الاتصال…</string>
     <string name="form_from_phone">تمت التعبئة من هاتفك</string>
     <string name="form_or_phone">أو اكتب من هاتفك</string>
+    <string name="form_offline">هذا التلفاز غير متصل بشبكة. صِله بشبكة Wi-Fi لتكتب من هاتفك.</string>
     <string name="form_page_off">صفحة الإعداد متوقفة. شغّلها من الإعدادات لتكتب من هاتفك.</string>
     <string name="form_problem_address_missing">اكتب عنوان الخادم أولاً.</string>
     <string name="form_problem_address_bad">لا يبدو هذا عنواناً. يكون مثل http://tv.example.com</string>
