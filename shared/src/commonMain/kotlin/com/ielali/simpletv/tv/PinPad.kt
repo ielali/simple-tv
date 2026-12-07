@@ -13,6 +13,24 @@ enum class PadPanel {
     FORGOT,
     /** No PIN set (plan Q5): hidden categories stay hidden; the page is where one is chosen. */
     NO_PIN,
+    /** The PIN was changed (M7 Q7). OK or BACK closes. */
+    CHANGED,
+}
+
+/**
+ * What the pad is for: [UNLOCK] shows hidden categories (M4); the others change the PIN in Settings
+ * (M7 Q7): the current PIN, the new one, then the new one again.
+ */
+enum class PinStep { UNLOCK, CURRENT, NEW, AGAIN }
+
+/** What a PIN change says under the pad's title: too few digits, the two new PINs differ, or a restore waits. */
+enum class PinNote { TOO_SHORT, MISMATCH, RESTORING }
+
+/** Saving a changed PIN: done, refused while a restore waits, or the current PIN no longer right. */
+sealed interface PinChange {
+    data object Done : PinChange
+    data object Restoring : PinChange
+    data class Refused(val verdict: PinVerdict) : PinChange
 }
 
 /**
@@ -26,6 +44,8 @@ data class PinPadState(
     val focus: Int = PinPad.FIVE,
     val triesLeft: Int? = null,
     val lockedUntil: Long? = null,
+    val step: PinStep = PinStep.UNLOCK,
+    val note: PinNote? = null,
 ) {
     fun locked(now: Long) = lockedUntil != null && now < lockedUntil
 }
@@ -44,30 +64,55 @@ class PinPad(
     private val lockedUntil: () -> Long,
     private val verify: suspend (String) -> PinVerdict,
     private val onUnlock: () -> Unit,
+    /**
+     * Saves a new PIN after checking [current] again, under the lock the page's PIN changes take
+     * (M7 Q7); null where the pad only shows hidden categories.
+     */
+    private val change: (suspend (current: String, new: String) -> PinChange)? = null,
 ) {
     private val _state = MutableStateFlow<PinPadState?>(null)
     val state: StateFlow<PinPadState?> = _state.asStateFlow()
 
     private var entered = ""
+    /** A PIN change's current PIN once it checked out, and its new PIN until typed again. Gone at close. */
+    private var current: String? = null
+    private var fresh: String? = null
     private var checking = false
     /** Counts the pad's openings: a check that lands after the pad closed (or opened again) is dropped. */
     private var session = 0
 
     val isOpen: Boolean get() = _state.value != null
 
+    /** Whether this pad can change the PIN (Settings' PIN section). */
+    val canChange: Boolean get() = change != null
+
     fun open() {
         session++
         checking = false
         entered = ""
+        current = null
+        fresh = null
         if (!pinSet()) { _state.value = PinPadState(panel = PadPanel.NO_PIN); return }
         val until = lockedUntil().takeIf { it > clock() }
         _state.value = PinPadState(focus = if (until != null) FORGOT else FIVE, lockedUntil = until)
+    }
+
+    /**
+     * Change the PIN (M7 Q7): the current PIN first, its tries counting against the page's lock, then
+     * the new one twice. The TV never shows either (A8).
+     */
+    fun openChange() {
+        if (change == null) return
+        open()
+        _state.value = _state.value?.copy(step = PinStep.CURRENT)
     }
 
     fun close() {
         session++
         checking = false
         entered = ""
+        current = null
+        fresh = null
         _state.value = null
     }
 
@@ -104,8 +149,8 @@ class PinPad(
         val s = _state.value ?: return
         when {
             s.panel == PadPanel.PAD -> close()
-            s.panel == PadPanel.NO_PIN -> close()
-            !pinSet() -> _state.value = PinPadState(panel = PadPanel.NO_PIN)
+            s.panel == PadPanel.NO_PIN || s.panel == PadPanel.CHANGED -> close()
+            !pinSet() -> _state.value = PinPadState(panel = PadPanel.NO_PIN, step = s.step)
             else -> { _state.value = s.copy(panel = PadPanel.PAD); syncLock() }
         }
     }
@@ -121,7 +166,7 @@ class PinPad(
                 _state.value = _state.value?.copy(digits = entered.length)
             }
             OK -> submit()
-            FORGOT -> _state.value = _state.value?.copy(panel = PadPanel.FORGOT)
+            FORGOT -> if (s.step.forgotShown) _state.value = _state.value?.copy(panel = PadPanel.FORGOT) else _state.value = s
             in 0 until KEYS.size -> KEYS[i].digitOf()?.let(::type)
         }
     }
@@ -132,7 +177,8 @@ class PinPad(
      */
     private fun syncLock() {
         val s = _state.value ?: return
-        if (s.panel != PadPanel.PAD) return
+        // A new PIN being typed is past the check: a lock that starts on the page now is for the next check.
+        if (s.panel != PadPanel.PAD || !s.step.forgotShown) return
         val until = lockedUntil().takeIf { it > clock() }
         if (until == s.lockedUntil) return
         _state.value = when {
@@ -159,32 +205,82 @@ class PinPad(
     }
 
     private fun submit() {
+        val s = _state.value ?: return
         if (entered.isEmpty() || checking || lockedNow()) return
         val attempt = entered
         entered = ""
+        // The new PIN: 4 to 6 digits, then the same again; two that differ start the new PIN over.
+        when (s.step) {
+            PinStep.NEW -> {
+                _state.value = if (attempt.length < MIN_DIGITS) s.copy(digits = 0, note = PinNote.TOO_SHORT, focus = FIVE)
+                else { fresh = attempt; s.copy(step = PinStep.AGAIN, digits = 0, note = null, focus = FIVE) }
+                return
+            }
+            PinStep.AGAIN -> if (attempt != fresh) {
+                fresh = null
+                _state.value = s.copy(step = PinStep.NEW, digits = 0, note = PinNote.MISMATCH, focus = FIVE)
+                return
+            }
+            else -> Unit
+        }
         checking = true
-        _state.value = _state.value?.copy(digits = 0)
+        _state.value = s.copy(digits = 0)
         val mine = session
         scope.launch {
             try {
-                val v = verify(attempt)
-                // Closed (BACK, Telly leaving) while it was checked: the answer shows nothing.
-                if (mine != session) return@launch
-                when (v) {
-                    PinVerdict.Ok -> { onUnlock(); close() }
-                    // Board Pin-wrong: the slots empty and focus goes back to 5 for the next try.
-                    is PinVerdict.Wrong -> _state.value = _state.value?.copy(digits = 0, triesLeft = v.triesLeft, lockedUntil = null, focus = FIVE)
-                    is PinVerdict.Locked -> _state.value = _state.value?.copy(digits = 0, triesLeft = null, lockedUntil = v.until, focus = FORGOT)
-                    PinVerdict.NoPin -> if (isOpen) _state.value = PinPadState(panel = PadPanel.NO_PIN)
-                }
+                if (s.step == PinStep.AGAIN) save(current.orEmpty(), attempt, mine) else check(s.step, attempt, mine)
             } finally {
                 if (mine == session) checking = false
             }
         }
     }
 
+    /** The PIN typed to show hidden categories, or as the current one of a change. */
+    private suspend fun check(step: PinStep, attempt: String, mine: Int) {
+        val v = verify(attempt)
+        // Closed (BACK, Telly leaving) while it was checked: the answer shows nothing.
+        if (mine != session) return
+        when (v) {
+            PinVerdict.Ok -> if (step == PinStep.CURRENT) {
+                current = attempt
+                _state.value = _state.value?.copy(step = PinStep.NEW, digits = 0, triesLeft = null, lockedUntil = null, note = null, focus = FIVE)
+            } else { onUnlock(); close() }
+            else -> refused(v)
+        }
+    }
+
+    /** The new PIN, typed twice: saved, or back to the current PIN when that no longer checks out. */
+    private suspend fun save(cur: String, new: String, mine: Int) {
+        val r = change?.invoke(cur, new) ?: return
+        if (mine != session) return
+        when (r) {
+            PinChange.Done -> { current = null; fresh = null; _state.value = PinPadState(panel = PadPanel.CHANGED, step = PinStep.AGAIN) }
+            // Nothing saved: the same new PIN can be sent again once the restore is over, or BACK.
+            PinChange.Restoring -> _state.value = _state.value?.copy(digits = 0, note = PinNote.RESTORING)
+            // Changed or locked on the page meanwhile: start again from the current PIN.
+            is PinChange.Refused -> {
+                current = null
+                fresh = null
+                _state.value = _state.value?.copy(step = PinStep.CURRENT, note = null)
+                refused(if (r.verdict == PinVerdict.Ok) PinVerdict.Wrong(0) else r.verdict)
+            }
+        }
+    }
+
+    private fun refused(v: PinVerdict) {
+        when (v) {
+            PinVerdict.Ok -> Unit
+            // Board Pin-wrong: the slots empty and focus goes back to 5 for the next try.
+            is PinVerdict.Wrong -> _state.value = _state.value?.copy(digits = 0, triesLeft = v.triesLeft, lockedUntil = null, focus = FIVE)
+            is PinVerdict.Locked -> _state.value = _state.value?.copy(digits = 0, triesLeft = null, lockedUntil = v.until, focus = FORGOT)
+            PinVerdict.NoPin -> _state.value?.let { _state.value = PinPadState(panel = PadPanel.NO_PIN, step = it.step) }
+        }
+    }
+
     /** While locked the grid is dimmed and does nothing, so focus stays on Forgot PIN?. */
     private fun moveTo(i: Int) { if (!lockedNow()) _state.value = _state.value?.copy(focus = i) }
+
+    private val bottom: Int get() = if (_state.value?.step?.forgotShown == false) ZERO else FORGOT
 
     private fun up(i: Int) = when {
         i == FORGOT -> ZERO
@@ -194,7 +290,8 @@ class PinPad(
 
     private fun down(i: Int) = when {
         i == FORGOT -> FORGOT
-        i >= KEYS.size - COLUMNS -> FORGOT
+        // Forgot PIN? shows only while a PIN is checked: typing a new one, the bottom row is the last.
+        i >= KEYS.size - COLUMNS -> if (bottom == FORGOT) FORGOT else i
         else -> i + COLUMNS
     }
 
@@ -215,8 +312,12 @@ class PinPad(
         /** Forgot PIN?, below the grid. */
         const val FORGOT = 12
         const val MAX_DIGITS = 6
+        const val MIN_DIGITS = 4
         val ARROWS = setOf(RemoteKey.UP, RemoteKey.DOWN, RemoteKey.LEFT, RemoteKey.RIGHT)
 
         private fun String.digitOf(): Int? = singleOrNull()?.takeIf { it in '0'..'9' }?.let { it - '0' }
     }
 }
+
+/** Forgot PIN? shows while a PIN is checked, not while a new one is typed. */
+val PinStep.forgotShown: Boolean get() = this == PinStep.UNLOCK || this == PinStep.CURRENT
