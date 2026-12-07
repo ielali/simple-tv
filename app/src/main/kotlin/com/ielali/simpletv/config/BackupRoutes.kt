@@ -83,6 +83,8 @@ class BackupRoutes(
     private val random: SecureRandom = SecureRandom(),
     /** For tests: runs just before export or apply waits for [authLock], to order a race on purpose. */
     private val beforeAuthLock: suspend () -> Unit = {},
+    /** Told when a backup has been made, for Settings' "Last backup" (M7). */
+    private val exported: suspend (Long) -> Unit = {},
 ) {
     @Serializable data class ExportRequest(val passphrase: String = "", val confirm: String = "")
 
@@ -187,6 +189,7 @@ class BackupRoutes(
             } finally {
                 exporting.unlock()
             }
+            runCatching { exported(clock()) }
             call.respondBytes(sealed, ContentType.Application.OctetStream)
         }
 
@@ -241,7 +244,7 @@ class BackupRoutes(
                     ?: return@post call.problem(HttpStatusCode.BadRequest, "This check has run out. Check the file again.", "expired")
                 val id = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
                 try {
-                    withContext(Dispatchers.IO) { journal.stage(id, p.files) }
+                    withContext(Dispatchers.IO) { journal.stage(id, BackupContents.keepPin(p.files, pin())) }
                 } catch (e: IllegalStateException) {
                     return@post call.problem(HttpStatusCode.Conflict, RESTORE_WAITING, "restoring")
                 } catch (e: Exception) {
@@ -251,7 +254,8 @@ class BackupRoutes(
                     restoreId = id,
                     restartsNow = false,
                     restored = p.files.keys.toList(),
-                    signIn = if ("secrets.json" in p.files) p.hasPin else !pin().isNullOrEmpty(),
+                    // The TV's PIN stays when it has one (keepPin); otherwise the backup brings its own.
+                    signIn = !pin().isNullOrEmpty() || ("secrets.json" in p.files && p.hasPin),
                 )
             }
             // Asked before answering; the restart itself waits until the answer has gone. Every session

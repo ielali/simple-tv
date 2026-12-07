@@ -123,6 +123,13 @@ class ConfigServer(
         restart = { app.restartForRestore() },
         scope = app.appScope,
         authLock = authLock,
+        exported = app.backupHistory::exported,
+    )
+
+    /** This page on or off (M7): the answer goes out, then the server stops. */
+    private val pageRoutes = PageRoutes(
+        save = app::savePageServer,
+        stopSoon = { app.appScope.launch(Dispatchers.IO) { kotlinx.coroutines.delay(500); app.stopPageServer() } },
     )
 
     @Serializable
@@ -169,6 +176,12 @@ class ConfigServer(
         val restoreId: String? = null,
         /** The TV could not finish that restore (a full disk): it tries again at each start. */
         val restoreStuck: Boolean = false,
+        /** Whether this page stays on in Full mode (M7); Simple mode always keeps it on. */
+        val pageServer: Boolean = true,
+        /** The TV's mode, for the page's "This setup page" screen. */
+        val mode: String = "SIMPLE",
+        /** When a backup was last downloaded, or null. */
+        val lastBackupAt: Long? = null,
     )
 
     @Serializable
@@ -245,6 +258,9 @@ class ConfigServer(
             restorePending = app.restoreJournal.pending(),
             restoreId = app.restoreJournal.pendingId(),
             restoreStuck = app.restoreJournal.pending() && app.restoreJournal.result()?.done == false,
+            pageServer = app.settings.current().pageServer,
+            mode = app.settings.current().mode.name,
+            lastBackupAt = app.backupHistory.lastBackupAt(),
         )
     }
 
@@ -358,6 +374,7 @@ class ConfigServer(
                 with(content) { install() }
                 with(preview) { install() }
                 with(backup) { install() }
+                with(pageRoutes) { install() }
             }
         }
         val started = runCatching { engine?.start(wait = false) }

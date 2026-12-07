@@ -56,7 +56,8 @@ object BackupContents {
         // A pause is a moment's state on the TV it was taken on: a restored TV starts with its guard on.
         // A restore ends first run (M7): a backup taken mid-way must not reopen the page without a PIN.
         "settings.json" to Kind("settings", "damaged settings", AppSettings.serializer()) {
-            SettingsMerge.sanitize(it).copy(guardPausedUntil = 0L, firstRunDone = true)
+            // And the setup page comes back on: a restore is finished from the page (ADR-037, M7).
+            SettingsMerge.sanitize(it).copy(guardPausedUntil = 0L, firstRunDone = true, pageServer = true)
         },
         "queue_progress.json" to Kind("film and series places", "damaged film and series places", QueuePlayback.ProgressFile.serializer()),
         "watch_progress.json" to Kind("places where films and episodes stopped", "damaged places where films and episodes stopped", WatchFile.serializer()) { WatchProgress.clean(it, System.currentTimeMillis()) },
@@ -72,6 +73,18 @@ object BackupContents {
     sealed interface Prepared {
         class Ready(val files: Map<String, ByteArray>) : Prepared
         class Damaged(val message: String) : Prepared
+    }
+
+    /**
+     * The PIN a restore leaves (M7, ADR-037 as amended): the TV's own when it has one, so a restore can
+     * neither remove the PIN nor bring back an old one; otherwise the backup's. Every other key in the
+     * backup's secrets.json is restored as it is. [files] are already prepared.
+     */
+    fun keepPin(files: Map<String, ByteArray>, currentPin: String?): Map<String, ByteArray> {
+        val pin = currentPin?.takeIf { it.isNotEmpty() } ?: return files
+        val secrets = files["secrets.json"] ?: return files
+        val s = read.decodeFromString(SecretsStore.Secrets.serializer(), secrets.decodeToString())
+        return files + ("secrets.json" to write.encodeToString(SecretsStore.Secrets.serializer(), s.copy(pin = pin)).toByteArray())
     }
 
     /** Reads, checks and cleans each of [files] as its store would; the first that fails names the damage. */

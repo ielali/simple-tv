@@ -66,6 +66,11 @@ data class AppSettings(
      */
     val firstRunDone: Boolean? = null,
     /**
+     * Whether the setup page runs in Full mode (M7, ADR-033). Simple mode always runs it, and entering
+     * Simple mode turns it back on (`ModeRules.withMode`). Written only through its own route or the TV.
+     */
+    val pageServer: Boolean = true,
+    /**
      * Subtitles for Full mode's films and series (M5, plan Q6): null off, "any", or a language code.
      * One choice for the household, made on the TV while one plays or on the page. Film channels
      * keep their own (PlaylistSpec).
