@@ -144,6 +144,12 @@ class SimpleTvApp : Application() {
 
     private var configServer: ConfigServer? = null
 
+    /** Whether this was an existing install when this process started (M7, FirstRun). */
+    private var householdAtStart = true
+
+    /** Whether first run is over: the saved answer, or until it is saved, what this start found. */
+    fun firstRunDone(): Boolean = com.ielali.simpletv.data.FirstRun.isDone(settings.current().firstRunDone, householdAtStart)
+
     /** Imported backups: staged by the page, put in place at the start of the process (ADR-037). */
     val restoreJournal by lazy { RestoreJournal(filesDir, dirSync = AndroidDirSync) }
 
@@ -205,8 +211,21 @@ class SimpleTvApp : Application() {
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
             override fun onActivityDestroyed(activity: Activity) = Unit
         })
+        // Before any store opens its file: an install that has the household's files never sees first
+        // run (S8). A restore just put in place counts as one.
+        householdAtStart = com.ielali.simpletv.data.FirstRun.existingInstall(
+            householdFound = com.ielali.simpletv.data.FirstRun.householdFound { java.io.File(filesDir, it).exists() },
+            updated = runCatching { packageManager.getPackageInfo(packageName, 0).let { it.firstInstallTime != it.lastUpdateTime } }.getOrDefault(true),
+        )
         channels = ChannelRepository(this)
         settings = SettingsRepository(this)
+        com.ielali.simpletv.data.FirstRun.decide(settings.current().firstRunDone, householdAtStart)?.let { done ->
+            // Saved before anything else runs, once in the install's life, so a restart decides nothing again.
+            // A write that fails (a full disk) never stops the TV starting: this start goes on with the
+            // answer in memory, and the next start decides again from the same files.
+            runCatching { kotlinx.coroutines.runBlocking { settings.update { if (it.firstRunDone == null) it.copy(firstRunDone = done) else it } } }
+                .onFailure { Log.e("TellySetup", "Could not save whether first run is over", it) }
+        }
         providers = ProviderRepository(this)
         // A debug build beside the release app never turns its own guard on (S8, BootTakeover).
         guard = YieldingGuard(GuardFactory.create(this)) {

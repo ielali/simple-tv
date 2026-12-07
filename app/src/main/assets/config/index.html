@@ -576,6 +576,9 @@ async function api(path, opts = {}) {
     showLogin();
     throw new ApiError(body.error, 401, body);
   }
+  // A TV updated without a PIN (M7): nothing else until one is set. Thrown as a 401, like a sign-in, so
+  // every caller that stays quiet while the sign-in screen takes over (toasts, previews) stays quiet now.
+  if (res.status === 403 && body && body.code === 'setpin') { showSetPin(); throw new ApiError(body.error, 401, body); }
   if (!res.ok) throw new ApiError((body && body.error) || 'Something went wrong on the TV. Try again.', res.status, body);
   return body;
 }
@@ -602,6 +605,7 @@ async function apiFile(path, { body, type = 'application/json', headers: extra =
     showLogin();
     throw new ApiError(b.error, 401, b);
   }
+  if (res.status === 403 && b && b.code === 'setpin') { showSetPin(); throw new ApiError(b.error, 401, b); }
   throw new ApiError((b && b.error) || (res.status === 413 ? 'This file is too big to be a Telly backup.' : 'Something went wrong on the TV. Try again.'), res.status, b);
 }
 const GET = (p) => api(p);
@@ -1103,6 +1107,8 @@ const preview = (() => {
 const screens = {};
 let renderSeq = 0;
 async function render() {
+  // Set a PIN stays until a PIN is saved: going back in the browser's history does not get round it.
+  if (setPinShown) return;
   parseRoute();
   preview.leave(route.name);
   const seq = ++renderSeq;
@@ -3368,14 +3374,14 @@ screens.settings = (() => {
           ${st.pinSet && state.token ? '<div><button class="btn ghost" id="signOut" style="padding:0">Sign out on this device</button></div>' : ''}</div>
         </section>
         <section class="card col g12">
-          <div class="f g12"><h2 class="sec grow" id="pinH">Lock this page with a PIN</h2><button class="sw ${st.pinSet ? 'on' : ''}" id="pinSw" role="switch" aria-checked="${st.pinSet}" aria-labelledby="pinH"></button></div>
-          <p class="muted">${st.pinSet ? 'This page asks for the PIN. It also leaves Simple mode on the TV: hold OK on the remote for 4 seconds, then type it. The TV never shows it; if you forget it, this page can ask the TV for a one-time code.' : 'Anyone on your Wi-Fi can open this page today. A PIN of 4 to 6 digits keeps it to you, and lets you leave Simple mode from the remote.'}</p>
+          <div class="f g12"><h2 class="sec grow" id="pinH">PIN</h2>${st.pinSet ? `<span class="pill ok">${ico('lock', 14)}Set</span>` : '<span class="pill warn">Not set</span>'}</div>
+          <p class="muted">Opens this page, shows hidden categories on the TV and leaves Simple mode. 4 to 6 digits. It can be changed but not removed, and the TV never shows it.</p>
           ${changeNote ? '<p class="hint">You signed in with the TV\u2019s code. Choose a new PIN now.</p>' : ''}
           ${pinMode ? `<label class="field"><span>${st.pinSet ? 'New PIN' : 'Choose a PIN'}</span>
               <div class="pin" aria-hidden="true">${Array.from({ length: 6 }, (_, i) => `<span class="${i === pinDraft.length ? 'cur' : ''}">${i < pinDraft.length ? '•' : ''}</span>`).join('')}</div>
               <input id="pinIn" class="sr" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" value="${esc(pinDraft)}" aria-label="PIN, 4 to 6 digits"></label>
             <div class="f fw g8"><button class="btn pri" id="pinSave" ${pinDraft.length >= 4 ? '' : 'disabled'}>Save PIN</button><button class="btn" id="pinCancel">Cancel</button></div>`
-            : st.pinSet ? '<div><button class="btn" id="pinChange">Change PIN</button></div>' : ''}
+            : `<div><button class="btn" id="pinChange">${st.pinSet ? 'Change PIN' : 'Choose a PIN'}</button></div>`}
         </section>
         ${backupCard()}
         ${keysCard()}
@@ -3459,12 +3465,6 @@ screens.settings = (() => {
     $$('[data-yt]', el).forEach((b) => b.onclick = () => setSetting({ youtubePlayback: b.dataset.yt }));
     $('#keySave', el).onclick = async () => { const v = $('#ytKey').value.trim(); if (!v) return; try { await saving(() => PUT('/api/youtube/key', { key: v }), 'Saved. @ links work now.'); state.status = await GET('/api/status'); paint(); } catch (e) { /* toast */ } };
     const kr = $('#keyRemove', el); if (kr) kr.onclick = async () => { try { await saving(() => PUT('/api/youtube/key', { key: '' }), 'Removed.'); state.status = await GET('/api/status'); paint(); } catch (e) { /* toast */ } };
-    $('#pinSw', el).onclick = async () => {
-      if (!state.status.pinSet) { pinMode = 'set'; pinDraft = ''; paint(); $('#pinIn').focus(); return; }
-      const ok = await dialog({ title: 'Remove the PIN?', text: 'Anyone on your Wi-Fi will be able to change the TV from this page.', ok: 'Remove PIN', danger: true });
-      if (!ok) return;
-      try { await saving(() => PUT('/api/auth/pin', { pin: '' }), 'PIN removed.'); state.token = null; store.sset('stv.token', null); state.status = await GET('/api/status'); paint(); } catch (e) { /* toast */ }
-    };
     const pc = $('#pinChange', el); if (pc) pc.onclick = () => { pinMode = 'set'; pinDraft = ''; paint(); $('#pinIn').focus(); };
     const pi = $('#pinIn', el);
     if (pi) {
@@ -3728,7 +3728,7 @@ async function showLogin() {
   if (loginShown) return; loginShown = true;
   // 'pin', or 'code' once the TV shows a one-time code (ADR-033): the TV never shows the PIN itself.
   let pin = ''; let msg = null; let lockedUntil = 0; let busy = false; let mode = 'pin';
-  try { const a = await GET('/api/auth'); if (!a.pinSet || a.signedIn) { loginShown = false; render(); return; } lockedUntil = a.lockedUntil ? Date.now() + (a.lockedUntil - a.now) : 0; } catch (e) { /* show the form anyway */ }
+  try { const a = await GET('/api/auth'); if (a.setPinFirst) { loginShown = false; showSetPin(); return; } if (!a.pinSet || a.signedIn) { loginShown = false; render(); return; } lockedUntil = a.lockedUntil ? Date.now() + (a.lockedUntil - a.now) : 0; } catch (e) { /* show the form anyway */ }
   let tick = null;
   const locked = () => lockedUntil > Date.now();
   function paint() {
@@ -3796,6 +3796,50 @@ async function showLogin() {
   paint();
 }
 
+/* ---------- Set a PIN (a TV updated without one, M7) ---------- */
+let setPinShown = false;
+function showSetPin() {
+  if (setPinShown) return; setPinShown = true; loginShown = false;
+  let pin = ''; let msg = null; let busy = false;
+  function paint() {
+    $('#app').className = 'app ' + currentSize;
+    $('#app').innerHTML = `<div class="solo grow"><div class="center col g24" style="max-width:420px">
+      <div class="icobox pr" style="width:56px;height:56px;border-radius:18px">${ico('lock', 26)}</div>
+      <div><h1 class="h1">Set a PIN for this TV</h1><p class="muted">This TV was updated and has no PIN yet. Choose 4 to 6 digits. You will use it to open this page, to show hidden categories on the TV and to leave Simple mode.</p></div>
+      <label class="col g8"><span class="sr">PIN</span>
+        <div class="pin ${msg ? 'bad' : ''}" role="img" aria-label="PIN digits entered">${Array.from({ length: 6 }, (_, i) => `<span class="${i === pin.length ? 'cur' : ''}">${i < pin.length ? '•' : ''}</span>`).join('')}</div>
+        <input id="pinIn" class="sr" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="new-password" value="${esc(pin)}" aria-label="PIN, 4 to 6 digits">
+      </label>
+      ${msg ? `<div class="pill err wrap" role="alert">${esc(msg)}</div>` : ''}
+      <div class="keypad">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'].map((k) => k === '' ? '<span></span>' : `<button class="ibtn bd" data-k="${k}" aria-label="${k === 'del' ? 'Delete' : 'Digit ' + k}">${k === 'del' ? '⌫' : k}</button>`).join('')}</div>
+      <button class="btn pri block ${pin.length < 4 || busy ? 'dis' : ''}" id="setPin">${busy ? '<span class="spin"></span>' : ''}Set PIN</button>
+      <p class="hint">The TV never shows your PIN. If you forget it, the TV can show a one-time code instead.</p>
+    </div></div>`;
+    document.title = 'Set a PIN · Telly';
+    const inp = $('#pinIn');
+    if (currentSize !== 'phone') inp.focus();
+    inp.oninput = () => { pin = inp.value.replace(/\D/g, '').slice(0, 6); msg = null; paint(); };
+    inp.onkeydown = (e) => { if (e.key === 'Enter') submit(); };
+    $$('[data-k]').forEach((b) => b.onclick = () => { if (b.dataset.k === 'del') pin = pin.slice(0, -1); else if (pin.length < 6) pin += b.dataset.k; msg = null; paint(); });
+    $('#setPin').onclick = submit;
+  }
+  async function submit() {
+    if (pin.length < 4 || busy) return;
+    busy = true; paint();
+    try {
+      const r = await PUT('/api/auth/pin', { pin });
+      state.token = r.token || null; store.sset('stv.token', state.token);
+      setPinShown = false; render();
+    } catch (e) {
+      busy = false; pin = '';
+      // Someone else set one meanwhile: sign in with it instead.
+      if (e.status === 401 && e.body.code === 'signin') { setPinShown = false; showLogin(); return; }
+      msg = e.status === 0 ? "Couldn't reach the TV. Check it's on." : e.message; paint();
+    }
+  }
+  paint();
+}
+
 /* ---------- Start ---------- */
 applyTheme();
 $('#app').className = 'app ' + currentSize;
@@ -3804,10 +3848,11 @@ $('#app').className = 'app ' + currentSize;
   try {
     const a = await GET('/api/auth');
     if (a.pinSet && !a.signedIn) { state.token = null; store.sset('stv.token', null); showLogin(); }
+    else if (a.setPinFirst) showSetPin();
     else render();
   } catch (e) { if (e.status !== 401) render(); }
-  setInterval(() => { if (!document.hidden && !loginShown && route.name !== 'first') refreshNow(); }, 15000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && !loginShown) refreshNow(); });
+  setInterval(() => { if (!document.hidden && !loginShown && !setPinShown && route.name !== 'first') refreshNow(); }, 15000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !loginShown && !setPinShown) refreshNow(); });
 })();
 </script>
 </body>

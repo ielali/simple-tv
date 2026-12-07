@@ -12,8 +12,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Setting, changing or removing the page's PIN (ADR-015). Setting the first PIN needs no sign-in (there
- * was nothing to sign in with); changing or removing one does. Either way everyone else is signed out.
+ * Setting or changing the page's PIN (ADR-015). Setting the first PIN needs no sign-in (there was
+ * nothing to sign in with); changing one does. Either way everyone else is signed out. From M7 the PIN
+ * can be changed but not removed (ADR-033).
  *
  * Signing in is here too, for the same lock. Runs under [authLock], the lock export and an import's commit take too, and checks the sign-in again
  * inside it: a PIN saved a moment ago (by another phone) is never overwritten by a request the gate let
@@ -22,7 +23,7 @@ import kotlinx.coroutines.sync.withLock
 class PinRoutes(
     private val auth: PinAuth,
     private val pin: () -> String?,
-    private val setPin: suspend (String?) -> Unit,
+    private val setPin: suspend (String) -> Unit,
     private val authLock: Mutex,
     /** True while an imported backup waits to be put in place: the PIN it carries would replace any saved now. */
     private val restorePending: () -> Boolean,
@@ -76,8 +77,9 @@ class PinRoutes(
 
         put("/api/auth/pin") {
             val requested = call.receive<ConfigServer.PinRequest>().pin.trim()
-            if (requested.isNotEmpty() && !PinAuth.isValidPin(requested)) {
-                call.respond(HttpStatusCode.BadRequest, ConfigServer.ErrorBody("Use 4 to 6 digits."))
+            if (!PinAuth.isValidPin(requested)) {
+                val why = if (requested.isEmpty() && !pin().isNullOrEmpty()) "The PIN can be changed but not removed." else "Use 4 to 6 digits."
+                call.respond(HttpStatusCode.BadRequest, ConfigServer.ErrorBody(why))
                 return@put
             }
             val session = PinGate.tokenOf(call.request.headers[HttpHeaders.Authorization])
@@ -87,9 +89,9 @@ class PinRoutes(
                 // "Replace" staged a restore since the gate let this in: its PIN would win at the restart.
                 if (restorePending()) return@put call.respond(HttpStatusCode.Conflict, ConfigServer.ErrorBody(RESTORE_WAITING, "restoring"))
                 if (!pin().isNullOrEmpty() && !auth.isValid(session)) return@withLock null
-                setPin(requested.ifEmpty { null })
+                setPin(requested)
                 auth.reset()
-                ConfigServer.PinResponse(pinSet = requested.isNotEmpty(), token = if (requested.isNotEmpty()) auth.issue() else null)
+                ConfigServer.PinResponse(pinSet = true, token = auth.issue())
             }
             if (saved == null) {
                 call.respond(HttpStatusCode.Unauthorized, ConfigServer.ErrorBody("Sign in with the PIN first.", "signin"))

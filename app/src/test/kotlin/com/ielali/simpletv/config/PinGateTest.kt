@@ -31,6 +31,7 @@ class PinGateTest {
     private val auth = PinAuth()
     @Volatile private var pin: String? = "1234"
     @Volatile private var restoring = false
+    @Volatile private var setupDone = false
     private lateinit var engine: ApplicationEngine
     private var port = 0
 
@@ -39,7 +40,7 @@ class PinGateTest {
         engine = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
             install(ContentNegotiation) { json() }
             routing {
-                pinGate(auth) { !pin.isNullOrEmpty() }
+                pinGate(auth, pinSet = { !pin.isNullOrEmpty() }, setupDone = { setupDone }, restorePending = { restoring })
                 restoreGate { restoring }
                 get("/") { call.respondText("page") }
                 get("/api/auth") { call.respondText("auth") }
@@ -47,6 +48,7 @@ class PinGateTest {
                 post("/api/auth/forgot") { call.respondText("code shown") }
                 get("/api/auth/forgot") { call.respondText("not a route the page uses") }
                 get("/api/status") { call.respondText("status") }
+                post("/api/status") { call.respondText("not a route the page uses") }
                 post("/api/backup/export") { call.respondText("exported") }
                 put("/api/auth/pin") { call.respondText("pin set") }
                 post("/api/erase") { call.respondText("erased") }
@@ -56,6 +58,7 @@ class PinGateTest {
                 get("/preview/{token}/{name}") { call.respondText("preview") }
                 post("/api/auth/logout") { call.respondText("out") }
                 post("/api/backup/cancel") { call.respondText("cancelled") }
+                get("/api/backup/result") { call.respondText("pending") }
                 post("/preview/{token}") { call.respondText("not api") }
             }
         }.start(wait = false)
@@ -131,7 +134,7 @@ class PinGateTest {
     }
 
     @Test
-    fun `without a PIN everything is open`() {
+    fun `without a PIN everything is open during first run`() {
         pin = null
         assertEquals(200, status("POST", "/api/backup/export"))
         assertEquals(200, status("POST", "/%61pi/backup/export"))
@@ -170,5 +173,63 @@ class PinGateTest {
     fun `forgot PIN still answers while a restore waits`() {
         restoring = true
         assertEquals(200, status("POST", "/api/auth/forgot"))
+    }
+
+    @Test
+    fun `after first run a TV without a PIN only lets the page set one`() {
+        pin = null
+        setupDone = true
+        for ((method, path) in listOf("POST" to "/api/backup/export", "GET" to "/api/channels/7", "PUT" to "/api/catalog/p1/visibility",
+            "POST" to "/api/erase", "POST" to "//api/erase", "POST" to "/%61pi/erase", "POST" to "/api/backup/cancel")) {
+            val answer = head(method, path)
+            assertEquals("$method $path", "403", answer[0].split(' ')[1])
+        }
+        // What the page needs to show Set a PIN, and setting it.
+        assertEquals(200, status("GET", "/api/auth"))
+        assertEquals(200, status("GET", "/api/status"))
+        assertEquals(200, status("PUT", "/api/auth/pin"))
+        assertEquals(200, status("POST", "/api/auth/login"))
+        assertEquals(200, status("POST", "/api/auth/forgot"))
+        assertEquals(200, status("GET", "/"))
+        assertEquals(200, status("GET", "/preview/abc/0.ts"))
+        // Only the open methods: these spellings are not the open routes.
+        assertEquals(403, status("GET", "/api/auth/forgot"))
+        assertEquals(403, status("POST", "/api/auth/logout"))
+        assertEquals(403, status("POST", "/api/status"))
+        // A restore's result stays readable: it says only pending, ok or failed for an id its page knows (ADR-037).
+        assertEquals(200, status("GET", "/api/backup/result"))
+        // A session from before does not get round it: there is no PIN to have signed in with.
+        assertEquals(403, status("POST", "/api/backup/export", token = auth.issue()))
+    }
+
+    @Test
+    fun `a TV without a PIN whose restore waits can still cancel it`() {
+        pin = null
+        setupDone = true
+        restoring = true
+        assertEquals(200, status("POST", "/api/backup/cancel"))
+        assertEquals(200, status("GET", "/api/channels/7"))
+        // Every other write still waits for the restart.
+        assertEquals(409, status("POST", "/api/erase"))
+        restoring = false
+        assertEquals(403, status("POST", "/api/backup/cancel"))
+    }
+
+    @Test
+    fun `the set a PIN answer says so`() {
+        pin = null
+        setupDone = true
+        val body = Socket(InetAddress.getLoopbackAddress(), port).use { s ->
+            s.getOutputStream().write("GET /api/channels/7 HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".toByteArray())
+            s.getInputStream().bufferedReader().readText()
+        }
+        assertTrue(body, body.contains("\"setpin\""))
+    }
+
+    @Test
+    fun `once the PIN is set the ordinary gate takes over`() {
+        setupDone = true
+        assertEquals(401, status("POST", "/api/backup/export"))
+        assertEquals(200, status("POST", "/api/backup/export", token = auth.issue()))
     }
 }

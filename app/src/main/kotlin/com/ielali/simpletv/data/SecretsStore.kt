@@ -31,7 +31,11 @@ class SecretsStore(context: Context) {
     /** Read, change and write as one step: two saves at once must never undo each other. */
     private suspend fun update(change: (Secrets) -> Secrets) = store.update(change)
 
-    suspend fun setPin(pin: String?) = update { it.copy(pin = pin?.takeIf { p -> p.isNotEmpty() }) }
+    /** From M7 the PIN can be changed but not removed (ADR-033): only a valid one is ever saved. */
+    suspend fun setPin(pin: String) {
+        require(com.ielali.simpletv.config.PinAuth.isValidPin(pin)) { "A PIN is 4 to 6 digits" }
+        update { it.copy(pin = pin) }
+    }
     suspend fun setYouTubeClient(id: String?, secret: String?) = update {
         it.copy(ytClientId = id?.trim()?.takeIf { v -> v.isNotEmpty() }, ytClientSecret = secret?.trim()?.takeIf { v -> v.isNotEmpty() })
     }

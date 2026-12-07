@@ -172,7 +172,14 @@ class ConfigServer(
     )
 
     @Serializable
-    data class AuthState(val pinSet: Boolean, val signedIn: Boolean, val lockedUntil: Long, val now: Long)
+    data class AuthState(
+        val pinSet: Boolean,
+        val signedIn: Boolean,
+        val lockedUntil: Long,
+        val now: Long,
+        /** No PIN and first run is over (M7): the page shows Set a PIN before anything else. */
+        val setPinFirst: Boolean = false,
+    )
 
     @Serializable
     data class LoginRequest(val pin: String = "", val code: String = "")
@@ -247,7 +254,7 @@ class ConfigServer(
         engine = embeddedServer(CIO, port = page.port, host = "0.0.0.0") {
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }) }
             routing {
-                pinGate(auth, ::pinSet)
+                pinGate(auth, ::pinSet, setupDone = app::firstRunDone, restorePending = app.restoreJournal::pending)
                 restoreGate(app.restoreJournal::pending)
                 get("/") {
                     val html = withContext(Dispatchers.IO) { appContext.assets.open("config/index.html").bufferedReader().readText() }
@@ -308,6 +315,9 @@ class ConfigServer(
                         appContext.filesDir.listFiles()?.forEach { it.deleteRecursively() }
                         java.io.File(appContext.applicationInfo.dataDir, "shared_prefs").listFiles()?.forEach { it.delete() }
                         appContext.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+                        // "Telly then starts as new": first run again, though this install was once updated
+                        // (which would otherwise mark it an existing install, FirstRun).
+                        runCatching { java.io.File(appContext.filesDir, "settings.json").writeText(com.ielali.simpletv.data.FirstRun.ERASED_SETTINGS) }
                         android.os.Process.killProcess(android.os.Process.myPid())
                     }
                 }
@@ -376,9 +386,9 @@ class ConfigServer(
     private fun Route.authRoutes() {
         get("/api/auth") {
             val signedIn = !pinSet() || auth.isValid(tokenOf(call.request.headers[HttpHeaders.Authorization]))
-            call.respond(AuthState(pinSet(), signedIn, auth.lockedUntil(), System.currentTimeMillis()))
+            call.respond(AuthState(pinSet(), signedIn, auth.lockedUntil(), System.currentTimeMillis(), setPinFirst = !pinSet() && app.firstRunDone() && !app.restoreJournal.pending()))
         }
-        // Signing in, and setting, changing or removing the PIN, under the lock export and import take too.
+        // Signing in, and setting or changing the PIN, under the lock export and import take too.
         with(pinRoutes) { install() }
         post("/api/auth/logout") {
             auth.revoke(tokenOf(call.request.headers[HttpHeaders.Authorization]))

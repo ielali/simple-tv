@@ -54,7 +54,10 @@ object BackupContents {
             ProviderList(version = 1, providers = l.providers.map(ProviderRepository::tidy))
         },
         // A pause is a moment's state on the TV it was taken on: a restored TV starts with its guard on.
-        "settings.json" to Kind("settings", "damaged settings", AppSettings.serializer()) { SettingsMerge.sanitize(it).copy(guardPausedUntil = 0L) },
+        // A restore ends first run (M7): a backup taken mid-way must not reopen the page without a PIN.
+        "settings.json" to Kind("settings", "damaged settings", AppSettings.serializer()) {
+            SettingsMerge.sanitize(it).copy(guardPausedUntil = 0L, firstRunDone = true)
+        },
         "queue_progress.json" to Kind("film and series places", "damaged film and series places", QueuePlayback.ProgressFile.serializer()),
         "watch_progress.json" to Kind("places where films and episodes stopped", "damaged places where films and episodes stopped", WatchFile.serializer()) { WatchProgress.clean(it, System.currentTimeMillis()) },
         "youtube_playlists.json" to Kind("YouTube playlist places", "damaged YouTube playlist places", spots),

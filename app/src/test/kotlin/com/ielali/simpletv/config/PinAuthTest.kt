@@ -51,6 +51,9 @@ class PinAuthTest {
         assertTrue(PinAuth.isValidPin("123456"))
         assertFalse(PinAuth.isValidPin("123"))
         assertFalse(PinAuth.isValidPin("12a4"))
+        // Digits the remote cannot type (Android's \d takes them; the JVM's does not, so this guards the spelling).
+        assertFalse(PinAuth.isValidPin("\u0661\u0662\u0663\u0664"))
+        assertFalse(PinAuth.isValidPin("\uFF11\uFF12\uFF13\uFF14"))
         assertEquals(PinAuth.LoginResult.NoPin, auth.login("1234", null))
     }
 
