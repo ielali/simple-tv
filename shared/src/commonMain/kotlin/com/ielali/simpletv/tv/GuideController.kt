@@ -26,6 +26,12 @@ interface GuideData {
      * whole), so its channels outside My channels may find no listings in it.
      */
     fun limited(source: LiveSource): Boolean = false
+
+    /**
+     * Fetches the provider's short guide for [channel], a subscription's channel the XMLTV guides
+     * leave empty (M6 slice 5); whether it found programmes, which [keys] then name.
+     */
+    suspend fun shortGuide(channel: LiveChannel): Boolean = false
 }
 
 /** A list the Guide can show (Q2): My channels, or one of a subscription's live categories. */
@@ -136,6 +142,12 @@ class GuideController(
      * cancels, so a check always answers.
      */
     private var checkGen = 0
+    /** Asks the provider's short guide for the rows on screen once focus rests (slice 5). */
+    private var shortJob: Job? = null
+    /** The screen ([first] row and [gen]) [shortJob] is for: another one starts it over. */
+    private var shortAnchor: Pair<Int, Int>? = null
+    /** Rows of this list already asked for: one with no answer is not asked again for the list. */
+    private val shortTried = HashSet<String>()
     /** Counts the plays asked for: a subscription's channel checked (F4) plays only if nothing has happened since. */
     private var playGen = 0
 
@@ -179,6 +191,7 @@ class GuideController(
     /** Another tab is chosen: the Guide is not drawn and stops keeping time until [open] or [enter]. */
     fun hide() {
         ticker?.cancel()
+        shortJob?.cancel(); shortAnchor = null
         leave()
     }
 
@@ -559,6 +572,8 @@ class GuideController(
     private fun drop() {
         gen++
         jobs.forEach { it.cancel() }; jobs.clear()
+        shortJob?.cancel(); shortAnchor = null
+        shortTried.clear()
         pages.clear(); loadingPages.clear()
         cells.clear(); loadingCells.clear(); stale.clear()
         listRead = false
@@ -653,6 +668,43 @@ class GuideController(
         wanted.filter { it !in pages && it !in loadingPages }.forEach(::loadPage)
         prune(first, last)
         loadCells(first, last)
+        restShort(first)
+    }
+
+    /**
+     * Once the rows on screen have rested [SHORT_REST_MS], asks the provider's short guide, one row at
+     * a time, for each subscription's channel the XMLTV guides left empty (Q5). Another screen (a move
+     * that scrolls, another list or window) drops the wait and whatever answers after it.
+     */
+    private fun restShort(first: Int) {
+        val anchor = first to gen
+        if (anchor == shortAnchor && shortJob?.isActive == true) return
+        if (anchor != shortAnchor) { shortJob?.cancel(); shortAnchor = anchor }
+        if (_state.value.rows.none { it != null && wantsShort(it) } && _state.value.rows.all { it != null && it.channel.key in cells }) return
+        val g = gen
+        shortJob = scope.launch {
+            delay(SHORT_REST_MS)
+            while (true) {
+                val s = _state.value
+                if (g != gen || s.checking || s.first != first) return@launch
+                val ch = s.rows.firstOrNull { it != null && wantsShort(it) }?.channel ?: return@launch
+                shortTried += ch.key
+                val found = runCatching { guide.shortGuide(ch) }.getOrDefault(false)
+                if (g != gen || _state.value.first != first) return@launch
+                if (found) {
+                    // Read again with the short guide among its keys.
+                    cells.remove(ch.key); stale.remove(ch.key)
+                    showRows(_state.value.row)
+                }
+            }
+        }
+    }
+
+    /** A subscription's own channel whose programmes are read and empty, not yet asked for. */
+    private fun wantsShort(r: GuideRow): Boolean {
+        val ch = r.channel
+        return ch.lineupId == null && ch.providerId != null && ch.itemId != null && !ch.youtube && !ch.queue &&
+            ch.key !in shortTried && ch.key in cells && r.cells?.all { it.programme == null } == true
     }
 
     /** Keeps only the cells of rows near the screen: a long list visited row by row holds no more. */
@@ -737,6 +789,8 @@ class GuideController(
         /** Cells kept before those far from the screen are let go. */
         const val KEPT_CELLS = 4 * LOOKAHEAD + VISIBLE_ROWS
         const val TICK_MS = 60_000L
+        /** How long the rows on screen rest before their short guides are asked for. */
+        const val SHORT_REST_MS = 700L
         /** Rows the category list draws, and pages by. */
         const val SWITCHER_ROWS = 6
         private val PAGE_DOWN_KEYS = setOf(RemoteKey.CHANNEL_DOWN, RemoteKey.PAGE_DOWN)

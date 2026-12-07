@@ -376,6 +376,17 @@ own, read like the other XMLTV guides and matched by the streams' `epg_channel_i
 whose short guide is empty. Channels loaded through the provider's playlist get their stream id
 from the end of their address for the short guide.
 
+Update (M6, Guide grid): My channels' entries keep this order in the Guide, as on their banner, and
+read the XMLTV guide channel they match while the short guide has not come. A subscription's channel
+outside My channels goes the other way: the XMLTV guides first (the provider's own, then the free
+ones), then `get_short_epg`. The short guide is asked only for rows on the Guide's screen that the
+XMLTV guides leave empty, once the rows rest for 0.7 s, one request at a time. These answers are
+kept in memory only, and dropped when the screen moves on before they arrive. One gate serves the
+lineup's sweep and the Guide alike: one request per stream, and after a failure that stream waits
+5 minutes, doubling up to an hour. Answers are named by the server, account and stream, so an
+account change never shows the old titles. Why this order: browsing a category must not turn into
+a request per channel, and the whole guide answers most rows in one read.
+
 Update (M2, ADR-038): guides are kept in the cache database for every channel, from an hour ago to
 24 hours ahead; a guide too big for the TV keeps only My channels' programmes.
 
