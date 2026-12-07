@@ -199,6 +199,12 @@ class TellyDatabaseTest {
     }
 
     @Test
+    fun `a guide still being read is not shown even asked for by its staged key`() = runTest {
+        guide.addProgrammes("~free|a", listOf(p(100, 200, "Staged")))
+        assertEquals(emptyMap(), guide.programmesIn(listOf("~free|a"), from = 100, to = 300))
+    }
+
+    @Test
     fun `the grid's read takes more channels than SQLite takes in one query`() = runTest {
         val keys = (0 until 1200).map { "free|c$it" }
         guide.replaceSource("free", keys.map { GuideChannel(it, it.substringAfter('|'), listOf(it), "free") }, keys.associateWith { listOf(p(0, 100, it)) })

@@ -247,15 +247,17 @@ object GuideMatch {
 
         /**
          * The guide channel for a channel of subscription [providerId] (null: none) with guide id
-         * [epgId] and [name] as the provider sends it: by id in its own guide, then the free guides;
-         * then by tidied name in the same order.
+         * [epgId] and [name] as the provider sends it: its own guide by id, then by tidied name; then
+         * the free guides, by id, then by name.
          */
         fun match(epgId: String?, name: String, providerId: String?): String? {
             val own = providerId?.let(GuidePlan::providerSources).orEmpty()
-            val sources = order.filter { it in own || !GuidePlan.isProviderSource(it) }.mapNotNull(bySource::get)
-            epgId?.lowercase()?.takeIf { it.isNotEmpty() }?.let { id -> sources.firstNotNullOfOrNull { it.first[id] }?.let { return it } }
-            val n = normalise(name).takeIf { it.isNotEmpty() } ?: return null
-            return sources.firstNotNullOfOrNull { it.second[n] }
+            val id = epgId?.lowercase()?.takeIf { it.isNotEmpty() }
+            val n = normalise(name).takeIf { it.isNotEmpty() }
+            fun find(sources: List<Pair<Map<String, String>, Map<String, String>>>): String? =
+                id?.let { i -> sources.firstNotNullOfOrNull { it.first[i] } } ?: n?.let { k -> sources.firstNotNullOfOrNull { it.second[k] } }
+            return find(order.filter { it in own }.mapNotNull(bySource::get))
+                ?: find(order.filter { !GuidePlan.isProviderSource(it) }.mapNotNull(bySource::get))
         }
     }
 }

@@ -39,14 +39,19 @@ class GuideMatchTest {
     }
 
     @Test
-    fun `an id in any of its guides wins over a name`() {
-        // The free guide's id beats the provider's own guide's name.
+    fun `its own guide by name wins over a free guide by id`() {
         val s = GuideMatch.Scoped(
             listOf(gc("xt:p1", "a", "Seven"), gc("free", "seven.au", "Seven Sydney")),
             order = listOf("xt:p1", "free"),
         )
-        assertEquals("free|seven.au", s.match("seven.au", "Seven", "p1"))
+        assertEquals("xt:p1|a", s.match("seven.au", "Seven", "p1"))
         assertEquals("xt:p1|a", s.match(null, "Seven", "p1"))
+        // Within the free guides an id still comes before a name.
+        val f = GuideMatch.Scoped(
+            listOf(gc("free", "x", "Seven"), gc("other", "seven.au", "Something")),
+            order = listOf("free", "other"),
+        )
+        assertEquals("other|seven.au", f.match("seven.au", "Seven", "p1"))
     }
 
     @Test

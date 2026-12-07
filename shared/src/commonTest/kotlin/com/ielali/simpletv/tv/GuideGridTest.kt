@@ -57,6 +57,20 @@ class GuideGridTest {
     }
 
     @Test
+    fun `paging stops where the guide last read ends`() {
+        // Read at 06:00: kept until 06:00 tomorrow. At 17:00 the last window ends by then, not at 17:00.
+        val read = at(6, 0)
+        val now = at(17, 0)
+        val until = read + 24 * 60 * min
+        val last = GuideGrid.latest(now, utc, until)
+        assertTrue(GuideGrid.end(last) <= until)
+        assertTrue(GuideGrid.end(last) + 30 * min > until)
+        assertEquals(last, GuideGrid.later(last, now, utc, until))
+        // Never before the live start, however old the guide.
+        assertEquals(GuideGrid.liveStart(now, utc), GuideGrid.latest(now, utc, until = read))
+    }
+
+    @Test
     fun `cells are clipped to the window and gaps are cells without a programme`() {
         val from = at(20, 0)
         val cells = GuideGrid.cells(

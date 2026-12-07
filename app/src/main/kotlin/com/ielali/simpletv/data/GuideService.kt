@@ -5,6 +5,7 @@ import android.util.Log
 import android.util.Xml
 import com.ielali.simpletv.data.db.GuideImport
 import com.ielali.simpletv.data.db.TellyDatabase
+import com.ielali.simpletv.tv.GuideRows
 import com.ielali.simpletv.tv.LiveChannel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -195,6 +196,7 @@ class GuideService(
                 if (!force && old != null && old.ok && clock() - old.fetchedAt < 12 * HOUR) continue
                 val st = withContext(Dispatchers.IO) { download(s, old) }
                 saveStatuses { it + (s.id to st) }
+                if (st.ok) runCatching { rebuildScoped() }
             }
             dao.prune(before = clock() - HOUR)
         } catch (e: CancellationException) {
@@ -295,6 +297,14 @@ class GuideService(
     private fun rebuildIndex() {
         val all = guideChannels.entries.sortedBy { (id, _) -> if (id.startsWith("m3u:") || id.startsWith("xt:")) 0 else 1 }.flatMap { it.value }
         index = GuideMatch.Index(all)
+        rebuildScoped()
+    }
+
+    /**
+     * Only the Guide grid's index: rebuilt after each source is swapped in, so the grid follows a new
+     * guide at once. The banner's index above keeps its old timing (rebuilt when a refresh ends).
+     */
+    private fun rebuildScoped() {
         // Subscriptions' own guides, then the free guides in the order chosen (ADR-020).
         val chosen = chosenIds().map { id -> if (id.startsWith("http://", true) || id.startsWith("https://", true)) "url:" + id.hashCode().toUInt().toString(16) else id }
         val order = guideChannels.keys.sortedWith(compareBy({ if (GuidePlan.isProviderSource(it)) 0 else 1 }, { chosen.indexOf(it).let { i -> if (i < 0) Int.MAX_VALUE else i } }))
@@ -366,19 +376,19 @@ class GuideService(
     fun gridKeys(rows: List<LiveChannel>): Map<String, List<String>> {
         val lineup = channels.current().channels.associateBy { it.id }
         val sc = scoped
-        return rows.associate { row ->
-            val keys = when {
-                row.youtube || row.queue -> emptyList()
-                row.lineupId != null -> lineup[row.lineupId]?.takeIf { it.type == SourceType.STREAM }?.let { ch ->
-                    val m = match(ch)
-                    val shortKey = shortKeyFor(ch)?.takeIf { short[ch.id]?.second?.isNotEmpty() == true }
-                    GuidePlan.gridKeys(m.how, m.key, shortKey)
-                }.orEmpty()
-                else -> listOfNotNull(sc?.match(row.epgId, row.rawName ?: row.name, row.providerId))
-            }
-            row.key to keys
+        val lineupKeys = { id: String ->
+            lineup[id]?.takeIf { it.type == SourceType.STREAM }?.let { ch ->
+                val m = match(ch)
+                val shortKey = shortKeyFor(ch)?.takeIf { short[ch.id]?.second?.isNotEmpty() == true }
+                GuidePlan.gridKeys(m.how, m.key, shortKey)
+            }.orEmpty()
         }
+        return rows.associate { row -> row.key to GuideRows.keys(row, lineupKeys, sc) }
     }
+
+    /** How far ahead the guide reaches: a day after the latest guide read that worked (GuidePlan.window). */
+    fun keptUntil(): Long =
+        (statuses.current().sources.values.filter { it.ok }.maxOfOrNull { it.fetchedAt } ?: clock()) + 24 * HOUR
 
     /** Programmes of [keys] overlapping [from] to [to], for the Guide grid. */
     suspend fun programmesIn(keys: Collection<String>, from: Long, to: Long): Map<String, List<Programme>> =

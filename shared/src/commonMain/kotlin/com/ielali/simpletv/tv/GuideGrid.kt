@@ -38,11 +38,15 @@ object GuideGrid {
 
     fun end(start: Long): Long = start + LENGTH
 
-    /** The furthest the window goes: the last half hour whose window ends within what is kept. */
-    fun latest(now: Long, tz: TimeZone): Long = maxOf(liveStart(now, tz), slotOf(now + AHEAD - LENGTH, tz))
+    /**
+     * The furthest the window goes: the last half hour whose window ends within what is kept, a day
+     * ahead of now or, when the guide was last read earlier, [until] (a day after that read).
+     */
+    fun latest(now: Long, tz: TimeZone, until: Long = now + AHEAD): Long =
+        maxOf(liveStart(now, tz), slotOf(minOf(until, now + AHEAD) - LENGTH, tz))
 
     /** The window an hour later, at most [latest]. */
-    fun later(start: Long, now: Long, tz: TimeZone): Long = minOf(start + STRIDE, latest(now, tz))
+    fun later(start: Long, now: Long, tz: TimeZone, until: Long = now + AHEAD): Long = minOf(start + STRIDE, latest(now, tz, until))
 
     /** The window an hour earlier, at least [liveStart]. */
     fun earlier(start: Long, now: Long, tz: TimeZone): Long = maxOf(start - STRIDE, liveStart(now, tz))

@@ -85,11 +85,14 @@ abstract class GuideDao {
     /**
      * The Guide grid's rows (M6): every programme of the guide channels [keys] that overlaps [from] to
      * [to] (end exclusive), each channel's in start order with ties in the order written, as NowNext.of
-     * reads them. Channels with none are left out. Asked in batches below SQLite's variable limit.
+     * reads them. Channels with none are left out. Asked in batches below SQLite's variable limit, all
+     * in one read transaction so a guide swapped in meanwhile is seen whole or not at all. A staged
+     * key (a guide still being read, GuideImport) is never read, even asked for by name.
      */
+    @Transaction
     open suspend fun programmesIn(keys: Collection<String>, from: Long, to: Long): Map<String, List<Programme>> {
         val out = LinkedHashMap<String, MutableList<Programme>>()
-        for (batch in keys.distinct().chunked(MAX_KEYS)) {
+        for (batch in keys.filterNot { it.startsWith(GuideImport.STAGE) }.distinct().chunked(MAX_KEYS)) {
             for (row in windowRows(batch, from, to)) out.getOrPut(row.channel) { ArrayList() } += row.toProgramme()
         }
         return out
