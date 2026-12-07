@@ -1027,6 +1027,21 @@ class LiveControllerTest {
         assertNull(form.state.value)
     }
 
+    @Test fun `the filter's form closes when its category is hidden from the page`() = runTest {
+        val data = FakeData()
+        val c = live(data)
+        val form = TvForm(backgroundScope, newToken = { "tok" }, submit = { _, _ -> null })
+        c.form = form
+        toBrowse(c)
+        c.press(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.RIGHT); runCurrent()
+        c.press(RemoteKey.UP, RemoteKey.OK)
+        assertTrue(form.isOpen)
+        data.sizes = mapOf("News" to 214, "Kids" to 9)
+        c.refreshCategories(); runCurrent()
+        assertFalse(c.state.value.browse!!.editingFilter)
+        assertNull(form.state.value)
+    }
+
     @Test fun `the filter narrows the open category and BACK clears it`() = runTest {
         val data = FakeData()
         val c = live(data)

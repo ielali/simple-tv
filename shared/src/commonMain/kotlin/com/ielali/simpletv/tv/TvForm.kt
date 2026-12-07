@@ -1,6 +1,8 @@
 package com.ielali.simpletv.tv
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,8 +32,8 @@ enum class FormProblem(val field: FormField?) {
     ADDRESS_BAD(FormField.ADDRESS),
     /** A username without a password, or the other way round. */
     LOGIN_MISSING(FormField.USERNAME),
-    /** The provider refused the username and password. */
-    LOGIN(FormField.USERNAME),
+    /** The provider refused the username and password: the password is the one to type again (board Run-wrong). */
+    LOGIN(FormField.PASSWORD),
     /** No server by that name, or nothing at that address. */
     ADDRESS(FormField.ADDRESS),
     UNREACHABLE(null),
@@ -64,7 +66,10 @@ data class TvFormState(
     fun value(f: FormField): String = values[f].orEmpty()
 }
 
-/** One field as the phone sees it: a secret's value is never sent, only whether it is [set]. */
+/**
+ * One field as the phone sees it. A [secret] one's value is never sent, only whether it is [set]: the
+ * password, and an address that carries more than its server (a playlist link's login, ADR-024).
+ */
 data class PhoneField(val field: FormField, val secret: Boolean, val value: String?, val set: Boolean)
 
 data class PhoneForm(val kind: FormKind, val fields: List<PhoneField>)
@@ -96,6 +101,9 @@ class TvForm(
     /** Counts openings: an answer to a form that has since closed, or opened again, is dropped. */
     private var session = 0
 
+    /** Connect's try: BACK cancels it, so nothing is saved for a form already closed. */
+    private var trying: Job? = null
+
     val isOpen: Boolean get() = _state.value != null
 
     /** Whether the form's screen has the remote: open and not Live TV's filter. */
@@ -111,6 +119,8 @@ class TvForm(
 
     fun close() {
         session++
+        trying?.cancel()
+        trying = null
         _state.value = null
     }
 
@@ -118,17 +128,20 @@ class TvForm(
     fun onKey(key: RemoteKey?, repeat: Boolean = false): Boolean {
         val s = _state.value ?: return false
         if (s.kind == FormKind.FILTER || key == null) return false
+        // Every change below is made on the state as it is then, not on [s]: a phone's fill landing
+        // meanwhile (another thread) is kept, and its used token never comes back.
         if (s.editing) {
             // The system keyboard and the field have every key but BACK, which ends the typing.
             if (key != RemoteKey.BACK && key != RemoteKey.ESCAPE) return false
-            if (!repeat) _state.value = s.copy(editing = false)
+            if (!repeat) _state.update { c -> c?.copy(editing = false) }
             return true
         }
         if (repeat && key != RemoteKey.UP && key != RemoteKey.DOWN) return true
         when (key) {
-            RemoteKey.UP -> if (!s.busy) _state.value = s.copy(focus = (s.focus - 1).coerceAtLeast(0))
-            RemoteKey.DOWN -> if (!s.busy) _state.value = s.copy(focus = (s.focus + 1).coerceAtMost(s.kind.fields.size))
-            RemoteKey.OK -> if (s.onConnect) connect() else if (!s.busy) _state.value = s.copy(editing = true)
+            RemoteKey.UP -> _state.update { c -> if (c == null || c.busy) c else c.copy(focus = (c.focus - 1).coerceAtLeast(0)) }
+            RemoteKey.DOWN -> _state.update { c -> if (c == null || c.busy) c else c.copy(focus = (c.focus + 1).coerceAtMost(c.kind.fields.size)) }
+            RemoteKey.OK -> if (s.onConnect) connect() else _state.update { c -> if (c == null || c.busy || c.onConnect) c else c.copy(editing = true) }
+            // BACK also stops a Connect being tried: nothing is saved for a form that closed.
             RemoteKey.BACK, RemoteKey.ESCAPE -> close()
             // Number keys and the rest tune or open nothing while the form is open.
             else -> Unit
@@ -156,33 +169,40 @@ class TvForm(
 
     /** A touch on Connect. */
     fun tapConnect() {
-        val s = _state.value ?: return
-        if (s.busy) return
-        _state.value = s.copy(focus = s.kind.fields.size, editing = false)
+        _state.update { c -> if (c == null || c.busy) c else c.copy(focus = c.kind.fields.size, editing = false) }
         connect()
     }
 
     private fun connect() {
-        val s = _state.value ?: return
-        if (s.busy) return
-        val missing = missing(s)
-        if (missing != null) {
-            _state.value = s.copy(problem = missing, focus = s.kind.fields.indexOf(missing.field).coerceAtLeast(0))
-            return
+        // What is tried is what the form holds as Connect is chosen, taken in the same change that
+        // marks it busy: a phone's fill either lands before (and is tried) or is refused as BUSY.
+        var started: TvFormState? = null
+        _state.update { c ->
+            started = null
+            when {
+                c == null || c.busy -> c
+                missing(c) != null -> missing(c)!!.let { m -> c.copy(problem = m, focus = c.kind.fields.indexOf(m.field).coerceAtLeast(0)) }
+                else -> c.copy(busy = true, problem = null).also { started = it }
+            }
         }
-        _state.value = s.copy(busy = true, problem = null)
+        val s = started ?: return
         val asked = session
-        val kind = s.kind
-        val values = s.values
-        scope.launch {
-            val problem = runCatching { submit(kind, values) }.getOrElse { FormProblem.OTHER }
+        trying = scope.launch {
+            val problem = try {
+                submit(s.kind, s.values)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                FormProblem.OTHER
+            }
             if (asked != session) return@launch
+            trying = null
             if (problem == null) {
                 close()
-                done?.invoke(kind)
+                done?.invoke(s.kind)
             } else {
                 _state.update { c ->
-                    c?.copy(busy = false, problem = problem, fromPhone = false, focus = problem.field?.let { kind.fields.indexOf(it) }?.takeIf { it >= 0 } ?: c.focus)
+                    c?.copy(busy = false, problem = problem, fromPhone = false, focus = problem.field?.let { s.kind.fields.indexOf(it) }?.takeIf { it >= 0 } ?: c.focus)
                 }
             }
         }
@@ -200,20 +220,24 @@ class TvForm(
         return PhoneForm(
             s.kind,
             s.kind.fields.map { f ->
-                PhoneField(f, f.secret, if (f.secret) null else s.value(f), s.value(f).isNotEmpty())
+                val hidden = hidden(f, s.value(f))
+                PhoneField(f, hidden, if (hidden) null else s.value(f), s.value(f).isNotEmpty())
             },
         )
     }
 
     /**
      * The phone sends the form (Typing-filled). Only the open form's own fields are taken, each cut to
-     * [MAX_LENGTH]; a blank secret keeps what the TV has. The token is used up: a new one replaces it.
+     * [MAX_LENGTH]; a blank secret (one the phone was not shown) keeps what the TV has. The token is
+     * used up: a new one replaces it.
      */
     fun fill(token: String, values: Map<String, String>): FillResult {
         val fresh = newToken()
         var result = FillResult.REFUSED
         var applied: Pair<FormKind, Map<FormField, String>>? = null
         _state.update { s ->
+            // The change may be tried again (another change landed first): nothing from a try that lost stays.
+            applied = null
             when {
                 s == null || !sameToken(s.token, token) -> { result = FillResult.REFUSED; s }
                 s.busy -> { result = FillResult.BUSY; s }
@@ -221,7 +245,7 @@ class TvForm(
                     val got = s.kind.fields.mapNotNull { f ->
                         val v = values[f.key] ?: return@mapNotNull null
                         val clean = (if (f.secret) v else v.trim()).take(MAX_LENGTH)
-                        if (f.secret && clean.isEmpty()) null else f to clean
+                        if (clean.isEmpty() && hidden(f, s.value(f))) null else f to clean
                     }.toMap()
                     result = FillResult.FILLED
                     applied = s.kind to (s.values + got)
@@ -246,5 +270,19 @@ class TvForm(
     companion object {
         /** The longest value a field keeps: room for any playlist link. */
         const val MAX_LENGTH = 2048
+
+        /**
+         * Whether the phone may not be shown [value] of [f]: a password, or an address with more than
+         * its scheme, server and port (a login before the server, a path, a query), since a playlist
+         * link carries the account's password (ADR-024: the page never gets one back).
+         */
+        fun hidden(f: FormField, value: String): Boolean = when (f) {
+            FormField.PASSWORD -> true
+            FormField.ADDRESS -> {
+                val rest = value.trim().substringAfter("://", value.trim()).removeSuffix("/")
+                rest.any { it == '/' || it == '@' || it == '?' || it == '#' || it == '\\' }
+            }
+            else -> false
+        }
     }
 }

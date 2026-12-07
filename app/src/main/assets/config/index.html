@@ -741,6 +741,9 @@ const go = (hash) => { if (location.hash === hash) render(); else location.hash 
 let leaving = false;
 window.addEventListener('hashchange', async () => {
   if (leaving) return;
+  // A form's QR code opened in a tab already showing one (scanned again): that form, with its new token.
+  const formToken = tvFormToken();
+  if (formToken !== null) { showTvForm(formToken); return; }
   const prev = route.hashShown;
   if (screens.lineup.dirty() && prev && prev.startsWith('#/lineup') && !location.hash.startsWith('#/lineup')) {
     const n = screens.lineup.changeCount();
@@ -3912,12 +3915,14 @@ function showSetPin() {
  * up by one send. A password typed on the TV is never shown here.
  */
 let tvFormShown = false;
+/** Counts the forms shown: one replaced by a newer scan paints nothing more. */
+let tvFormGen = 0;
 function tvFormToken() {
   const h = location.hash.replace(/^#\/?/, ''); const [path, query] = h.split('?');
   return path === 'tv-form' ? (new URLSearchParams(query || '').get('t') || '') : null;
 }
 const TV_FIELDS = {
-  address: { label: 'Server address', type: 'url', mode: 'url', hint: 'The server from your provider, like http://tv.example.com, or a playlist link.' },
+  address: { label: 'Server address', type: 'text', mode: 'url', hint: 'The server from your provider, like http://tv.example.com, or a playlist link.' },
   username: { label: 'Username', type: 'text', mode: 'text', hint: 'Leave empty for a playlist link.' },
   password: { label: 'Password', type: 'password', mode: 'text', hint: '' },
   filter: { label: 'Channel name', type: 'search', mode: 'text', hint: 'Part of a channel’s name. The TV shows the channels that match.' },
@@ -3925,6 +3930,7 @@ const TV_FIELDS = {
 const TV_FORMS = { add_subscription: ['Add subscription', 'Send to the TV'], filter: ['Filter channels', 'Send to the TV'] };
 async function showTvForm(token) {
   tvFormShown = true;
+  const gen = ++tvFormGen;
   try { history.replaceState(null, '', location.pathname + '#/tv-form'); } catch (e) { /* old browser */ }
   let view = null; let msg = null; let busy = false; let sent = false; const typed = {};
   const call = async (method, body) => {
@@ -3941,6 +3947,7 @@ async function showTvForm(token) {
     return b;
   };
   function paint() {
+    if (gen !== tvFormGen) return;
     $('#app').className = 'app ' + currentSize;
     const [title, send] = (view && TV_FORMS[view.kind]) || ['Type on your phone', 'Send to the TV'];
     let inner;
@@ -3955,12 +3962,14 @@ async function showTvForm(token) {
           ${view.fields.map((f) => {
             const d = TV_FIELDS[f.name] || { label: f.name, type: 'text', mode: 'text', hint: '' };
             const v = typed[f.name] !== undefined ? typed[f.name] : (f.secret ? '' : (f.value || ''));
-            return `<label class="field"><span>${esc(d.label)}</span><span class="inp"><input name="${esc(f.name)}" type="${d.type}" inputmode="${d.mode}" value="${esc(v)}" ${f.secret && f.set ? 'placeholder="Already typed on the TV"' : ''} autocomplete="${f.secret ? 'new-password' : 'off'}" autocapitalize="off" spellcheck="false" dir="ltr"></span>${d.hint ? `<span class="hint">${esc(d.hint)}</span>` : ''}</label>`;
+            // A secret (the password, or a playlist link with its login) is never shown: empty keeps the TV's.
+            const kept = f.secret && f.set ? `placeholder="Already typed on the TV"` : '';
+            return `<label class="field"><span>${esc(d.label)}</span><span class="inp"><input name="${esc(f.name)}" type="${d.type}" inputmode="${d.mode}" value="${esc(v)}" ${kept} autocomplete="${f.name === 'password' ? 'new-password' : 'off'}" autocapitalize="off" spellcheck="false" dir="ltr"></span>${d.hint ? `<span class="hint">${esc(d.hint)}</span>` : ''}</label>`;
           }).join('')}
           ${msg ? `<div class="pill err wrap" role="alert">${esc(msg)}</div>` : ''}
           <button class="btn pri block ${busy ? 'dis' : ''}" type="submit">${busy ? '<span class="spin"></span>' : ''}${esc(send)}</button>
         </form>
-        <p class="hint">This only fills in the form on the TV. Nothing is saved until Connect is chosen there.</p>`;
+        ${view.kind === 'filter' ? '' : '<p class="hint">This only fills in the form on the TV. Nothing is saved until Connect is chosen there.</p>'}`;
     }
     $('#app').innerHTML = `<div class="solo grow"><div class="center col g16" style="max-width:420px;width:100%"><div class="logo-mark">${TELLY_MARK}</div>${inner}</div></div>`;
     document.title = title + ' · Telly';

@@ -268,6 +268,7 @@
     <string name="form_connecting">Connecting…</string>
     <string name="form_from_phone">Filled in from your phone</string>
     <string name="form_or_phone">Or type on your phone</string>
+    <string name="form_offline">This TV is not on a network. Connect it to Wi-Fi to type on your phone.</string>
     <string name="form_page_off">The setup page is off. Turn it on in Settings to type on your phone.</string>
     <string name="form_problem_address_missing">Type the server address first.</string>
     <string name="form_problem_address_bad">That doesn\'t look like an address. It looks like http://tv.example.com</string>

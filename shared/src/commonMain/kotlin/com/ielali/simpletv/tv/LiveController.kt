@@ -533,6 +533,8 @@ class LiveController(
                         editingFilter = b.editingFilter && kept >= 0, firstCategory = window(cc, b.firstCategory, cats.size, VISIBLE_CATEGORIES),
                     ),
                 )
+                // The filter being typed went with its category: so does its QR code's form.
+                if (b.editingFilter && kept < 0) closeFilterForm()
                 loadList(focus)
             }
             LiveScreen.SOURCES -> Unit
