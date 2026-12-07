@@ -179,7 +179,7 @@ class BackupRoutesTest {
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }) }
             routing {
                 if (gate) {
-                    pinGate(auth) { !secrets.current().pin.isNullOrEmpty() }
+                    pinGate(auth, pinSet = { !secrets.current().pin.isNullOrEmpty() }, setupDone = { false })
                     restoreGate(journal::pending)
                 }
                 with(pinRoutes) { install() }
@@ -745,6 +745,29 @@ class BackupRoutesTest {
         assertEquals(applying!!.text, 401, applying!!.status)
         assertFalse(journal.pending())
         assertEquals(0, restarts)
+    }
+
+    @Test
+    fun `the PIN can be changed but not removed`() {
+        setUpTv(pin = "1234")
+        serve(routes())
+        val session = auth.issue()
+        val removed = ask("PUT", "/api/auth/pin", """{"pin":""}""".toByteArray(), token = session)
+        assertEquals(removed.text, 400, removed.status)
+        assertTrue(removed.text, removed.text.contains("can be changed but not removed"))
+        assertEquals("1234", secrets.current().pin)
+        val changed = ask("PUT", "/api/auth/pin", """{"pin":"5678"}""".toByteArray(), token = session)
+        assertEquals(changed.text, 200, changed.status)
+        assertEquals("5678", secrets.current().pin)
+    }
+
+    @Test
+    fun `no PIN cannot be saved as a PIN`() {
+        setUpTv(pin = null)
+        serve(routes())
+        val answer = ask("PUT", "/api/auth/pin", """{"pin":"  "}""".toByteArray())
+        assertEquals(answer.text, 400, answer.status)
+        assertEquals(null, secrets.current().pin)
     }
 
     @Test

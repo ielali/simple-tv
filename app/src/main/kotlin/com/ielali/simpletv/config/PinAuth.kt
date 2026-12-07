@@ -138,7 +138,7 @@ class PinAuth(
     @Synchronized
     fun revoke(token: String?) { if (token != null) sessions.remove(token) }
 
-    /** Changing or removing the PIN signs everyone out. */
+    /** Setting or changing the PIN signs everyone out. */
     @Synchronized
     fun reset() {
         _code.value = null

@@ -172,7 +172,14 @@ class ConfigServer(
     )
 
     @Serializable
-    data class AuthState(val pinSet: Boolean, val signedIn: Boolean, val lockedUntil: Long, val now: Long)
+    data class AuthState(
+        val pinSet: Boolean,
+        val signedIn: Boolean,
+        val lockedUntil: Long,
+        val now: Long,
+        /** No PIN and first run is over (M7): the page shows Set a PIN before anything else. */
+        val setPinFirst: Boolean = false,
+    )
 
     @Serializable
     data class LoginRequest(val pin: String = "", val code: String = "")
@@ -247,7 +254,7 @@ class ConfigServer(
         engine = embeddedServer(CIO, port = page.port, host = "0.0.0.0") {
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }) }
             routing {
-                pinGate(auth, ::pinSet)
+                pinGate(auth, ::pinSet, setupDone = app::firstRunDone)
                 restoreGate(app.restoreJournal::pending)
                 get("/") {
                     val html = withContext(Dispatchers.IO) { appContext.assets.open("config/index.html").bufferedReader().readText() }
@@ -376,9 +383,9 @@ class ConfigServer(
     private fun Route.authRoutes() {
         get("/api/auth") {
             val signedIn = !pinSet() || auth.isValid(tokenOf(call.request.headers[HttpHeaders.Authorization]))
-            call.respond(AuthState(pinSet(), signedIn, auth.lockedUntil(), System.currentTimeMillis()))
+            call.respond(AuthState(pinSet(), signedIn, auth.lockedUntil(), System.currentTimeMillis(), setPinFirst = !pinSet() && app.firstRunDone()))
         }
-        // Signing in, and setting, changing or removing the PIN, under the lock export and import take too.
+        // Signing in, and setting or changing the PIN, under the lock export and import take too.
         with(pinRoutes) { install() }
         post("/api/auth/logout") {
             auth.revoke(tokenOf(call.request.headers[HttpHeaders.Authorization]))

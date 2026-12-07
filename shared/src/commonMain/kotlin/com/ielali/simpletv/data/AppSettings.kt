@@ -61,6 +61,11 @@ data class AppSettings(
     /** Categories the page showed or hid on the TV, beyond the adult-name rule (M4, F4). */
     val categoryChoices: CategoryChoices = CategoryChoices(),
     /**
+     * Whether first run is over (M7, `FirstRun`): null until the first start of an M7 build decides it,
+     * true on every install that had the household's files then. Written only by Telly, never the page.
+     */
+    val firstRunDone: Boolean? = null,
+    /**
      * Subtitles for Full mode's films and series (M5, plan Q6): null off, "any", or a language code.
      * One choice for the household, made on the TV while one plays or on the page. Film channels
      * keep their own (PlaylistSpec).
