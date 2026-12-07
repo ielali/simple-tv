@@ -518,16 +518,16 @@ class LiveController(
         }
     }
 
-    /** Plays [ch] full screen; up and down then move through the list it was chosen from. */
     /**
-     * Plays [ch] full screen from another tab (Search): [place] is the list up and down move through.
-     * Live TV's screens stay as they were; BACK there is the other tab's to handle.
+     * Plays [ch] full screen from another tab (Search, the Guide): [place] is the list up and down move
+     * through, [origin] the tab BACK returns to. Live TV's screens stay as they were; BACK there is the
+     * other tab's to handle.
      */
-    fun play(ch: LiveChannel, place: Place) {
+    fun play(ch: LiveChannel, place: Place, origin: PlayOrigin? = null) {
         previewJob?.cancel()
         beforeReveal = null
         _state.update { it.copy(playing = ch) }
-        player.open(ch, place)
+        player.open(ch, place, origin)
     }
 
     private fun watch(ch: LiveChannel) {

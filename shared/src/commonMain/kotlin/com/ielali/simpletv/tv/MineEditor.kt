@@ -57,8 +57,9 @@ class MineEditor(
      * [inMine]: chosen in My channels (Home's cards, its category, YouTube's), so Mine-options with Move.
      * A lineup entry met in a subscription's category gets the Options board instead, on Watch, with no
      * number (F3) and Remove in place of Add. Add is left out once the next number would pass 9999.
+     * [watch]: where this dialog's Watch plays from (the Guide, M6); by default Live TV's.
      */
-    fun open(ch: LiveChannel, inMine: Boolean = true): Boolean {
+    fun open(ch: LiveChannel, inMine: Boolean = true, watch: ((LiveChannel) -> Unit)? = null): Boolean {
         val numbers = mine().mapNotNull { it.number }
         val next = MyChannelsEdit.next(numbers)
         val dialog = when {
@@ -74,8 +75,12 @@ class MineEditor(
             else -> return false
         }
         _state.value = MineEditState(options = dialog)
+        watchHere = watch
         return true
     }
+
+    /** Where Watch plays from for the dialog open now: the Guide's own list (M6), else Live TV's. */
+    private var watchHere: ((LiveChannel) -> Unit)? = null
 
     /** Adds [ch] to My channels (the hero's Add, the Options' Add). */
     fun add(ch: LiveChannel) {
@@ -114,7 +119,7 @@ class MineEditor(
         close()
         val ch = o.channel
         when (o.focused) {
-            ChannelOption.WATCH -> watch(ch)
+            ChannelOption.WATCH -> (watchHere ?: watch)(ch)
             ChannelOption.ADD -> add(ch)
             ChannelOption.REMOVE -> scope.launch { if (runCatching { data.remove(ch) }.isSuccess) changed(null) }
             ChannelOption.MOVE -> {
