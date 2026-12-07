@@ -1416,6 +1416,36 @@ Decided in M5 (#8):
   title list with a failed category list keeps that kind too. A refresh that fails on the live list still
   repairs My channels' addresses from the channels that loaded (S8).
 
+Decided in M6 (#9):
+- **Window and paging** (Q1, §8): 2.5 hours drawn in 30-minute columns, from the half hour before the
+  one now falls in (20:41 shows 20:00 to 22:30). RIGHT past the last cell moves the window an hour
+  later, as far as the guide reaches (a day after its last good read); LEFT never goes before that
+  start. Unpaged, the window moves on by itself on the half hour. UP and DOWN keep the focused time,
+  not the cell's index; held arrows speed up as in Categories; channel up and down move five rows.
+- **Category switcher** (Q2, not drawn): a pill at the start of the time row names the list shown.
+  UP from the top row reaches it, OK opens a solid "Show in the guide" list: My channels, then each
+  subscription's live categories in the provider's order with the subscription's name beside them.
+  Six rows show; hidden categories and YouTube are left out. The choice lasts the session.
+- **OK on a later programme** (Q3): plays the channel, so OK is never dead; the hint then reads
+  "Watch channel".
+- **Rows with no guide** (Q4): one "No guide data" cell across the window, which OK still plays.
+- **Sources** (Q5, ADR-020): My channels' entries read what their banner reads. A subscription's own
+  channel reads its provider's XMLTV guide, then the free guides, then, for rows on screen that
+  those leave empty, the provider's short guide once focus rests 0.7 s. Over a guide kept for My
+  channels only, a subscription's category notes that its rows may be empty.
+- **BACK** (Q6): closes the category list, or cancels typed digits, first; then ADR-036's rule
+  (content to the tab row, then Live TV). The hint names what BACK does.
+- **Open in guide** (Q7): in Channel options from Live TV only. It opens the Guide on the list the
+  channel came from, on that channel's programme now; a filtered list opens the whole category, and
+  YouTube opens My channels. A category hidden meanwhile opens My channels and is never named.
+- **Playing from the Guide** (Q8): full screen with the banner; up and down move through the Guide's
+  list; BACK returns to the Guide on the channel then playing. A number typed in the Guide, or in its
+  playback, goes to Live TV as from any tab.
+- **Hiding** (F4): the page hiding a category, the PIN's reveal ending, or a catalog refresh blanks a
+  subscription's category at once. Its name stays off the pill until the TV has checked that the
+  category is still shown, then the Guide reads it again or goes back to My channels. Options or
+  full screen on a channel now hidden close; Watch checks the channel first. My channels carry on.
+
 Sizes are drawn, not yet seen on a TV:
 each screen is checked at 1080p on the Kogan. The Arabic strings are a draft.
 
