@@ -180,8 +180,11 @@ class TvModeTest {
         assertTrue(ModeRules.pageRuns(AppSettings(mode = TvMode.SIMPLE, pageServer = false)))
         assertTrue(ModeRules.pageRuns(AppSettings(mode = TvMode.FULL, pageServer = true)))
         assertFalse(ModeRules.pageRuns(AppSettings(mode = TvMode.FULL, pageServer = false)))
-        assertTrue(ModeRules.canTurnPageOff(TvMode.FULL))
-        assertFalse(ModeRules.canTurnPageOff(TvMode.SIMPLE))
+        assertEquals(null, ModeRules.pageSwitch(TvMode.FULL, on = false, restorePending = false))
+        assertEquals(PageRefusal.SIMPLE, ModeRules.pageSwitch(TvMode.SIMPLE, on = false, restorePending = false))
+        assertEquals(null, ModeRules.pageSwitch(TvMode.SIMPLE, on = true, restorePending = false))
+        assertEquals(PageRefusal.RESTORING, ModeRules.pageSwitch(TvMode.FULL, on = false, restorePending = true))
+        assertEquals(PageRefusal.RESTORING, ModeRules.pageSwitch(TvMode.FULL, on = true, restorePending = true))
     }
 
     @Test

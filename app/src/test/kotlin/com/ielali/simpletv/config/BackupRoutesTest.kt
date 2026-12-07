@@ -793,6 +793,19 @@ class BackupRoutesTest {
     }
 
     @Test
+    fun `a backup without settings still ends first run and keeps the TV's settings`() {
+        setUpTv(pin = null)
+        runBlocking { settings.replace(AppSettings(guardEnabled = false, firstRunDone = false, pageServer = false)) }
+        val token = summary(inspect(backupOf(sampleBackup - "settings.json"))).token
+        assertEquals(200, apply(token).status)
+        journal.complete()
+        val s = restored("settings.json", AppSettings.serializer(), AppSettings())
+        assertEquals(true, s.firstRunDone)
+        assertEquals(true, s.pageServer)
+        assertEquals(false, s.guardEnabled)
+    }
+
+    @Test
     fun `downloading a backup records when`() {
         var at: Long? = null
         serve(routes(exported = { at = it }))

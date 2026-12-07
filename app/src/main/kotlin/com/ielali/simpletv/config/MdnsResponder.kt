@@ -27,11 +27,22 @@ class MdnsResponder(
 
     private val group = InetSocketAddress(InetAddress.getByName(MdnsMessage.GROUP), MdnsMessage.PORT)
 
+    /**
+     * The setup page is off (M7, Full mode): the name is taken back with a goodbye and nothing is
+     * answered until the page is on again.
+     */
+    @Volatile var paused: Boolean = false
+
     /** The name and address last announced, until a goodbye takes them back. */
     private var announced: Pair<String, List<Int>>? = null
 
     fun start() = thread(isDaemon = true, name = "mdns") {
         while (true) {
+            if (paused) {
+                name = null
+                Thread.sleep(PAUSED_MS)
+                continue
+            }
             var pause = NO_NETWORK_MS
             try {
                 val ip = lanIp()
@@ -64,6 +75,11 @@ class MdnsResponder(
             var gaveUpAt = checked
             while (true) {
                 val packet = receive(socket, CHECK_MS)
+                if (paused) {
+                    name = null
+                    sayGoodbye(socket)
+                    return
+                }
                 if (nowMs() - checked >= CHECK_MS) {
                     checked = nowMs()
                     if (lanIp() != ip || NetworkInterface.getByInetAddress(InetAddress.getByName(ip))?.index != nic.index) return
@@ -165,6 +181,7 @@ class MdnsResponder(
         const val FAILED_MS = 10_000L
         const val BLIP_MS = 1_000L
         const val NO_NETWORK_MS = 2_000L
+        const val PAUSED_MS = 1_000L
         const val GIVE_UP_MS = 600_000L
         const val CHECK_MS = 2_000
         const val PROBE_MS = 500L // a TV in standby answers late: 250 was missed once

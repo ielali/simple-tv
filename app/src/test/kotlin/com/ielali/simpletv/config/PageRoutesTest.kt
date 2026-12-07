@@ -1,5 +1,7 @@
 package com.ielali.simpletv.config
 
+import com.ielali.simpletv.data.ModeRules
+import com.ielali.simpletv.data.TvMode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
@@ -18,6 +20,7 @@ import java.net.URL
 
 class PageRoutesTest {
     @Volatile private var simple = false
+    @Volatile private var restoring = false
     @Volatile private var saved: Boolean? = null
     @Volatile private var stops = 0
     private lateinit var engine: ApplicationEngine
@@ -25,7 +28,11 @@ class PageRoutesTest {
 
     @Before
     fun start() {
-        val routes = PageRoutes(save = { on -> if (!on && simple) false else { saved = on; true } }, stopSoon = { stops++ })
+        // The app's own rule decides, as SimpleTvApp.savePageServer does.
+        val routes = PageRoutes(
+            save = { on -> ModeRules.pageSwitch(if (simple) TvMode.SIMPLE else TvMode.FULL, on, restoring).also { if (it == null) saved = on } },
+            stopSoon = { stops++ },
+        )
         engine = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
             install(ContentNegotiation) { json() }
             routing { with(routes) { install() } }
@@ -61,6 +68,16 @@ class PageRoutesTest {
         val (code, text) = put("""{"on":false}""")
         assertEquals(409, code)
         assertTrue(text, text.contains("Simple mode"))
+        assertEquals(null, saved)
+        assertEquals(0, stops)
+    }
+
+    @Test
+    fun `a waiting restore keeps the page as it is`() {
+        restoring = true
+        val (code, text) = put("""{"on":false}""")
+        assertEquals(409, code)
+        assertTrue(text, text.contains("restoring"))
         assertEquals(null, saved)
         assertEquals(0, stops)
     }

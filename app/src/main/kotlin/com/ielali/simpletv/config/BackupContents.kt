@@ -87,6 +87,18 @@ object BackupContents {
         return files + ("secrets.json" to write.encodeToString(SecretsStore.Secrets.serializer(), s.copy(pin = pin)).toByteArray())
     }
 
+    /**
+     * A backup without settings.json still ends first run and leaves the page on (M7): the TV's own
+     * [current] settings are staged with them, cleaned as a backup's would be, or the defaults when the
+     * TV's cannot be read.
+     */
+    fun withSettings(files: Map<String, ByteArray>, current: ByteArray?): Map<String, ByteArray> {
+        if ("settings.json" in files) return files
+        val settings = kinds.getValue("settings.json")
+        val own = current?.let(settings::prepare) ?: settings.prepare(write.encodeToString(AppSettings.serializer(), AppSettings()).toByteArray())!!
+        return files + ("settings.json" to own)
+    }
+
     /** Reads, checks and cleans each of [files] as its store would; the first that fails names the damage. */
     fun prepare(files: Map<String, ByteArray>): Prepared {
         val out = LinkedHashMap<String, ByteArray>()
