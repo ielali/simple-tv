@@ -8,7 +8,9 @@ import androidx.lifecycle.viewModelScope
 import com.ielali.simpletv.SimpleTvApp
 import com.ielali.simpletv.data.CatalogType
 import com.ielali.simpletv.data.Channel
+import com.ielali.simpletv.data.ModeRules
 import com.ielali.simpletv.data.NowNext
+import com.ielali.simpletv.data.TvLanguage
 import com.ielali.simpletv.tv.FilmDetailsController
 import com.ielali.simpletv.tv.FilmPlayerController
 import com.ielali.simpletv.tv.GuideController
@@ -19,13 +21,16 @@ import com.ielali.simpletv.tv.LiveController
 import com.ielali.simpletv.tv.PinPad
 import com.ielali.simpletv.tv.SearchController
 import com.ielali.simpletv.tv.SeriesController
+import com.ielali.simpletv.tv.SettingsController
 import com.ielali.simpletv.tv.ShellController
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Keeps Full mode's shell (the open tab, focus, the TV mode dialog) and Live TV across a language
@@ -56,6 +61,22 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         verify = tv::checkPin,
         // Live TV hears first: the channel on screen as they show was put there without the PIN.
         onUnlock = { live.hiddenShown(); tv.reveal.show() },
+        // Settings' PIN (M7 Q7): under the lock the page's PIN changes take.
+        change = tv::changePin,
+    )
+
+    /** Settings' lists and the setup page (M7 slice 4). */
+    val settings = SettingsController(
+        viewModelScope,
+        language = { tv.settings.current().language },
+        // The screen is built again in the new language, as after the page changes it.
+        setLanguage = { tag -> viewModelScope.launch { tv.settings.update { it.copy(language = TvLanguage.normalise(tag)) } } },
+        pageOn = { ModeRules.pageRuns(tv.settings.current()) },
+        setPage = { on ->
+            tv.savePageServer(on).also { refused ->
+                if (refused == null && !on) withContext(Dispatchers.IO) { tv.stopPageServer() }
+            }
+        },
     )
     /** Search (M4): every subscription's names, hidden categories left out unless shown. */
     val search = SearchController(viewModelScope, catalog)
@@ -99,7 +120,7 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
     }
     /** The Guide (M6): My channels across time, from the guide the banner reads. */
     val guide = GuideController(viewModelScope, live, catalog, GuideCatalog(tv.guide), System::currentTimeMillis)
-    val shell = ShellController(live, pad, tv.reveal, search, films, series, details, film, show, guide = guide, form = tv.tvForm)
+    val shell = ShellController(live, pad, tv.reveal, search, films, series, details, film, show, guide = guide, form = tv.tvForm, settings = settings)
 
     /** The key of a channel Live TV was asked to play but cannot (gone from the catalog, no address). */
     val unplayable = MutableStateFlow<String?>(null)

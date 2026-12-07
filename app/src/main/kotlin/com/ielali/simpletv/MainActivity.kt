@@ -114,6 +114,28 @@ class MainActivity : ComponentActivity() {
 
     private fun rightToLeft() = resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
 
+    /** What Full mode's Settings shows (M7 slice 4): read only while Settings is the open tab. */
+    private fun settingsInfo(
+        settings: com.ielali.simpletv.data.AppSettings,
+        list: com.ielali.simpletv.data.ProviderList,
+    ): com.ielali.simpletv.full.SettingsInfo {
+        val app = app()
+        val pageOn = com.ielali.simpletv.data.ModeRules.pageRuns(settings)
+        val online = NetworkAddress.lanIp() != null
+        return com.ielali.simpletv.full.SettingsInfo(
+            subscriptions = list.providers.map { p ->
+                val status = app.catalogs.status(p.id)
+                com.ielali.simpletv.full.SubscriptionRow(p.name, status.counts[com.ielali.simpletv.data.CatalogType.LIVE], status.lastGood)
+            },
+            languages = shellVm.settings.languages,
+            language = settings.language,
+            pageOn = pageOn,
+            address = NetworkAddress.configUrl(app.page).removePrefix("http://").trimEnd('/'),
+            pageUrl = if (pageOn && online) NetworkAddress.configUrl(app.page) else null,
+            version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty(),
+        )
+    }
+
     /** The TV language from the config page applies to this screen without touching the system language. */
     override fun attachBaseContext(newBase: Context) {
         val language = (newBase.applicationContext as SimpleTvApp).settings.current().language
@@ -175,6 +197,13 @@ class MainActivity : ComponentActivity() {
                 val showTitle by shellVm.show.details.collectAsStateWithLifecycle()
                 val showState by shellVm.show.state.collectAsStateWithLifecycle()
                 val formState by app.tvForm.state.collectAsStateWithLifecycle()
+                val settingsPanel by shellVm.settings.state.collectAsStateWithLifecycle()
+                val providerList by app.providers.providers.collectAsStateWithLifecycle()
+                val settingsTaps = remember(shellVm) {
+                    com.ielali.simpletv.full.SettingsTaps(
+                        section = shellVm.shell::openSettingsItem, list = shellVm.shell::tapSettingsList, confirm = shellVm.settings::tapConfirm,
+                    )
+                }
                 val appSettings by app.settings.settings.collectAsStateWithLifecycle()
                 // The phone's way in to the open form: its QR code, or where to turn the page on (Q6).
                 // Without a network address there is no QR code to give: the panel says so instead.
@@ -213,6 +242,9 @@ class MainActivity : ComponentActivity() {
                     onMode = { act(shellVm.shell.chooseMode(it).action) },
                     settingsItems = shellVm.shell.settingsItems,
                     hiddenShown = hiddenShown,
+                    settingsPanel = settingsPanel,
+                    settingsInfo = if (shellState.tab == Tab.SETTINGS) settingsInfo(appSettings, providerList) else com.ielali.simpletv.full.SettingsInfo(),
+                    settingsTaps = settingsTaps,
                     live = {
                         LiveTv(
                             liveState, playback,

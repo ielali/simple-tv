@@ -50,6 +50,9 @@ import androidx.tv.material3.Text
 import com.ielali.simpletv.R
 import com.ielali.simpletv.full.theme.TellyColors
 import com.ielali.simpletv.tv.PadPanel
+import com.ielali.simpletv.tv.PinNote
+import com.ielali.simpletv.tv.PinStep
+import com.ielali.simpletv.tv.forgotShown
 import com.ielali.simpletv.tv.PinPad
 import com.ielali.simpletv.tv.PinPadState
 import com.ielali.simpletv.tv.QrCodeView
@@ -67,7 +70,10 @@ fun PinPadView(state: PinPadState, address: () -> String, press: (Int) -> Unit, 
         when (state.panel) {
             PadPanel.PAD -> Pad(state, press)
             PadPanel.FORGOT -> AddressPanel(R.string.pin_forgot_title, R.string.pin_forgot_body, address, back)
-            PadPanel.NO_PIN -> AddressPanel(R.string.pin_none_title, R.string.pin_none_body, address, back)
+            PadPanel.NO_PIN -> AddressPanel(
+                R.string.pin_none_title, if (state.step == PinStep.UNLOCK) R.string.pin_none_body else R.string.pin_change_none_body, address, back,
+            )
+            PadPanel.CHANGED -> Changed(back)
         }
     }
 }
@@ -77,7 +83,8 @@ private fun Pad(state: PinPadState, press: (Int) -> Unit) {
     val now = ticking(state.lockedUntil)
     val locked = state.locked(now)
     val failed = locked || state.triesLeft != null
-    val title = stringResource(R.string.pin_title)
+    val title = stringResource(if (state.step == PinStep.UNLOCK) R.string.pin_title else R.string.pin_change_title)
+    val noted = state.note != null
     Column(
         Modifier.width(400.dp).background(TellyColors.Dialog, RoundedCornerShape(24.dp))
             .border(1.dp, TellyColors.Line, RoundedCornerShape(24.dp)).padding(horizontal = 28.dp, vertical = 14.dp)
@@ -94,10 +101,20 @@ private fun Pad(state: PinPadState, press: (Int) -> Unit) {
             when {
                 locked -> stringResource(R.string.pin_locked, minutesSeconds(state.lockedUntil!! - now))
                 tries != null -> pluralStringResource(R.plurals.pin_wrong, tries, tries.toString())
-                else -> stringResource(R.string.pin_body)
+                state.note == PinNote.TOO_SHORT -> stringResource(R.string.pin_note_too_short)
+                state.note == PinNote.MISMATCH -> stringResource(R.string.pin_note_mismatch)
+                state.note == PinNote.RESTORING -> stringResource(R.string.pin_note_restoring)
+                else -> stringResource(
+                    when (state.step) {
+                        PinStep.UNLOCK -> R.string.pin_body
+                        PinStep.CURRENT -> R.string.pin_change_current
+                        PinStep.NEW -> R.string.pin_change_new
+                        PinStep.AGAIN -> R.string.pin_change_again
+                    },
+                )
             },
-            color = if (failed) TellyColors.Alert else TellyColors.Muted, fontSize = 18.sp,
-            fontWeight = if (failed) FontWeight.SemiBold else FontWeight.Medium, textAlign = TextAlign.Center,
+            color = if (failed || noted) TellyColors.Alert else TellyColors.Muted, fontSize = 18.sp,
+            fontWeight = if (failed || noted) FontWeight.SemiBold else FontWeight.Medium, textAlign = TextAlign.Center,
         )
         // Digits and the pad read left to right in every language (handover section 6).
         CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -122,6 +139,8 @@ private fun Pad(state: PinPadState, press: (Int) -> Unit) {
                 }
             }
         }
+        // Forgot PIN? is there while a PIN is checked, not while a new one is typed.
+        if (!state.step.forgotShown) return@Column
         val forgot = stringResource(R.string.pin_forgot)
         val focused = state.focus == PinPad.FORGOT
         Text(
@@ -177,6 +196,27 @@ private fun AddressPanel(title: Int, body: Int, addressOf: () -> String, back: (
             }
         }
         QrCodeView(text = address, size = 220.dp)
+    }
+}
+
+/** The PIN was changed (M7 Q7). OK or BACK closes. */
+@Composable
+private fun Changed(back: () -> Unit) {
+    val t = stringResource(R.string.pin_changed_title)
+    Column(
+        Modifier.width(480.dp).background(TellyColors.Dialog, RoundedCornerShape(24.dp))
+            .border(1.dp, TellyColors.Line, RoundedCornerShape(24.dp)).padding(28.dp)
+            .semantics { paneTitle = t },
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.size(44.dp).background(TellyColors.Mint, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.Lock, contentDescription = null, tint = TellyColors.MintInk, modifier = Modifier.size(24.dp))
+        }
+        Text(t, color = TellyColors.Text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Text(stringResource(R.string.pin_changed_body), color = TellyColors.Muted, fontSize = 20.sp, textAlign = TextAlign.Center)
+        Row(Modifier.semantics { role = Role.Button; onClick { back(); true } }) {
+            KeyHint(stringResource(R.string.hint_ok), stringResource(R.string.hint_close))
+        }
     }
 }
 

@@ -42,7 +42,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -96,8 +95,8 @@ class ConfigServer(
     )
     private var tvWatch: Job? = null
 
-    /** Taken by every change to the PIN, by export and by an import's commit, so none races another. */
-    private val authLock = Mutex()
+    /** Taken by every change to the PIN (the TV's too), by export and by an import's commit, so none races another. */
+    private val authLock = app.authLock
 
     private val pinRoutes = PinRoutes(
         auth = auth,

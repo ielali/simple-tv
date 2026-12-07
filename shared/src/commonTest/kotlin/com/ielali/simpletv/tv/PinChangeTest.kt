@@ -71,7 +71,7 @@ class PinChangeTest {
         assertTrue(r.saved.isEmpty())
     }
 
-    @Test fun `locked on the page means locked here, and Forgot PIN shows`() = runTest {
+    @Test fun `locked on the page means locked here - and Forgot PIN shows`() = runTest {
         val r = rig()
         r.lockedUntil = 60_000L
         r.pad.openChange()
@@ -121,7 +121,7 @@ class PinChangeTest {
         assertEquals("9999", r.pin)
     }
 
-    @Test fun `refused while a restore waits, nothing saved`() = runTest {
+    @Test fun `refused while a restore waits - nothing saved`() = runTest {
         val r = rig()
         r.answer = PinChange.Restoring
         r.pad.openChange()

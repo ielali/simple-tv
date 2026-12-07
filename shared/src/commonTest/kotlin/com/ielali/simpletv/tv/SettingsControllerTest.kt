@@ -80,7 +80,7 @@ class SettingsControllerTest {
         assertFalse(r.c.isOpen)
     }
 
-    @Test fun `BACK or the arrow toward the start side leaves the list, mirrored right to left`() = runTest {
+    @Test fun `BACK or the arrow toward the start side leaves the list - mirrored right to left`() = runTest {
         val r = rig()
         r.c.enter(SettingsItem.LANGUAGE)
         r.c.onKey(RemoteKey.BACK, rtl = false)
@@ -152,7 +152,7 @@ class SettingsControllerTest {
         assertTrue(r.pageSaves.isEmpty())
     }
 
-    @Test fun `refused while a restore waits, and it says so`() = runTest {
+    @Test fun `refused while a restore waits - and it says so`() = runTest {
         val r = rig()
         r.answer = CompletableDeferred(PageRefusal.RESTORING)
         r.c.page()
