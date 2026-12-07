@@ -266,4 +266,10 @@
     <string name="tracks_on">أي لغة</string>
     <string name="tracks_one_sound">يُعرض الصوت كما هو.</string>
     <string name="hint_details">التفاصيل</string>
+    <string name="guide_no_data">لا توجد بيانات للدليل</string>
+    <string name="guide_now_pill">الآن</string>
+    <string name="guide_span">%1$s إلى %2$s · %3$s</string>
+    <string name="guide_cell_description">%1$s، من %2$s إلى %3$s، %4$s</string>
+    <string name="hint_watch_channel">شاهد القناة</string>
+    <string name="hint_tabs">القائمة العلوية</string>
 </resources>

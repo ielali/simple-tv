@@ -165,4 +165,22 @@ class ShellGuideTest {
         assertEquals(Tab.FILMS, r.shell.state.value.tab)
         assertFalse(r.guide.state.value.active)
     }
+
+    @Test fun `moving onto the Guide's tab draws it before focus comes in`() = runTest {
+        val r = rig()
+        press(r, RemoteKey.UP)
+        press(r, RemoteKey.RIGHT)
+        assertEquals(Tab.GUIDE, r.shell.state.value.tab)
+        assertEquals(ShellFocus.TABS, r.shell.state.value.focus)
+        assertFalse(r.guide.state.value.active)
+        assertEquals(9, r.guide.state.value.total)
+        assertEquals("m1", r.guide.state.value.rows.first()?.channel?.key)
+        assertTrue(r.guide.state.value.from > 0)
+    }
+
+    @Test fun `a tab touched draws the Guide too`() = runTest {
+        val r = rig()
+        r.shell.selectTab(Tab.GUIDE); runCurrent()
+        assertEquals("m1", r.guide.state.value.rows.first()?.channel?.key)
+    }
 }

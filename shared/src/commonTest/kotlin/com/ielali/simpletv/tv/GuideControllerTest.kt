@@ -51,12 +51,14 @@ class GuideControllerTest {
         /** The rows each read asked for, by channel key. */
         val rowsAsked = mutableListOf<List<String>>()
         var until = start + 24 * 60 * min
+        var failNext = false
         override suspend fun keys(rows: List<LiveChannel>): Map<String, List<String>> {
             rowsAsked += rows.map { it.key }
             return rows.associate { it.key to if (it.key in noGuide) emptyList() else listOf("g|${it.key}") }
         }
         override suspend fun programmes(keys: Collection<String>, from: Long, to: Long): Map<String, List<Programme>> {
             asked += from to to
+            if (failNext) { failNext = false; error("read failed") }
             // Not cancellable: a read for a window left behind still lands, and must be dropped then.
             gate?.let { g -> withContext(NonCancellable) { g.await() } }
             return keys.associateWith { k -> programmes[k].orEmpty().filter { it.start < to && it.stop > from } }
@@ -425,5 +427,58 @@ class GuideControllerTest {
         assertEquals(2, r.s.row)
         assertEquals(at(21, 0), r.s.time)
         assertEquals("m3", r.live.player.state.value?.channel?.key)
+    }
+
+    @Test fun `a new guide is read again for the rows on screen and the old titles stay until it lands`() = runTest {
+        val r = Rig(this); r.load(); r.enter()
+        assertEquals("m1 20:30", r.title)
+        r.guide.programmes["g|m1"] = listOf(Programme(at(20, 0), at(22, 0), "News special"))
+        val gate = CompletableDeferred<Unit>().also { r.guide.gate = it }
+        r.ctl.guideChanged(); runCurrent()
+        // Nothing blanks while the new guide is read.
+        assertEquals("m1 20:30", r.title)
+        gate.complete(Unit); r.guide.gate = null; runCurrent()
+        assertEquals("News special", r.title)
+    }
+
+    @Test fun `a new guide before the Guide was opened reads nothing`() = runTest {
+        val r = Rig(this); r.load()
+        r.ctl.guideChanged(); runCurrent()
+        assertTrue(r.guide.asked.isEmpty())
+        assertNull(r.s.category)
+    }
+
+    @Test fun `a second new guide while the first is read keeps the titles on screen`() = runTest {
+        val r = Rig(this); r.load(); r.enter()
+        r.guide.programmes["g|m1"] = listOf(Programme(at(20, 0), at(22, 0), "News special"))
+        val gate = CompletableDeferred<Unit>().also { r.guide.gate = it }
+        r.ctl.guideChanged(); runCurrent()
+        r.ctl.guideChanged(); runCurrent()
+        assertEquals("m1 20:30", r.title)
+        gate.complete(Unit); r.guide.gate = null; runCurrent()
+        assertEquals("News special", r.title)
+    }
+
+    @Test fun `a programme read that failed is asked again on the next minute`() = runTest {
+        val r = Rig(this); r.load(); r.enter()
+        r.guide.programmes["g|m1"] = listOf(Programme(at(20, 0), at(22, 0), "News special"))
+        r.guide.failNext = true
+        r.ctl.guideChanged(); runCurrent()
+        // The old titles stay while the read has failed.
+        assertEquals("m1 20:30", r.title)
+        advanceTimeBy(GuideController.TICK_MS); runCurrent()
+        assertEquals("News special", r.title)
+    }
+
+    @Test fun `the Guide opened from the tab row draws My channels without taking focus`() = runTest {
+        val r = Rig(this); r.load()
+        r.ctl.open(); runCurrent()
+        assertFalse(r.s.active)
+        assertEquals(CategoryKind.MINE, r.s.category?.kind)
+        assertEquals(at(20, 0), r.s.from)
+        assertEquals("m1 20:30", r.s.rows.first()?.cells?.let { c -> c[GuideGrid.cellAt(c, r.s.time)].programme?.title })
+        r.enter()
+        assertTrue(r.s.active)
+        assertEquals("m1 20:30", r.title)
     }
 }

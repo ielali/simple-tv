@@ -94,6 +94,8 @@ fun FullShell(
     /** Films' and Series' content (M5); null shows the "later" message. */
     films: (@Composable () -> Unit)? = null,
     series: (@Composable () -> Unit)? = null,
+    /** The Guide's content (M6); null shows the "later" message. */
+    guide: (@Composable () -> Unit)? = null,
     /** Drawn over everything: My channels' options and reorder list (M4). */
     overlay: (@Composable () -> Unit)? = null,
 ) {
@@ -108,6 +110,7 @@ fun FullShell(
                     when (state.tab) {
                         Tab.SETTINGS -> SettingsContent(state, settingsItems, hiddenShown, onSettingsItem)
                         Tab.LIVE -> live?.invoke() ?: Soon()
+                        Tab.GUIDE -> guide?.invoke() ?: Soon()
                         Tab.SEARCH -> search?.invoke() ?: Soon()
                         Tab.FILMS, Tab.SERIES -> library?.invoke() ?: Soon()
                         else -> Soon()

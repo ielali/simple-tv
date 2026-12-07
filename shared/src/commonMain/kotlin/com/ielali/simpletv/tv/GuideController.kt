@@ -87,6 +87,8 @@ class GuideController(
     private val loadingPages = HashSet<Int>()
     /** Cells of the rows read for the window shown, by channel key. */
     private val cells = HashMap<String, List<GuideCell>>()
+    /** Cells of the guide before it changed: drawn until the new ones are read, so nothing blanks. */
+    private val stale = HashMap<String, List<GuideCell>>()
     private val loadingCells = HashSet<String>()
     private val jobs = mutableListOf<Job>()
     private var ticker: Job? = null
@@ -103,7 +105,15 @@ class GuideController(
     private var repeatKey: RemoteKey? = null
 
     /** Focus comes into the Guide: the first time (or after [reset]) on My channels, on the channel playing now. */
-    fun enter() {
+    fun enter() = show(active = true)
+
+    /**
+     * The Guide's tab is chosen, focus still on the tab row: the grid is drawn already, as [enter]
+     * will find it, so the tab never shows an empty Guide.
+     */
+    fun open() = show(active = _state.value.active)
+
+    private fun show(active: Boolean) {
         val s = _state.value
         if (s.category == null) {
             val now = clock()
@@ -112,22 +122,27 @@ class GuideController(
             val row = mine.indexOfFirst { it.key == playing?.key || (it.lineupId != null && it.lineupId == playing?.lineupId) }.coerceAtLeast(0)
             val place = Place.mine(row, mine.size)
             _state.value = GuideState(
-                active = true, source = place.source, category = place.category, total = mine.size, row = row,
+                active = active, source = place.source, category = place.category, total = mine.size, row = row,
                 from = GuideGrid.liveStart(now, zone()), time = now, now = now,
             )
             openList(row)
         } else {
-            _state.value = s.copy(active = true)
+            _state.value = s.copy(active = active)
             if (!listRead && !loadingAny()) openList(s.row)
             if (!s.paged) rollOver()
         }
         tick()
     }
 
-    /** Focus leaves the Guide (to the tab row, another tab, full screen). */
+    /** Focus leaves the Guide's content (to the tab row, full screen); the grid stays drawn and on time. */
     fun leave() {
-        ticker?.cancel()
         _state.value = _state.value.copy(active = false)
+    }
+
+    /** Another tab is chosen: the Guide is not drawn and stops keeping time until [open] or [enter]. */
+    fun hide() {
+        ticker?.cancel()
+        leave()
     }
 
     /** Full mode opens again: the Guide starts over on My channels next time. */
@@ -135,6 +150,15 @@ class GuideController(
         ticker?.cancel()
         drop()
         _state.value = GuideState()
+    }
+
+    /** The guide changed (a source swapped in, a match edited): the rows' programmes are read again. */
+    fun guideChanged() {
+        if (_state.value.category == null) return
+        val shown = HashMap(stale).apply { putAll(cells) }
+        dropCells()
+        stale += shown
+        showRows(_state.value.row)
     }
 
     /** My channels changed (an edit, the page): rows are read again where focus is. */
@@ -291,6 +315,8 @@ class GuideController(
             showRows(s.row)
         } else {
             _state.value = s.copy(now = now)
+            // Programmes whose read failed (or a new guide's, while the old one shows) are asked for again.
+            if (s.rows.any { it != null && it.channel.key !in cells && it.channel.key !in loadingCells }) showRows(s.row)
         }
     }
 
@@ -311,7 +337,7 @@ class GuideController(
         gen++
         jobs.forEach { it.cancel() }; jobs.clear()
         pages.clear(); loadingPages.clear()
-        cells.clear(); loadingCells.clear()
+        cells.clear(); loadingCells.clear(); stale.clear()
         listRead = false
     }
 
@@ -320,7 +346,7 @@ class GuideController(
         gen++
         jobs.forEach { it.cancel() }; jobs.clear()
         loadingPages.clear()
-        cells.clear(); loadingCells.clear()
+        cells.clear(); loadingCells.clear(); stale.clear()
     }
 
     /** Starts the list over (opened, or My channels changed), focus on [focus]. */
@@ -353,7 +379,7 @@ class GuideController(
         val i = at.coerceIn(0, (s.total - 1).coerceAtLeast(0))
         val first = LiveController.window(i, s.first, s.total, VISIBLE_ROWS)
         val last = (first + VISIBLE_ROWS).coerceAtMost(s.total)
-        val rows = (first until last).map { r -> channelAt(r)?.let { GuideRow(it, cells[it.key]) } }
+        val rows = (first until last).map { r -> channelAt(r)?.let { GuideRow(it, cells[it.key] ?: stale[it.key]) } }
         var time = s.time
         if (reanchor) rows.getOrNull(i - first)?.cells?.let { c ->
             time = GuideGrid.anchor(c[GuideGrid.cellAt(c, time)], s.from)
@@ -378,6 +404,7 @@ class GuideController(
             pages[r / PAGE]?.getOrNull(r % PAGE)?.key
         }.toSet()
         cells.keys.retainAll(near)
+        stale.keys.retainAll(near)
     }
 
     private fun indexOf(ch: LiveChannel): Int? =
@@ -436,6 +463,7 @@ class GuideController(
             loadingCells -= missing.map { it.key }.toSet()
             if (read == null) return@launch
             cells += read
+            stale -= read.keys
             showRows(_state.value.row)
         }
     }
