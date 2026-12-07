@@ -179,7 +179,7 @@ class BackupRoutesTest {
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }) }
             routing {
                 if (gate) {
-                    pinGate(auth, pinSet = { !secrets.current().pin.isNullOrEmpty() }, setupDone = { false })
+                    pinGate(auth, pinSet = { !secrets.current().pin.isNullOrEmpty() }, setupDone = { false }, restorePending = journal::pending)
                     restoreGate(journal::pending)
                 }
                 with(pinRoutes) { install() }

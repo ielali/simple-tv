@@ -254,7 +254,7 @@ class ConfigServer(
         engine = embeddedServer(CIO, port = page.port, host = "0.0.0.0") {
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }) }
             routing {
-                pinGate(auth, ::pinSet, setupDone = app::firstRunDone)
+                pinGate(auth, ::pinSet, setupDone = app::firstRunDone, restorePending = app.restoreJournal::pending)
                 restoreGate(app.restoreJournal::pending)
                 get("/") {
                     val html = withContext(Dispatchers.IO) { appContext.assets.open("config/index.html").bufferedReader().readText() }
@@ -383,7 +383,7 @@ class ConfigServer(
     private fun Route.authRoutes() {
         get("/api/auth") {
             val signedIn = !pinSet() || auth.isValid(tokenOf(call.request.headers[HttpHeaders.Authorization]))
-            call.respond(AuthState(pinSet(), signedIn, auth.lockedUntil(), System.currentTimeMillis(), setPinFirst = !pinSet() && app.firstRunDone()))
+            call.respond(AuthState(pinSet(), signedIn, auth.lockedUntil(), System.currentTimeMillis(), setPinFirst = !pinSet() && app.firstRunDone() && !app.restoreJournal.pending()))
         }
         // Signing in, and setting or changing the PIN, under the lock export and import take too.
         with(pinRoutes) { install() }

@@ -1106,6 +1106,8 @@ const preview = (() => {
 const screens = {};
 let renderSeq = 0;
 async function render() {
+  // Set a PIN stays until a PIN is saved: going back in the browser's history does not get round it.
+  if (setPinShown) return;
   parseRoute();
   preview.leave(route.name);
   const seq = ++renderSeq;
@@ -3371,8 +3373,8 @@ screens.settings = (() => {
           ${st.pinSet && state.token ? '<div><button class="btn ghost" id="signOut" style="padding:0">Sign out on this device</button></div>' : ''}</div>
         </section>
         <section class="card col g12">
-          <div class="f g12"><h2 class="sec grow" id="pinH">PIN</h2><span class="pill ${st.pinSet ? 'ok' : 'warn'}">${st.pinSet ? 'Set' : 'Not set'}</span></div>
-          <p class="muted">Opens this page, shows hidden categories on the TV and leaves Simple mode (hold OK on the remote for 4 seconds, then type it). 4 to 6 digits. It can be changed but not removed, and the TV never shows it.</p>
+          <div class="f g12"><h2 class="sec grow" id="pinH">PIN</h2>${st.pinSet ? `<span class="pill ok">${ico('lock', 14)}Set</span>` : '<span class="pill warn">Not set</span>'}</div>
+          <p class="muted">Opens this page, shows hidden categories on the TV and leaves Simple mode. 4 to 6 digits. It can be changed but not removed, and the TV never shows it.</p>
           ${changeNote ? '<p class="hint">You signed in with the TV\u2019s code. Choose a new PIN now.</p>' : ''}
           ${pinMode ? `<label class="field"><span>${st.pinSet ? 'New PIN' : 'Choose a PIN'}</span>
               <div class="pin" aria-hidden="true">${Array.from({ length: 6 }, (_, i) => `<span class="${i === pinDraft.length ? 'cur' : ''}">${i < pinDraft.length ? '•' : ''}</span>`).join('')}</div>

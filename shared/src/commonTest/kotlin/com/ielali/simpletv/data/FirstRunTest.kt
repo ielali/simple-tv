@@ -23,6 +23,13 @@ class FirstRunTest {
     }
 
     @Test
+    fun `an install updated over an earlier build is existing even when empty`() {
+        assertTrue(FirstRun.existingInstall(householdFound = false, updated = true))
+        assertTrue(FirstRun.existingInstall(householdFound = true, updated = false))
+        assertFalse(FirstRun.existingInstall(householdFound = false, updated = false))
+    }
+
+    @Test
     fun `files that are only caches do not count`() {
         assertFalse(FirstRun.householdFound { it == "preview_checks.json" || it == "logos/index.json" || it == "telly.db" })
     }

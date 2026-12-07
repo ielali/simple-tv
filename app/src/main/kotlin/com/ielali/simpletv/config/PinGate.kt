@@ -19,13 +19,15 @@ import io.ktor.server.routing.RoutingApplicationCall
  * route except GET /api/auth and POST /api/auth/login needs a session token (`Authorization: Bearer …`).
  * From M7 the PIN is required (ADR-033): once first run is over ([setupDone]), a TV without one answers
  * every /api route but the few the page needs to set one with 403 `setpin`. During first run the page
- * stays open without a PIN, as it always was, since first run sets the PIN last.
+ * stays open without a PIN, as it always was, since first run sets the PIN last. So does a TV whose
+ * restore waits ([restorePending]): the restore gate refuses every write but cancelling, and the page's
+ * Backup card is how the household sees and cancels a restore that could not finish (ADR-037).
  *
  * Installed on the routing tree, not in front of it: it judges the route the router matched, whose
  * segments Ktor has already decoded, so `/%61pi/backup/export` is the export route here too. The raw
  * path is checked as well, so nothing that looks like /api slips past either way.
  */
-fun Route.pinGate(auth: PinAuth, pinSet: () -> Boolean, setupDone: () -> Boolean) {
+fun Route.pinGate(auth: PinAuth, pinSet: () -> Boolean, setupDone: () -> Boolean, restorePending: () -> Boolean) {
     intercept(ApplicationCallPipeline.Plugins) {
         val routed = (call as? RoutingApplicationCall)?.route?.let(PinGate::pathOf)
         val raw = call.request.path()
@@ -34,7 +36,7 @@ fun Route.pinGate(auth: PinAuth, pinSet: () -> Boolean, setupDone: () -> Boolean
         call.response.header(HttpHeaders.CacheControl, "no-store")
         val path = routed ?: raw
         if (!pinSet()) {
-            if (setupDone() && !PinGate.isOpen(call.request.httpMethod, path) && !PinGate.setsPin(call.request.httpMethod, path)) {
+            if (setupDone() && !restorePending() && !PinGate.isOpen(call.request.httpMethod, path) && !PinGate.setsPin(call.request.httpMethod, path)) {
                 call.respond(HttpStatusCode.Forbidden, ConfigServer.ErrorBody(SET_PIN_FIRST, "setpin"))
                 finish()
             }

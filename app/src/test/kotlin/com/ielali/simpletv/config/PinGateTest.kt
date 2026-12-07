@@ -40,7 +40,7 @@ class PinGateTest {
         engine = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
             install(ContentNegotiation) { json() }
             routing {
-                pinGate(auth, pinSet = { !pin.isNullOrEmpty() }, setupDone = { setupDone })
+                pinGate(auth, pinSet = { !pin.isNullOrEmpty() }, setupDone = { setupDone }, restorePending = { restoring })
                 restoreGate { restoring }
                 get("/") { call.respondText("page") }
                 get("/api/auth") { call.respondText("auth") }
@@ -57,6 +57,7 @@ class PinGateTest {
                 get("/preview/{token}/{name}") { call.respondText("preview") }
                 post("/api/auth/logout") { call.respondText("out") }
                 post("/api/backup/cancel") { call.respondText("cancelled") }
+                get("/api/backup/result") { call.respondText("pending") }
                 post("/preview/{token}") { call.respondText("not api") }
             }
         }.start(wait = false)
@@ -190,8 +191,23 @@ class PinGateTest {
         assertEquals(200, status("POST", "/api/auth/forgot"))
         assertEquals(200, status("GET", "/"))
         assertEquals(200, status("GET", "/preview/abc/0.ts"))
+        // A restore's result stays readable: it says only pending, ok or failed for an id its page knows (ADR-037).
+        assertEquals(200, status("GET", "/api/backup/result"))
         // A session from before does not get round it: there is no PIN to have signed in with.
         assertEquals(403, status("POST", "/api/backup/export", token = auth.issue()))
+    }
+
+    @Test
+    fun `a TV without a PIN whose restore waits can still cancel it`() {
+        pin = null
+        setupDone = true
+        restoring = true
+        assertEquals(200, status("POST", "/api/backup/cancel"))
+        assertEquals(200, status("GET", "/api/channels/7"))
+        // Every other write still waits for the restart.
+        assertEquals(409, status("POST", "/api/erase"))
+        restoring = false
+        assertEquals(403, status("POST", "/api/backup/cancel"))
     }
 
     @Test
