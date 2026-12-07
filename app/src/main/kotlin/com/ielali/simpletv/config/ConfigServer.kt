@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.ielali.simpletv.SimpleTvApp
 import com.ielali.simpletv.data.CatalogType
+import com.ielali.simpletv.data.CategoryVisibility
 import com.ielali.simpletv.data.FetchErrors
 import com.ielali.simpletv.data.HttpFetcher
 import com.ielali.simpletv.data.M3uParser
@@ -182,6 +183,9 @@ class ConfigServer(
         val mode: String = "SIMPLE",
         /** When a backup was last downloaded, or null. */
         val lastBackupAt: Long? = null,
+        /** Live categories shown on the TV, of all, over every subscription; null while any downloads. */
+        val categoriesShown: Int? = null,
+        val categoriesTotal: Int? = null,
     )
 
     @Serializable
@@ -235,7 +239,15 @@ class ConfigServer(
         appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
     }.getOrNull() ?: "dev"
 
-    private fun status(): Status {
+    private suspend fun status(): Status {
+        val cats = runCatching {
+            val choices = settingsRepo.current().categoryChoices
+            CategoryVisibility.totals(
+                app.providers.current().providers.map { p ->
+                    CategoryVisibility.view(app.catalogs.store().categories(p.id, CatalogType.LIVE), choices, p.id, CatalogType.LIVE)
+                },
+            )
+        }.getOrNull()
         val version = appVersion()
         val channels = app.channels.current().channels.size
         val providers = app.providers.current().providers.size
@@ -261,6 +273,8 @@ class ConfigServer(
             pageServer = app.settings.current().pageServer,
             mode = app.settings.current().mode.name,
             lastBackupAt = app.backupHistory.lastBackupAt(),
+            categoriesShown = cats?.first,
+            categoriesTotal = cats?.second,
         )
     }
 
