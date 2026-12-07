@@ -81,7 +81,7 @@ class TvModeTest {
         override suspend fun save(mode: TvMode): AppSettings {
             steps += "save $mode"
             if (saveFails) throw IllegalStateException("disk full")
-            settings = settings.copy(mode = mode)
+            settings = ModeRules.withMode(settings, mode)
             return settings
         }
         override fun serverOn(): Boolean { steps += "server on"; return "server" !in failing }
@@ -158,6 +158,33 @@ class TvModeTest {
         val fx = FakeEffects(AppSettings())
         ModeSwitcher(fx).switchTo(TvMode.SIMPLE)
         assertEquals(listOf("save SIMPLE", "server on", "home true", "guard true"), fx.steps)
+    }
+
+    @Test
+    fun `entering Simple mode turns the setup page on in the same write`() {
+        val off = AppSettings(mode = TvMode.FULL, pageServer = false)
+        assertEquals(AppSettings(mode = TvMode.SIMPLE, pageServer = true), ModeRules.withMode(off, TvMode.SIMPLE))
+        // Going to Full keeps the household's choice.
+        assertEquals(AppSettings(mode = TvMode.FULL, pageServer = false), ModeRules.withMode(off, TvMode.FULL))
+    }
+
+    @Test
+    fun `switching to Simple saves the page on`() = runTest {
+        val fx = FakeEffects(AppSettings(mode = TvMode.FULL, pageServer = false))
+        ModeSwitcher(fx).switchTo(TvMode.SIMPLE)
+        assertTrue(fx.settings.pageServer)
+    }
+
+    @Test
+    fun `the setup page runs in Simple mode whatever was saved`() {
+        assertTrue(ModeRules.pageRuns(AppSettings(mode = TvMode.SIMPLE, pageServer = false)))
+        assertTrue(ModeRules.pageRuns(AppSettings(mode = TvMode.FULL, pageServer = true)))
+        assertFalse(ModeRules.pageRuns(AppSettings(mode = TvMode.FULL, pageServer = false)))
+        assertEquals(null, ModeRules.pageSwitch(TvMode.FULL, on = false, restorePending = false))
+        assertEquals(PageRefusal.SIMPLE, ModeRules.pageSwitch(TvMode.SIMPLE, on = false, restorePending = false))
+        assertEquals(null, ModeRules.pageSwitch(TvMode.SIMPLE, on = true, restorePending = false))
+        assertEquals(PageRefusal.RESTORING, ModeRules.pageSwitch(TvMode.FULL, on = false, restorePending = true))
+        assertEquals(PageRefusal.RESTORING, ModeRules.pageSwitch(TvMode.FULL, on = true, restorePending = true))
     }
 
     @Test

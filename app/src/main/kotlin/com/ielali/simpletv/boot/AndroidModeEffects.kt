@@ -26,7 +26,7 @@ class AndroidModeEffects(
 
     override fun current(): AppSettings = settings.current()
 
-    override suspend fun save(mode: TvMode): AppSettings = settings.update { it.copy(mode = mode) }
+    override suspend fun save(mode: TvMode): AppSettings = settings.update { com.ielali.simpletv.data.ModeRules.withMode(it, mode) }
 
     override fun serverOn(): Boolean = serverOn.invoke()
 

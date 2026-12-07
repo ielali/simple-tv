@@ -126,6 +126,7 @@ class BackupRoutesTest {
         open: (ByteArray, String) -> OpenedBackup = Backup::open,
         seal: (Map<String, ByteArray>, String, String, Long) -> ByteArray = Backup::seal,
         beforeAuthLock: suspend () -> Unit = {},
+        exported: suspend (Long) -> Unit = {},
     ) = BackupRoutes(
         files = slots,
         pin = { secrets.current().pin },
@@ -141,6 +142,7 @@ class BackupRoutesTest {
         open = open,
         seal = seal,
         beforeAuthLock = beforeAuthLock,
+        exported = exported,
     )
 
     /** The PIN's own route, as ConfigServer has it, sharing the lock. [whileLocked] lets a test hold it mid-save. */
@@ -626,7 +628,8 @@ class BackupRoutesTest {
         assertEquals(sent("settings.json", AppSettings.serializer()).copy(firstRunDone = true), stored("settings.json", AppSettings.serializer(), AppSettings()))
         assertEquals(sent("queue_progress.json", QueuePlayback.ProgressFile.serializer()), stored("queue_progress.json", QueuePlayback.ProgressFile.serializer(), QueuePlayback.ProgressFile()))
         assertEquals(sent("watch_progress.json", WatchFile.serializer()), stored("watch_progress.json", WatchFile.serializer(), WatchFile()))
-        assertEquals(sent("secrets.json", SecretsStore.Secrets.serializer()), stored("secrets.json", SecretsStore.Secrets.serializer(), SecretsStore.Secrets()))
+        // Every key from the backup, but the TV's own PIN (M7: a restore keeps it).
+        assertEquals(sent("secrets.json", SecretsStore.Secrets.serializer()).copy(pin = "1234"), stored("secrets.json", SecretsStore.Secrets.serializer(), SecretsStore.Secrets()))
         val matches = MapSerializer(String.serializer(), String.serializer())
         assertEquals(sent("guide/overrides.json", matches), stored("guide/overrides.json", matches, emptyMap()))
         assertEquals(ytBefore, File(dir, "youtube_playlists.json").readText())
@@ -746,6 +749,79 @@ class BackupRoutesTest {
         assertEquals(applying!!.text, 401, applying!!.status)
         assertFalse(journal.pending())
         assertEquals(0, restarts)
+    }
+
+    private fun <T> restored(name: String, ser: kotlinx.serialization.KSerializer<T>, default: T) = JsonStore(File(dir, name), ser) { default }.current()
+
+    @Test
+    fun `a restore keeps the TV's PIN and takes the rest of the keys`() {
+        setUpTv(pin = "1234")
+        val session = auth.issue()
+        val files = sampleBackup + ("secrets.json" to """{"pin":"9999","tmdbKey":"other-key"}""") +
+            ("settings.json" to """{"mode":"FULL","pageServer":false}""")
+        val token = summary(inspect(backupOf(files), token = session)).token
+        val a = apply(token, session)
+        assertEquals(a.text, 200, a.status)
+        assertTrue(applied(a).signIn)
+        journal.complete()
+        val keys = restored("secrets.json", SecretsStore.Secrets.serializer(), SecretsStore.Secrets())
+        assertEquals("1234", keys.pin)
+        assertEquals("other-key", keys.tmdbKey)
+        // A restore is finished from the page: it always comes back on.
+        assertEquals(true, restored("settings.json", AppSettings.serializer(), AppSettings()).pageServer)
+    }
+
+    @Test
+    fun `a TV without a PIN takes the backup's`() {
+        setUpTv(pin = null)
+        val token = summary(inspect(backupOf(sampleBackup + ("secrets.json" to """{"pin":"9999"}""")))).token
+        val a = apply(token)
+        assertEquals(a.text, 200, a.status)
+        assertTrue(applied(a).signIn)
+        journal.complete()
+        assertEquals("9999", restored("secrets.json", SecretsStore.Secrets.serializer(), SecretsStore.Secrets()).pin)
+    }
+
+    @Test
+    fun `a restore that cannot remove the PIN cannot bring an empty one either`() {
+        setUpTv(pin = "1234")
+        val session = auth.issue()
+        val token = summary(inspect(backupOf(sampleBackup + ("secrets.json" to """{"pin":""}""")), token = session)).token
+        assertEquals(200, apply(token, session).status)
+        journal.complete()
+        assertEquals("1234", restored("secrets.json", SecretsStore.Secrets.serializer(), SecretsStore.Secrets()).pin)
+    }
+
+    @Test
+    fun `a backup without settings still ends first run and keeps the TV's settings`() {
+        setUpTv(pin = null)
+        runBlocking { settings.replace(AppSettings(guardEnabled = false, firstRunDone = false, pageServer = false)) }
+        val token = summary(inspect(backupOf(sampleBackup - "settings.json"))).token
+        assertEquals(200, apply(token).status)
+        journal.complete()
+        val s = restored("settings.json", AppSettings.serializer(), AppSettings())
+        assertEquals(true, s.firstRunDone)
+        assertEquals(true, s.pageServer)
+        assertEquals(false, s.guardEnabled)
+    }
+
+    @Test
+    fun `downloading a backup records when`() {
+        var at: Long? = null
+        serve(routes(exported = { at = it }))
+        setUpTv(pin = "1234")
+        assertEquals(null, at)
+        assertEquals(200, export(passphrase, token = auth.issue()).status)
+        assertEquals(now, at)
+    }
+
+    @Test
+    fun `a refused export records nothing`() {
+        var at: Long? = null
+        serve(routes(exported = { at = it }))
+        setUpTv(pin = "1234")
+        assertEquals(401, export(passphrase).status)
+        assertEquals(null, at)
     }
 
     @Test

@@ -83,6 +83,8 @@ class BackupRoutes(
     private val random: SecureRandom = SecureRandom(),
     /** For tests: runs just before export or apply waits for [authLock], to order a race on purpose. */
     private val beforeAuthLock: suspend () -> Unit = {},
+    /** Told when a backup has been made, for Settings' "Last backup" (M7). */
+    private val exported: suspend (Long) -> Unit = {},
 ) {
     @Serializable data class ExportRequest(val passphrase: String = "", val confirm: String = "")
 
@@ -111,6 +113,18 @@ class BackupRoutes(
         val guideMatches: Int,
         val hasPin: Boolean,
         val expiresInSeconds: Int,
+        /** The same counts for what the TV holds now, for the page's Now / Backup comparison. */
+        val now: Now? = null,
+    )
+
+    /** What the TV holds now, counted as a backup's are. Counts only. */
+    @Serializable data class Now(
+        val channels: Int,
+        val filmChannels: Int,
+        val subscriptions: Int,
+        val filmPlaces: Int,
+        val seriesPlaces: Int,
+        val guideMatches: Int,
     )
 
     /**
@@ -187,6 +201,7 @@ class BackupRoutes(
             } finally {
                 exporting.unlock()
             }
+            runCatching { exported(clock()) }
             call.respondBytes(sealed, ContentType.Application.OctetStream)
         }
 
@@ -213,6 +228,9 @@ class BackupRoutes(
                     is BackupContents.Prepared.Ready -> p.files
                 }
                 val counts = BackupContents.counts(ready)
+                val own = HashMap<String, ByteArray>()
+                for (slot in files) if (slot.name in Backup.FILES) slot.snapshot()?.let { own[slot.name] = it }
+                val mine = BackupContents.counts(own)
                 val token = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
                 hold(Pending(token, ready, counts.hasPin, clock() + pendingMs))
                 call.respond(
@@ -222,6 +240,7 @@ class BackupRoutes(
                         channels = counts.channels, filmChannels = counts.filmChannels, subscriptions = counts.subscriptions,
                         filmResumePoints = counts.filmResumePoints, filmPlaces = counts.filmPlaces, seriesPlaces = counts.seriesPlaces, youtubeResumePoints = counts.youtubeResumePoints,
                         guideMatches = counts.guideMatches, hasPin = counts.hasPin, expiresInSeconds = (pendingMs / 1000).toInt(),
+                        now = Now(mine.channels, mine.filmChannels, mine.subscriptions, mine.filmPlaces, mine.seriesPlaces, mine.guideMatches),
                     ),
                 )
             } finally {
@@ -241,7 +260,10 @@ class BackupRoutes(
                     ?: return@post call.problem(HttpStatusCode.BadRequest, "This check has run out. Check the file again.", "expired")
                 val id = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
                 try {
-                    withContext(Dispatchers.IO) { journal.stage(id, p.files) }
+                    withContext(Dispatchers.IO) {
+                        val own = files.firstOrNull { it.name == "settings.json" }?.snapshot()
+                        journal.stage(id, BackupContents.withSettings(BackupContents.keepPin(p.files, pin()), own))
+                    }
                 } catch (e: IllegalStateException) {
                     return@post call.problem(HttpStatusCode.Conflict, RESTORE_WAITING, "restoring")
                 } catch (e: Exception) {
@@ -251,7 +273,8 @@ class BackupRoutes(
                     restoreId = id,
                     restartsNow = false,
                     restored = p.files.keys.toList(),
-                    signIn = if ("secrets.json" in p.files) p.hasPin else !pin().isNullOrEmpty(),
+                    // The TV's PIN stays when it has one (keepPin); otherwise the backup brings its own.
+                    signIn = !pin().isNullOrEmpty() || ("secrets.json" in p.files && p.hasPin),
                 )
             }
             // Asked before answering; the restart itself waits until the answer has gone. Every session

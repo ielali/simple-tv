@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.ielali.simpletv.SimpleTvApp
 import com.ielali.simpletv.data.CatalogType
+import com.ielali.simpletv.data.CategoryVisibility
 import com.ielali.simpletv.data.FetchErrors
 import com.ielali.simpletv.data.HttpFetcher
 import com.ielali.simpletv.data.M3uParser
@@ -123,6 +124,13 @@ class ConfigServer(
         restart = { app.restartForRestore() },
         scope = app.appScope,
         authLock = authLock,
+        exported = app.backupHistory::exported,
+    )
+
+    /** This page on or off (M7): the answer goes out, then the server stops. */
+    private val pageRoutes = PageRoutes(
+        save = app::savePageServer,
+        stopSoon = { app.appScope.launch(Dispatchers.IO) { kotlinx.coroutines.delay(500); app.stopPageServer() } },
     )
 
     @Serializable
@@ -169,6 +177,15 @@ class ConfigServer(
         val restoreId: String? = null,
         /** The TV could not finish that restore (a full disk): it tries again at each start. */
         val restoreStuck: Boolean = false,
+        /** Whether this page stays on in Full mode (M7); Simple mode always keeps it on. */
+        val pageServer: Boolean = true,
+        /** The TV's mode, for the page's "This setup page" screen. */
+        val mode: String = "SIMPLE",
+        /** When a backup was last downloaded, or null. */
+        val lastBackupAt: Long? = null,
+        /** Live categories shown on the TV, of all, over every subscription; null while any downloads. */
+        val categoriesShown: Int? = null,
+        val categoriesTotal: Int? = null,
     )
 
     @Serializable
@@ -222,7 +239,15 @@ class ConfigServer(
         appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
     }.getOrNull() ?: "dev"
 
-    private fun status(): Status {
+    private suspend fun status(): Status {
+        val cats = runCatching {
+            val choices = settingsRepo.current().categoryChoices
+            CategoryVisibility.totals(
+                app.providers.current().providers.map { p ->
+                    CategoryVisibility.view(app.catalogs.store().categories(p.id, CatalogType.LIVE), choices, p.id, CatalogType.LIVE)
+                },
+            )
+        }.getOrNull()
         val version = appVersion()
         val channels = app.channels.current().channels.size
         val providers = app.providers.current().providers.size
@@ -245,6 +270,11 @@ class ConfigServer(
             restorePending = app.restoreJournal.pending(),
             restoreId = app.restoreJournal.pendingId(),
             restoreStuck = app.restoreJournal.pending() && app.restoreJournal.result()?.done == false,
+            pageServer = app.settings.current().pageServer,
+            mode = app.settings.current().mode.name,
+            lastBackupAt = app.backupHistory.lastBackupAt(),
+            categoriesShown = cats?.first,
+            categoriesTotal = cats?.second,
         )
     }
 
@@ -358,6 +388,7 @@ class ConfigServer(
                 with(content) { install() }
                 with(preview) { install() }
                 with(backup) { install() }
+                with(pageRoutes) { install() }
             }
         }
         val started = runCatching { engine?.start(wait = false) }

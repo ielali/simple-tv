@@ -175,13 +175,48 @@ class SimpleTvApp : Application() {
     fun restartForRestore(): Boolean = resumed?.get()?.let(restarter::request) ?: false
 
     /**
-     * Starts the setup page's server if it is not running. Simple mode needs it (S6); until M7 adds
-     * the switch to turn it off, it is always on and this only starts it once.
+     * Starts the setup page's server if it is not running. Simple mode always runs it (S6); in Full mode
+     * the household may turn it off (M7, [savePageServer]).
      */
-    fun ensurePageServer(): Boolean = runCatching {
-        val server = configServer ?: ConfigServer(this, page).also { configServer = it }
-        server.start()
-    }.getOrElse { Log.e("SimpleTvPage", "Could not start the page", it); false }
+    fun ensurePageServer(): Boolean = synchronized(pageLock) {
+        localName.paused = false
+        runCatching {
+            val server = configServer ?: ConfigServer(this, page).also { configServer = it }
+            server.start()
+        }.getOrElse { Log.e("SimpleTvPage", "Could not start the page", it); false }
+    }
+
+    /**
+     * Stops the setup page's server and its .local name, unless it was turned on again meanwhile,
+     * Simple mode needs it, or a restore waits (its progress and Cancel are on the page). Under the
+     * same lock as [ensurePageServer], so a switch to Simple mid-stop always ends with the page on.
+     */
+    fun stopPageServer() = synchronized(pageLock) {
+        if (com.ielali.simpletv.data.ModeRules.pageRuns(settings.current()) || restoreJournal.pending()) return@synchronized
+        localName.paused = true
+        runCatching { configServer?.stop() }
+    }
+
+    private val pageLock = Any()
+
+    /** When a backup was last downloaded (M7). */
+    val backupHistory by lazy { com.ielali.simpletv.data.BackupHistory(java.io.File(filesDir, "backup_info.json")) }
+
+    /**
+     * Saves whether the page runs, from the page or Settings on the TV (M7); false when refused:
+     * Simple mode keeps it on. Turning it on starts it at once; turning it off is the caller's to
+     * finish, after its answer has gone ([stopPageServer]).
+     */
+    suspend fun savePageServer(on: Boolean): com.ielali.simpletv.data.PageRefusal? {
+        var refused: com.ielali.simpletv.data.PageRefusal? = null
+        settings.update { s ->
+            refused = com.ielali.simpletv.data.ModeRules.pageSwitch(s.mode, on, restoreJournal.pending())
+            if (refused != null) s else s.copy(pageServer = on)
+        }
+        if (refused != null) return refused
+        if (on) ensurePageServer()
+        return null
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -323,7 +358,8 @@ class SimpleTvApp : Application() {
         logos = com.ielali.simpletv.data.LogoService(this, appScope, channels, guide, secrets, ytSuggestions, HttpFetcher(readTimeoutMs = 15_000))
         logos.start()
         catalog.startScheduler()
-        ensurePageServer()
+        // Simple mode always runs the page; Full mode as the household chose (M7), and so does its name.
+        if (com.ielali.simpletv.data.ModeRules.pageRuns(settings.current())) ensurePageServer() else localName.paused = true
         // Without the lock some Wi-Fi drivers drop multicast, and questions never arrive.
         multicastLock = runCatching {
             (getSystemService(Context.WIFI_SERVICE) as WifiManager).createMulticastLock("telly-name").apply { setReferenceCounted(false); acquire() }

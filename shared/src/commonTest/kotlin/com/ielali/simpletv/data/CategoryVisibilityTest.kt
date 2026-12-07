@@ -8,6 +8,14 @@ import kotlin.test.assertTrue
 class CategoryVisibilityTest {
 
     @Test
+    fun totalsAddEverySubscriptionAndWaitForAll() {
+        fun v(loaded: Boolean, shown: Int, total: Int) = CategoryVisibility.View("live", loaded, shown, total, emptyList())
+        assertEquals(112 to 118, CategoryVisibility.totals(listOf(v(true, 100, 104), v(true, 12, 14))))
+        assertEquals(null, CategoryVisibility.totals(listOf(v(true, 100, 104), v(false, 0, 0))))
+        assertEquals(null, CategoryVisibility.totals(emptyList()))
+    }
+
+    @Test
     fun adultNamesAreRecognisedInEnglishAndArabic() {
         listOf(
             "Adults only", "18+ Late night", "After dark 18+", "XXX", "UK | ADULT", "For adults", "+18 Movies", "18 + Club",

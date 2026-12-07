@@ -45,5 +45,5 @@ object SettingsMerge {
         filmAudio = TrackPicker.cleanWish(settings.filmAudio, allowAny = false),
     )
 
-    private val OWN_ROUTES = setOf("mode", "categoryChoices", "firstRunDone")
+    private val OWN_ROUTES = setOf("mode", "categoryChoices", "firstRunDone", "pageServer")
 }

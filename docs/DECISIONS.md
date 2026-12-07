@@ -1139,6 +1139,16 @@ On-screen keyboards are allowed in Full mode only, always with a QR code to type
 instead. Every word stays translated and right-to-left in both modes; the huge text sizes are
 Simple mode's only.
 
+**The page's switch (M7, #10 Q6).** `AppSettings.pageServer`, on by default, is the household's
+choice in Full mode, from the page (`PUT /api/page`, "Turn this page off?") or Settings on the TV. It
+needs no PIN on the TV. Off stops the server and takes the `.local` name back with an mDNS goodbye
+(`MdnsResponder.paused`); a start in Full mode with it off starts neither. Switching to Simple saves
+the mode and `pageServer = true` in one write (`ModeRules.withMode`), and Simple mode refuses to turn
+it off (`ModeRules.pageSwitch`, 409). While a restore waits the switch is refused either way: the
+restore is followed and cancelled from the page, and puts the page back on itself. Starting and
+stopping take one lock and stopping checks the settings again inside it, so a switch to Simple during
+a stop always ends with the page running.
+
 Not adopted:
 - Two separate apps: two installs, two copies of the subscriptions, two update paths.
 - A hosted configuration site with accounts: running costs, the household's IPTV passwords on a
@@ -1632,6 +1642,16 @@ Applying an import (replace everything, after a summary, #4 Q4) is slice 4's job
 - **Declined:** encrypting the page's traffic for the upload. Plain HTTP on the home network is the
   page's trust model (ADR-015): the PIN and the subscription forms already travel the same way, and
   the backup itself is sealed.
+- **Amended in M7 (#10, Q3 and Q6).** The PIN is required from M7 and can be changed but not removed
+  (A8), so a restore no longer replaces `secrets.json` wholesale: the TV keeps its own PIN when it
+  has one, and takes the backup's only when it has none (a restore onto a fresh TV still brings a
+  PIN). The backup's other keys (TMDB, YouTube) are restored as before (`BackupContents.keepPin`).
+  Settings always come back with first run finished and the setup page on, whether or not the
+  backup has `settings.json`: without one, the TV's own settings are staged with those two changed
+  (`BackupContents.withSettings`). A restore is finished from the page, so the page cannot be turned
+  off while one waits (`ModeRules.pageSwitch`). When a backup was last downloaded is kept in
+  `backup_info.json`, which is not part of a backup. The page's Now / Backup comparison takes the
+  TV's own counts from inspect (`Summary.now`), counted as the backup's are.
 
 ## ADR-038 Catalogs and the guide in SQLite
 

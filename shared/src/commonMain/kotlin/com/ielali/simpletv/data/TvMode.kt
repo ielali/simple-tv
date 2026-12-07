@@ -45,17 +45,41 @@ object ModeRules {
 
     /** Only Simple mode brings Telly up at boot: in Full mode it is an ordinary app (F5). */
     fun startsAtBoot(mode: TvMode): Boolean = mode == TvMode.SIMPLE
+
+    /**
+     * The settings a switch to [mode] saves. Entering Simple mode turns the setup page back on in the
+     * same write (ADR-033): it is how a Simple mode TV is set up, and two writes could leave it off.
+     */
+    fun withMode(s: AppSettings, mode: TvMode): AppSettings =
+        if (mode == TvMode.SIMPLE) s.copy(mode = mode, pageServer = true) else s.copy(mode = mode)
+
+    /** Whether the setup page runs: always in Simple mode, in Full mode as the household chose (M7). */
+    fun pageRuns(s: AppSettings): Boolean = s.mode == TvMode.SIMPLE || s.pageServer
+
+    /**
+     * Why the page cannot be turned [on] or off now, or null when it can. Off only in Full mode: in
+     * Simple mode it is the only way to set the TV up. Not while a restore waits either way: its
+     * progress and Cancel are on the page, and the restore turns it on itself (Q6).
+     */
+    fun pageSwitch(mode: TvMode, on: Boolean, restorePending: Boolean): PageRefusal? = when {
+        restorePending -> PageRefusal.RESTORING
+        !on && mode == TvMode.SIMPLE -> PageRefusal.SIMPLE
+        else -> null
+    }
 }
+
+/** Why the setup page's switch was refused. */
+enum class PageRefusal { SIMPLE, RESTORING }
 
 /** The platform's side of a mode switch. Each step reports whether it worked; none throws but [save]. */
 interface ModeEffects {
     /** The settings as saved now. */
     fun current(): AppSettings
 
-    /** Writes the mode to settings.json and returns the saved settings. */
+    /** Writes the mode to settings.json, as [ModeRules.withMode] says, and returns the saved settings. */
     suspend fun save(mode: TvMode): AppSettings
 
-    /** Turns the setup page's server on (S6). Until M7 can turn it off, it is always on. */
+    /** Turns the setup page's server on (S6); a switch to Simple mode has saved it on ([ModeRules.withMode]). */
     fun serverOn(): Boolean
 
     /** Offers Telly as a home screen, or stops offering it (F5). */
