@@ -55,6 +55,8 @@ class ShellController(
     private val film: FilmPlayerController? = null,
     /** A series' seasons and episodes (M5 slice 4); its episodes play in [film]. */
     private val seriesDetails: SeriesController? = null,
+    /** The Guide (M6); without it the tab says "later". Plays through [live]'s player. */
+    private val guide: GuideController? = null,
 ) {
     /** Settings' rows, top to bottom. */
     val settingsItems: List<SettingsItem> =
@@ -138,6 +140,7 @@ class ShellController(
     private fun tune(key: RemoteKey, s: ShellState): ShellResult {
         val live = live ?: return NOT_HANDLED
         leaveLibraries()
+        guide?.leave()
         live.enter()
         _state.value = s.copy(tab = Tab.LIVE, focus = ShellFocus.CONTENT, modeDialog = null)
         return ShellResult(live.onKey(key, rtl = false).handled)
@@ -180,6 +183,18 @@ class ShellController(
             r.closed?.let { fromSearch = false; search?.returnTo(it.channel.key) }
             return ShellResult(r.handled)
         }
+        // Full screen from the Guide: up and down move through the Guide's list; BACK returns to the
+        // Guide on the channel then playing. A number tuned meanwhile drops the origin, and Live TV
+        // has full screen from then on (Q8).
+        if (live != null && guide != null && live.player.state.value?.origin == PlayOrigin.GUIDE) {
+            if (s.tab != Tab.GUIDE || s.focus != ShellFocus.CONTENT || s.modeDialog != null) {
+                leaveLibraries()
+                _state.value = s.copy(tab = Tab.GUIDE, focus = ShellFocus.CONTENT, modeDialog = null)
+            }
+            val r = live.player.onKey(key, repeat)
+            r.closed?.let(guide::returnTo)
+            return ShellResult(r.handled)
+        }
         // Full screen has every key, wherever focus was when it opened (a number typed just before UP
         // took focus to the tab row tunes a moment later): BACK must close it, never leave Telly.
         if (live != null && live.player.state.value != null) {
@@ -209,6 +224,13 @@ class ShellController(
             search.enter(rtl)
             _state.value = s.copy(focus = ShellFocus.CONTENT)
             return ShellResult(search.onKey(key, rtl).handled)
+        }
+        // The Guide's content takes every key but a number, which goes to Live TV as from any tab (Q8):
+        // digits typed there are confirmed or dropped there too.
+        if (guide != null && s.modeDialog == null && s.focus == ShellFocus.CONTENT && s.tab == Tab.GUIDE && key?.digit == null) {
+            val r = guide.onKey(key, rtl, repeat)
+            if (r.toTabs) _state.value = s.copy(focus = ShellFocus.TABS)
+            return ShellResult(r.handled)
         }
         // A number from anywhere else in Full mode (the tab row, another tab) tunes My channels too
         // (F3, Q2): Live TV takes focus and the number, and plays the channel full screen. The TV mode
@@ -246,6 +268,7 @@ class ShellController(
                 } else if (hasContent(s.tab)) {
                     if (s.tab == Tab.LIVE) live?.enter()
                     if (s.tab == Tab.SEARCH) search?.enter(rtl)
+                    if (s.tab == Tab.GUIDE) guide?.enter()
                     _state.value = s.copy(focus = ShellFocus.CONTENT)
                 }
                 HANDLED
@@ -359,6 +382,11 @@ class ShellController(
         // Over a playing film: its subtitles and soundtrack (plan Q6).
         if (pad?.isOpen != true && film?.state?.value != null) return film.openTracks()
         val s = _state.value
+        // The Guide's focused channel (ADR-039: the Kogan's remote has no MENU).
+        if (guide != null && live != null && s.tab == Tab.GUIDE && s.focus == ShellFocus.CONTENT && s.modeDialog == null) {
+            if (pad?.isOpen == true || live.player.state.value != null || live.editor.isOpen) return false
+            return guide.openOptions()
+        }
         if (live == null || pad?.isOpen == true || fromSearch || live.player.state.value != null) return false
         if (s.modeDialog != null || s.tab != Tab.LIVE || s.focus != ShellFocus.CONTENT) return false
         val edit = live.editor.state.value
@@ -375,7 +403,7 @@ class ShellController(
     fun reset() {
         _state.value = ShellState(); fromSearch = false; okDown = false
         closeTitles()
-        pad?.close(); live?.reset(); search?.reset(); films?.reset(); series?.reset()
+        pad?.close(); live?.reset(); search?.reset(); films?.reset(); series?.reset(); guide?.reset()
     }
 
     /** The switch to Simple did not save: the dialog comes back on Simple, saying so. */
@@ -457,13 +485,15 @@ class ShellController(
 
     private fun move(tab: Tab) {
         leaveLibraries()
+        guide?.leave()
         _state.value = _state.value.copy(tab = tab, focus = ShellFocus.TABS)
         // Films and Series read their rows as the tab is chosen, and again each time it is.
         library(tab)?.open()
     }
 
-    /** Tabs with something to focus besides Films and Series: Settings, Live TV and Search; the Guide in M6. */
-    private fun hasContent(tab: Tab) = tab == Tab.SETTINGS || (tab == Tab.LIVE && live != null) || (tab == Tab.SEARCH && search != null)
+    /** Tabs with something to focus besides Films and Series: Settings, Live TV, Search and the Guide. */
+    private fun hasContent(tab: Tab) = tab == Tab.SETTINGS || (tab == Tab.LIVE && live != null) || (tab == Tab.SEARCH && search != null) ||
+        (tab == Tab.GUIDE && guide != null)
 
     private companion object {
         val ARROWS = setOf(RemoteKey.UP, RemoteKey.DOWN, RemoteKey.LEFT, RemoteKey.RIGHT)

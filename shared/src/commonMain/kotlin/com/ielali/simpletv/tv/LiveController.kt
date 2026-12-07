@@ -374,6 +374,8 @@ class LiveController(
         }
         // Number keys tune My channels from every Live TV screen (F3); OK tunes them at once, BACK drops them.
         key.digit?.let { if (!repeat) player.digit(it); return HANDLED }
+        // MENU drops them and still does what it does there (ADR-036 M4: a number typed just before MENU is dropped).
+        if (player.digits.value.isNotEmpty() && key == RemoteKey.MENU && !repeat) player.cancelDigits()
         if (player.digits.value.isNotEmpty() && (key == RemoteKey.OK || key == RemoteKey.BACK || key == RemoteKey.ESCAPE)) {
             if (!repeat) { if (key == RemoteKey.OK) player.confirmDigits() else player.cancelDigits() }
             return HANDLED
@@ -518,16 +520,16 @@ class LiveController(
         }
     }
 
-    /** Plays [ch] full screen; up and down then move through the list it was chosen from. */
     /**
-     * Plays [ch] full screen from another tab (Search): [place] is the list up and down move through.
-     * Live TV's screens stay as they were; BACK there is the other tab's to handle.
+     * Plays [ch] full screen from another tab (Search, the Guide): [place] is the list up and down move
+     * through, [origin] the tab BACK returns to. Live TV's screens stay as they were; BACK there is the
+     * other tab's to handle.
      */
-    fun play(ch: LiveChannel, place: Place) {
+    fun play(ch: LiveChannel, place: Place, origin: PlayOrigin? = null) {
         previewJob?.cancel()
         beforeReveal = null
         _state.update { it.copy(playing = ch) }
-        player.open(ch, place)
+        player.open(ch, place, origin)
     }
 
     private fun watch(ch: LiveChannel) {
