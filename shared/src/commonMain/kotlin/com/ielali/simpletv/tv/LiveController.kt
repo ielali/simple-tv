@@ -50,6 +50,10 @@ data class LiveChannel(
     val youtube: Boolean = false,
     /** A film or series channel of My channels: full screen, Right, Left and OK move within it (ADR-019, M5 Q9). */
     val queue: Boolean = false,
+    /** The name as the provider sends it, prefixes and all: the Guide matches this, not [name] (M6). */
+    val rawName: String? = null,
+    /** The provider's guide id (`epg_channel_id` / `tvg-id`), for the Guide (M6). */
+    val epgId: String? = null,
 )
 
 /** One page of a category: the [total] it comes from and the items from [offset]. */
