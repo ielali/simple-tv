@@ -226,6 +226,40 @@ object GuideMatch {
 
     fun match(channel: Channel, index: Index): String? =
         channel.epgId?.lowercase()?.let(index.byId::get) ?: normalise(channel.name).takeIf { it.isNotEmpty() }?.let(index.byName::get)
+
+    /**
+     * Guide channels by source, for the Guide grid's subscription channels (M6). Unlike [Index], which
+     * puts every guide in one map for My channels, a subscription's channel only meets its own
+     * subscription's guide and the free guides: another provider's guide can use the same ids for
+     * other channels. [order] is the sources in ADR-020's order; a source not in it is never used.
+     * Within a source the first channel listed with an id or a name wins.
+     */
+    class Scoped(channels: List<GuideChannel>, private val order: List<String>) {
+        private val bySource: Map<String, Pair<Map<String, String>, Map<String, String>>> =
+            channels.groupBy { it.source }.mapValues { (_, list) ->
+                val ids = HashMap<String, String>(); val names = HashMap<String, String>()
+                for (c in list) {
+                    ids.getOrPut(c.id.lowercase()) { c.key }
+                    for (n in c.names) { val k = normalise(n); if (k.isNotEmpty()) names.getOrPut(k) { c.key } }
+                }
+                ids to names
+            }
+
+        /**
+         * The guide channel for a channel of subscription [providerId] (null: none) with guide id
+         * [epgId] and [name] as the provider sends it: its own guide by id, then by tidied name; then
+         * the free guides, by id, then by name.
+         */
+        fun match(epgId: String?, name: String, providerId: String?): String? {
+            val own = providerId?.let(GuidePlan::providerSources).orEmpty()
+            val id = epgId?.lowercase()?.takeIf { it.isNotEmpty() }
+            val n = normalise(name).takeIf { it.isNotEmpty() }
+            fun find(sources: List<Pair<Map<String, String>, Map<String, String>>>): String? =
+                id?.let { i -> sources.firstNotNullOfOrNull { it.first[i] } } ?: n?.let { k -> sources.firstNotNullOfOrNull { it.second[k] } }
+            return find(order.filter { it in own }.mapNotNull(bySource::get))
+                ?: find(order.filter { !GuidePlan.isProviderSource(it) }.mapNotNull(bySource::get))
+        }
+    }
 }
 
 /** Xtream's per-channel guide. Titles and descriptions usually come base64-encoded. */

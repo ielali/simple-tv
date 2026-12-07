@@ -97,8 +97,8 @@ class GuideImport(private val db: TellyDatabase, private val clock: () -> Long) 
         }
     }
 
-    private companion object {
-        const val BATCH = 2_000
+    internal companion object {
+        private const val BATCH = 2_000
         /** Staged programmes' keys start with this, so no now/next query sees them. */
         const val STAGE = "~"
     }

@@ -27,6 +27,24 @@ object GuidePlan {
     fun shortFrom(url: String, username: String?, streamId: String): String =
         "$url|${username.orEmpty()}|$streamId".hashCode().toUInt().toString(16)
 
+    /** The guide sources a subscription publishes itself: Xtream's xmltv.php, or an M3U header's guide. */
+    fun providerSources(providerId: String): List<String> = listOf("xt:$providerId", "m3u:$providerId")
+
+    fun isProviderSource(sourceId: String): Boolean = sourceId.startsWith("xt:") || sourceId.startsWith("m3u:")
+
+    /**
+     * The programme lists the Guide grid reads for a My channels entry, first with programmes wins,
+     * following [nowNext]'s choice so the grid and the banner agree: the provider's short guide
+     * ([short], its key) for a "provider" match; a hand-picked guide channel, else the short guide
+     * meanwhile; the matched guide channel; nothing when the guide is off or nothing matched.
+     */
+    fun gridKeys(how: String, key: String?, short: String?): List<String> = when (how) {
+        "provider" -> listOfNotNull(short)
+        "override" -> listOfNotNull(key, short)
+        "off", "none" -> emptyList()
+        else -> listOfNotNull(key)
+    }
+
     /**
      * Now and next for a lineup channel whose match is [how] ("provider", "override", "id", "name",
      * "off" or "none") with guide channel [key], named [source]. [short] is the provider's short guide

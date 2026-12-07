@@ -177,6 +177,43 @@ class TellyDatabaseTest {
     }
 
     @Test
+    fun `the grid reads every programme overlapping its window for several channels`() = runTest {
+        guide.replaceSource(
+            "free", listOf(GuideChannel("free|a", "a", listOf("A"), "free"), GuideChannel("free|b", "b", listOf("B"), "free")),
+            mapOf(
+                "free|a" to listOf(p(0, 100, "Ends at from"), p(100, 200, "Inside"), p(150, 300, "Over the end"), p(300, 400, "Starts at to")),
+                "free|b" to listOf(p(50, 400, "Long"), p(120, 130, "Tie 1"), p(120, 130, "Tie 2")),
+                "free|c" to listOf(p(100, 200, "Not asked for")),
+            ),
+        )
+        // A guide being read under its staging key is never shown.
+        guide.addProgrammes("~free|a", listOf(p(100, 200, "Staged")))
+
+        val got = guide.programmesIn(listOf("free|a", "free|b", "free|none"), from = 100, to = 300)
+        assertEquals(listOf("Inside", "Over the end"), got["free|a"]?.map { it.title })
+        // Start order, and programmes starting together in the order they were written.
+        assertEquals(listOf("Long", "Tie 1", "Tie 2"), got["free|b"]?.map { it.title })
+        assertNull(got["free|none"])
+        assertNull(got["free|c"])
+        assertEquals(p(100, 200, "Inside"), got["free|a"]?.first())
+    }
+
+    @Test
+    fun `a guide still being read is not shown even asked for by its staged key`() = runTest {
+        guide.addProgrammes("~free|a", listOf(p(100, 200, "Staged")))
+        assertEquals(emptyMap(), guide.programmesIn(listOf("~free|a"), from = 100, to = 300))
+    }
+
+    @Test
+    fun `the grid's read takes more channels than SQLite takes in one query`() = runTest {
+        val keys = (0 until 1200).map { "free|c$it" }
+        guide.replaceSource("free", keys.map { GuideChannel(it, it.substringAfter('|'), listOf(it), "free") }, keys.associateWith { listOf(p(0, 100, it)) })
+        val got = guide.programmesIn(keys, from = 0, to = 100)
+        assertEquals(1200, got.size)
+        assertEquals("free|c1199", got["free|c1199"]?.single()?.title)
+    }
+
+    @Test
     fun `a guide source is replaced whole and old programmes are pruned`() = runTest {
         guide.replaceSource("free", listOf(GuideChannel("free|a", "a", listOf("A"), "free")), mapOf("free|a" to listOf(p(0, 100), p(100, 200))))
         guide.replaceSource("xt", listOf(GuideChannel("xt|1", "1", listOf("One"), "xt")), mapOf("xt|1" to listOf(p(0, 100))))
