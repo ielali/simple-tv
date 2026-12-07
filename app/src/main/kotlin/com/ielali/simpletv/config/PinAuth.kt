@@ -151,7 +151,7 @@ class PinAuth(
         /** How long the one-time code shows on the TV. */
         const val CODE_MS = 2 * 60_000L
 
-        private val valid = Regex("""^\d{4,6}$""")
+        private val valid = Regex("""^[0-9]{4,6}$""")
         fun isValidPin(pin: String): Boolean = valid.matches(pin)
 
         private fun constantTimeEquals(a: String, b: String): Boolean {

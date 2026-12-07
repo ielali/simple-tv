@@ -56,6 +56,22 @@ class FirstRunTest {
     }
 
     @Test
+    fun `the page cannot undo first run either`() {
+        for (patch in listOf("""{"firstRunDone": false}""", """{"firstRunDone": null}""")) {
+            val merged = SettingsMerge.merge(AppSettings(firstRunDone = true), kotlinx.serialization.json.Json.parseToJsonElement(patch) as kotlinx.serialization.json.JsonObject)
+            assertEquals(true, merged.firstRunDone, patch)
+        }
+    }
+
+    @Test
+    fun `an erased TV starts first run again`() {
+        val s = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromString(AppSettings.serializer(), FirstRun.ERASED_SETTINGS)
+        assertEquals(AppSettings(firstRunDone = false), s)
+        assertNull(FirstRun.decide(s.firstRunDone, householdFound = true))
+        assertFalse(FirstRun.isDone(s.firstRunDone, householdFound = true))
+    }
+
+    @Test
     fun `settings written before M7 read as undecided`() {
         val s = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromString(AppSettings.serializer(), """{"mode":"SIMPLE"}""")
         assertNull(s.firstRunDone)

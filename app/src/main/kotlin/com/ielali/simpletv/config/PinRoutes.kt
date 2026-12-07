@@ -23,7 +23,7 @@ import kotlinx.coroutines.sync.withLock
 class PinRoutes(
     private val auth: PinAuth,
     private val pin: () -> String?,
-    private val setPin: suspend (String?) -> Unit,
+    private val setPin: suspend (String) -> Unit,
     private val authLock: Mutex,
     /** True while an imported backup waits to be put in place: the PIN it carries would replace any saved now. */
     private val restorePending: () -> Boolean,

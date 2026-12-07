@@ -315,6 +315,9 @@ class ConfigServer(
                         appContext.filesDir.listFiles()?.forEach { it.deleteRecursively() }
                         java.io.File(appContext.applicationInfo.dataDir, "shared_prefs").listFiles()?.forEach { it.delete() }
                         appContext.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+                        // "Telly then starts as new": first run again, though this install was once updated
+                        // (which would otherwise mark it an existing install, FirstRun).
+                        runCatching { java.io.File(appContext.filesDir, "settings.json").writeText(com.ielali.simpletv.data.FirstRun.ERASED_SETTINGS) }
                         android.os.Process.killProcess(android.os.Process.myPid())
                     }
                 }

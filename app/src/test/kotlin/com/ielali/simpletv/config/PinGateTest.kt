@@ -48,6 +48,7 @@ class PinGateTest {
                 post("/api/auth/forgot") { call.respondText("code shown") }
                 get("/api/auth/forgot") { call.respondText("not a route the page uses") }
                 get("/api/status") { call.respondText("status") }
+                post("/api/status") { call.respondText("not a route the page uses") }
                 post("/api/backup/export") { call.respondText("exported") }
                 put("/api/auth/pin") { call.respondText("pin set") }
                 post("/api/erase") { call.respondText("erased") }
@@ -191,6 +192,10 @@ class PinGateTest {
         assertEquals(200, status("POST", "/api/auth/forgot"))
         assertEquals(200, status("GET", "/"))
         assertEquals(200, status("GET", "/preview/abc/0.ts"))
+        // Only the open methods: these spellings are not the open routes.
+        assertEquals(403, status("GET", "/api/auth/forgot"))
+        assertEquals(403, status("POST", "/api/auth/logout"))
+        assertEquals(403, status("POST", "/api/status"))
         // A restore's result stays readable: it says only pending, ok or failed for an id its page knows (ADR-037).
         assertEquals(200, status("GET", "/api/backup/result"))
         // A session from before does not get round it: there is no PIN to have signed in with.

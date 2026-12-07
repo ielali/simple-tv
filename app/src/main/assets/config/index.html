@@ -576,8 +576,9 @@ async function api(path, opts = {}) {
     showLogin();
     throw new ApiError(body.error, 401, body);
   }
-  // A TV updated without a PIN (M7): nothing else until one is set.
-  if (res.status === 403 && body && body.code === 'setpin') { showSetPin(); throw new ApiError(body.error, 403, body); }
+  // A TV updated without a PIN (M7): nothing else until one is set. Thrown as a 401, like a sign-in, so
+  // every caller that stays quiet while the sign-in screen takes over (toasts, previews) stays quiet now.
+  if (res.status === 403 && body && body.code === 'setpin') { showSetPin(); throw new ApiError(body.error, 401, body); }
   if (!res.ok) throw new ApiError((body && body.error) || 'Something went wrong on the TV. Try again.', res.status, body);
   return body;
 }
@@ -604,7 +605,7 @@ async function apiFile(path, { body, type = 'application/json', headers: extra =
     showLogin();
     throw new ApiError(b.error, 401, b);
   }
-  if (res.status === 403 && b && b.code === 'setpin') { showSetPin(); throw new ApiError(b.error, 403, b); }
+  if (res.status === 403 && b && b.code === 'setpin') { showSetPin(); throw new ApiError(b.error, 401, b); }
   throw new ApiError((b && b.error) || (res.status === 413 ? 'This file is too big to be a Telly backup.' : 'Something went wrong on the TV. Try again.'), res.status, b);
 }
 const GET = (p) => api(p);
@@ -3727,7 +3728,7 @@ async function showLogin() {
   if (loginShown) return; loginShown = true;
   // 'pin', or 'code' once the TV shows a one-time code (ADR-033): the TV never shows the PIN itself.
   let pin = ''; let msg = null; let lockedUntil = 0; let busy = false; let mode = 'pin';
-  try { const a = await GET('/api/auth'); if (!a.pinSet || a.signedIn) { loginShown = false; render(); return; } lockedUntil = a.lockedUntil ? Date.now() + (a.lockedUntil - a.now) : 0; } catch (e) { /* show the form anyway */ }
+  try { const a = await GET('/api/auth'); if (a.setPinFirst) { loginShown = false; showSetPin(); return; } if (!a.pinSet || a.signedIn) { loginShown = false; render(); return; } lockedUntil = a.lockedUntil ? Date.now() + (a.lockedUntil - a.now) : 0; } catch (e) { /* show the form anyway */ }
   let tick = null;
   const locked = () => lockedUntil > Date.now();
   function paint() {
@@ -3803,7 +3804,7 @@ function showSetPin() {
   function paint() {
     $('#app').className = 'app ' + currentSize;
     $('#app').innerHTML = `<div class="solo grow"><div class="center col g24" style="max-width:420px">
-      <div class="logo-mark">${TELLY_MARK}</div>
+      <div class="icobox pr" style="width:56px;height:56px;border-radius:18px">${ico('lock', 26)}</div>
       <div><h1 class="h1">Set a PIN for this TV</h1><p class="muted">This TV was updated and has no PIN yet. Choose 4 to 6 digits. You will use it to open this page, to show hidden categories on the TV and to leave Simple mode.</p></div>
       <label class="col g8"><span class="sr">PIN</span>
         <div class="pin ${msg ? 'bad' : ''}" role="img" aria-label="PIN digits entered">${Array.from({ length: 6 }, (_, i) => `<span class="${i === pin.length ? 'cur' : ''}">${i < pin.length ? '•' : ''}</span>`).join('')}</div>
@@ -3832,7 +3833,7 @@ function showSetPin() {
     } catch (e) {
       busy = false; pin = '';
       // Someone else set one meanwhile: sign in with it instead.
-      if (e.status === 401) { setPinShown = false; showLogin(); return; }
+      if (e.status === 401 && e.body.code === 'signin') { setPinShown = false; showLogin(); return; }
       msg = e.status === 0 ? "Couldn't reach the TV. Check it's on." : e.message; paint();
     }
   }

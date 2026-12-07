@@ -19,6 +19,9 @@ object FirstRun {
     /** The answer to save now, or null when one is already saved. */
     fun decide(saved: Boolean?, householdFound: Boolean): Boolean? = if (saved == null) householdFound else null
 
+    /** settings.json as "Erase everything" leaves it: an erased TV starts as new, with first run. */
+    const val ERASED_SETTINGS = """{"firstRunDone":false}"""
+
     /** Whether first run is over, before and after the answer is saved. */
     fun isDone(saved: Boolean?, householdFound: Boolean): Boolean = saved ?: householdFound
 }

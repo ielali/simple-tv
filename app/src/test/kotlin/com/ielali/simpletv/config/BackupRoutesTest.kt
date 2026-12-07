@@ -416,7 +416,7 @@ class BackupRoutesTest {
     @Test
     fun `an import keeps the rules an edit on the page keeps`() {
         val files = sampleBackup + mapOf(
-            "settings.json" to """{"previewMinutes":99999,"guardPausedUntil":9999999999999,"guideSources":["ftp://x","https://a","https://a"],"catalogRefreshTime":"99:99"}""",
+            "settings.json" to """{"firstRunDone":false,"previewMinutes":99999,"guardPausedUntil":9999999999999,"guideSources":["ftp://x","https://a","https://a"],"catalogRefreshTime":"99:99"}""",
             "channels.json" to """{"channels":[{"id":"","number":0,"name":"Tom &amp; Jerry","url":" http://x "},{"id":"b","number":0,"name":"","url":"u"}]}""",
             "providers.json" to """{"providers":[{"id":"p","name":"  ","url":" http://h ","password":"pw"}]}""",
             "secrets.json" to """{"pin":""}""",
@@ -439,6 +439,7 @@ class BackupRoutesTest {
         val st = JsonStore(File(dir, "settings.json"), AppSettings.serializer()) { AppSettings() }.current()
         assertEquals(AppSettings.MAX_PREVIEW_MINUTES, st.previewMinutes)
         assertEquals(0L, st.guardPausedUntil)
+        assertEquals(true, st.firstRunDone)
         assertEquals(listOf("https://a"), st.guideSources)
         val lineup = JsonStore(File(dir, "channels.json"), ChannelList.serializer()) { ChannelList() }.current().channels
         assertEquals(listOf(1, 2), lineup.map { it.number })
@@ -622,7 +623,7 @@ class BackupRoutesTest {
         fun <T> sent(name: String, ser: kotlinx.serialization.KSerializer<T>) = json.decodeFromString(ser, files.getValue(name))
         assertEquals(sent("channels.json", ChannelList.serializer()), stored("channels.json", ChannelList.serializer(), ChannelList()))
         assertEquals(sent("providers.json", ProviderList.serializer()), stored("providers.json", ProviderList.serializer(), ProviderList()))
-        assertEquals(sent("settings.json", AppSettings.serializer()), stored("settings.json", AppSettings.serializer(), AppSettings()))
+        assertEquals(sent("settings.json", AppSettings.serializer()).copy(firstRunDone = true), stored("settings.json", AppSettings.serializer(), AppSettings()))
         assertEquals(sent("queue_progress.json", QueuePlayback.ProgressFile.serializer()), stored("queue_progress.json", QueuePlayback.ProgressFile.serializer(), QueuePlayback.ProgressFile()))
         assertEquals(sent("watch_progress.json", WatchFile.serializer()), stored("watch_progress.json", WatchFile.serializer(), WatchFile()))
         assertEquals(sent("secrets.json", SecretsStore.Secrets.serializer()), stored("secrets.json", SecretsStore.Secrets.serializer(), SecretsStore.Secrets()))
@@ -759,6 +760,9 @@ class BackupRoutesTest {
         val changed = ask("PUT", "/api/auth/pin", """{"pin":"5678"}""".toByteArray(), token = session)
         assertEquals(changed.text, 200, changed.status)
         assertEquals("5678", secrets.current().pin)
+        // Everyone else is signed out; the phone that changed it gets a new session.
+        assertFalse(auth.isValid(session))
+        assertTrue(auth.isValid(json.decodeFromString(ConfigServer.PinResponse.serializer(), changed.text).token))
     }
 
     @Test
