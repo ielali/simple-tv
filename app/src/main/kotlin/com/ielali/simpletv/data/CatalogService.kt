@@ -60,7 +60,7 @@ class CatalogService(
                     // Live channels that loaded without their categories still repair My channels' addresses (S8).
                     if (result.live.isNotEmpty()) repairLineup(provider, Catalog(providerId, clock(), ProviderLoader.SOURCE_API, result.live))
                     repo.updateStatus(providerId) {
-                        it.record(RefreshRun(clock(), ok = false, message = result.message), null, null)
+                        it.record(RefreshRun(clock(), ok = false, message = result.message), null, result.account, failure = result.kind)
                     }
                 }
                 is ProviderLoader.CatalogResult.Loaded -> {

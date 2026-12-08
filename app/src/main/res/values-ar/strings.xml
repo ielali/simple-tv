@@ -383,4 +383,24 @@
         <item quantity="other">اخترت %1$d قناة</item>
     </plurals>
     <string name="run_failed">تعذّر على Telly حفظ انتهاء الإعداد. اضغط OK للمحاولة مرة أخرى.</string>
+    <!-- M7b: boards Sources-offline, State-expired, State-empty -->
+    <string name="source_ended">انتهى الاشتراك</string>
+    <string name="source_refused">رُفض تسجيل الدخول</string>
+    <string name="source_last_update">آخر تحديث %1$s</string>
+    <string name="source_never_updated">لم يُحدَّث بعد</string>
+    <string name="offline_tag">غير متصل</string>
+    <string name="offline_unreachable">%1$s لا يستجيب. تبقى قنواته في قنواتي، لكنها قد لا تعمل حتى يعود.</string>
+    <string name="offline_refused">%1$s لم يقبل اسم المستخدم وكلمة المرور. غيّرهما من الإعدادات، الاشتراكات، أو من صفحة الإعداد.</string>
+    <string name="state_try_again">حاول مرة أخرى</string>
+    <string name="state_trying">جارٍ المحاولة…</string>
+    <string name="ended_tag">منتهٍ</string>
+    <string name="ended_on">انتهى اشتراكك في %1$s</string>
+    <string name="ended_title">انتهى اشتراكك</string>
+    <string name="ended_body">توقف %1$s عن إرسال القنوات. جدّده لدى مزوّدك ثم حاول مرة أخرى. ما زالت قنوات مصادرك الأخرى تعمل.</string>
+    <string name="ended_subscriptions">الاشتراكات</string>
+    <string name="empty_title">لا قنوات في %1$s الآن</string>
+    <string name="empty_body">قد تمتلئ بعد التحديث القادم الساعة %1$s.</string>
+    <string name="empty_back">العودة إلى الفئات</string>
+    <string name="hint_sources">المصادر</string>
+    <string name="hint_categories">الفئات</string>
 </resources>

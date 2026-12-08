@@ -217,7 +217,7 @@ private fun pageAddress(info: SettingsInfo): String = when {
 }
 
 /** How long ago [at] was, in the TV's language (the process's default may be the system's, A3). */
-private fun ago(at: Long, now: Long, locale: java.util.Locale): String {
+internal fun ago(at: Long, now: Long, locale: java.util.Locale): String {
     val f = RelativeDateTimeFormatter.getInstance(ULocale.forLocale(locale))
     val minutes = (now - at).coerceAtLeast(0) / 60_000
     return when {

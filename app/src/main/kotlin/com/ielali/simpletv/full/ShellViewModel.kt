@@ -9,6 +9,7 @@ import com.ielali.simpletv.SimpleTvApp
 import com.ielali.simpletv.data.CatalogType
 import com.ielali.simpletv.data.Channel
 import com.ielali.simpletv.data.ModeRules
+import com.ielali.simpletv.data.RefreshJoin
 import com.ielali.simpletv.data.NowNext
 import com.ielali.simpletv.data.TvLanguage
 import com.ielali.simpletv.data.TvMode
@@ -54,6 +55,8 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         revealed = { tv.reveal.shown.value },
         places = { tv.watch.current() },
         adultLocked = { provider, type, id -> adultLocked() && tv.meta.cached(provider, type, id)?.adult == true },
+        refresh = ::refreshNow,
+        nextRefresh = { tv.catalog.nextRefresh() },
     )
     val live = LiveController(viewModelScope, catalog)
 
@@ -93,6 +96,7 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         details = { provider, type, id -> tv.meta.cached(provider, type, id) },
         places = { tv.watch.current() },
         adultLocked = ::adultLocked,
+        refresh = ::refreshNow,
     )
     /** The subscription each tab was last put on: this TV's own memory, in no backup. */
     private val memory = app.getSharedPreferences("full", Context.MODE_PRIVATE)
@@ -275,6 +279,16 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
+            // A refresh has ended, well or not, here or on the page (M7b): Sources' cards, the offline
+            // bar and State-expired say what is so now, and so do Films and Series.
+            tv.catalogs.statuses.map { all -> all.mapValues { (_, st) -> Triple(st.lastRefresh, st.ok, st.failure) } }
+                .distinctUntilChanged().drop(1).collect {
+                    live.statusChanged()
+                    films.statusChanged()
+                    series.statusChanged()
+                }
+        }
+        viewModelScope.launch {
             // A catalog has come, or a subscription has gone: Films and Series read their rows again.
             // The subscription on screen clears first: a refresh may have moved a title it shows
             // into a hidden category (F4).
@@ -313,6 +327,10 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun playable(film: LibraryItem): Channel? = filmCatalog.playable(film)
 
     private fun refreshLibrary() { films.refresh(); series.refresh() }
+
+    /** Try again on the TV (M7b): a refresh of [providerId] now, or the one already running, to its end. */
+    private suspend fun refreshNow(providerId: String) =
+        RefreshJoin.refreshOrJoin(running = { tv.catalog.isRunning(providerId) }, refresh = { tv.catalog.refresh(providerId) })
 
     private fun placesChanged() {
         placesWaiting = false

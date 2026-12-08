@@ -40,10 +40,13 @@ class FilmReaderTest {
         Provider("p1", "Harbour", ProviderKind.XTREAM, "http://harbour.example:8080", "user name", "p@ss/word"),
         Provider("p2", "Coast", ProviderKind.M3U, "http://coast.example/list.m3u", "viewer", "secret"),
     )
+    /** Subscriptions their provider has ended (M7b). */
+    private var endedSubs = emptySet<String>()
     private val reader = FilmReader(
         store, { id -> providers.firstOrNull { it.id == id } }, { CategoryChoices() }, { revealed }, { hideAdult }, { country },
         cached = { _, type, id -> meta[FilmMeta.key(type, id)] },
         details = { _, _, _, early -> fetches++; part?.let { early(it) }; fetched },
+        ended = { it in endedSubs },
     )
 
     private val harbour = Catalog(
@@ -339,5 +342,19 @@ class FilmReaderTest {
         revealed = true
         assertNotNull(reader.source(show("s1").ep("101")))
         assertNotNull(reader.source(show("s2").ep("101")))
+    }
+
+    @Test fun `nothing from a subscription its provider has ended plays - its details still show`() = runTest {
+        load()
+        endedSubs = setOf("p1")
+        assertNull(reader.source(film("f1")))
+        assertTrue(reader.shown(film("f1")))
+        assertNotNull(reader.source(film("m1", "p2")))
+        endedSubs = emptySet()
+        assertNotNull(reader.source(film("f1")))
+        loadShows()
+        assertNotNull(reader.source(show("s1").ep("101")))
+        endedSubs = setOf("p1")
+        assertNull(reader.source(show("s1").ep("101")))
     }
 }

@@ -44,6 +44,8 @@ class FilmCatalog(
         catalogs.store(), providers::find, choices, revealed, hideAdult, meta::country,
         cached = meta::cached,
         details = { provider, type, id, early -> meta.details(provider, type, id, early) },
+        // Nothing of a subscription its provider has ended plays (M7b, plan Q8).
+        ended = { catalogs.status(it).problem()?.kind == com.ielali.simpletv.data.RefreshFailure.ENDED },
     )
 
     override suspend fun shown(film: LibraryItem): Boolean = withContext(Dispatchers.IO) { reader().shown(film) }

@@ -56,6 +56,7 @@ import com.ielali.simpletv.full.theme.TellyDimens
 import com.ielali.simpletv.full.theme.TellyFocus
 import com.ielali.simpletv.full.theme.TellyType
 import com.ielali.simpletv.tv.LibraryArea
+import com.ielali.simpletv.tv.EndedButton
 import com.ielali.simpletv.tv.LibraryItem
 import com.ielali.simpletv.tv.LibraryRow
 import com.ielali.simpletv.tv.LibraryRowKind
@@ -69,6 +70,8 @@ class LibraryTaps(
     val poster: (row: Int, index: Int) -> Unit = { _, _ -> },
     val source: (Int) -> Unit = {},
     val retry: () -> Unit = {},
+    /** State-expired's buttons (M7b). */
+    val ended: (EndedButton) -> Unit = {},
 )
 
 private val PosterWidth = 104.dp
@@ -97,6 +100,16 @@ fun Library(state: LibraryState, taps: LibraryTaps = LibraryTaps()) {
             stringResource(R.string.library_empty_body), hidden = state.hidden,
         )
         LibraryStatus.FAILED -> Message(stringResource(R.string.library_failed), retry = taps.retry, retryFocused = state.active)
+        // Board State-expired, under the chips when there is a choice of subscription (plan Q8).
+        LibraryStatus.ENDED -> Column(Modifier.fillMaxSize()) {
+            if (state.chips) SourceChips(state, taps)
+            state.ended?.let { source ->
+                Ended(
+                    source.name, source.problem, focus = state.endedFocus.takeIf { state.active && state.area == LibraryArea.ROWS },
+                    retrying = state.retrying, onTry = { taps.ended(EndedButton.TRY_AGAIN) }, onSubscriptions = { taps.ended(EndedButton.SUBSCRIPTIONS) },
+                )
+            }
+        }
     }
 }
 

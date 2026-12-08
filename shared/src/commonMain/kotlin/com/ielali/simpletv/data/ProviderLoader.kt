@@ -27,13 +27,18 @@ class ProviderLoader(private val fetcher: TextFetcher) {
             val categoryNames: List<String> = emptyList(),
         ) : Result
 
-        data class Failed(val message: String) : Result
+        /** [kind]: why (M7b); [account]: what the provider said of the account, when it answered. */
+        data class Failed(
+            val message: String,
+            val kind: RefreshFailure = RefreshFailure.UNREACHABLE,
+            val account: XtreamApi.Account? = null,
+        ) : Result
     }
 
     suspend fun load(provider: Provider): Result = when (provider.kind) {
         ProviderKind.XTREAM -> loadXtream(provider)
         ProviderKind.M3U -> loadPlaylist(provider, provider.playlistUrl(), provider.authHeaders())
-            .let { it.result ?: Result.Failed(it.failure ?: GENERIC) }
+            .let { it.result ?: Result.Failed(it.failure ?: GENERIC, it.kind) }
     }
 
     sealed interface CatalogResult {
@@ -43,7 +48,12 @@ class ProviderLoader(private val fetcher: TextFetcher) {
          * [live]: the live channels that did load, when only their category list failed. Their names are
          * made up, so they are not saved, but My channels' addresses are repaired from them.
          */
-        data class Failed(val message: String, val live: List<CatalogItem> = emptyList()) : CatalogResult
+        data class Failed(
+            val message: String,
+            val live: List<CatalogItem> = emptyList(),
+            val kind: RefreshFailure = RefreshFailure.UNREACHABLE,
+            val account: XtreamApi.Account? = null,
+        ) : CatalogResult
     }
 
     /**
@@ -58,7 +68,7 @@ class ProviderLoader(private val fetcher: TextFetcher) {
      */
     suspend fun loadCatalog(provider: Provider, now: Long = Portable.nowMillis(), hasSaved: Boolean): CatalogResult {
         val live = when (val r = load(provider)) {
-            is Result.Failed -> return CatalogResult.Failed(r.message)
+            is Result.Failed -> return CatalogResult.Failed(r.message, kind = r.kind, account = r.account)
             is Result.Loaded -> r
         }
         val liveItems = live.channels.map { ch ->
@@ -76,7 +86,7 @@ class ProviderLoader(private val fetcher: TextFetcher) {
         }
         val used = live.channels.mapNotNullTo(HashSet()) { it.group }
         val emptyGroups = live.categoryNames.filter { it !in used }.distinct()
-        if (live.categoriesFailed && hasSaved) return CatalogResult.Failed(CATEGORIES_FAILED, liveItems)
+        if (live.categoriesFailed && hasSaved) return CatalogResult.Failed(CATEGORIES_FAILED, liveItems, account = live.account)
         val missing = mutableSetOf<CatalogType>()
         val (extra, failed) = if (provider.kind == ProviderKind.XTREAM && live.source == SOURCE_API) {
             val ua = live.channels.firstOrNull()?.headers?.get("User-Agent") ?: agentsFor(provider).first()
@@ -157,13 +167,13 @@ class ProviderLoader(private val fetcher: TextFetcher) {
                     } catch (e: IOException) {
                         outcome = Result.Failed(FetchErrors.forNetwork(e)); break
                     }
-                    if (!r.ok) { outcome = Result.Failed(FetchErrors.forHttp(r.code)); continue }
+                    if (!r.ok) { outcome = Result.Failed(FetchErrors.forHttp(r.code), kindOf(r.code)); continue }
                     val account = XtreamApi.parseAccount(r.body)
                     if (account == null) {
                         // No API on this server: fall back to whether the playlist downloads.
                         outcome = load(provider); break
                     }
-                    outcome = accountProblem(account)?.let { Result.Failed(it) }
+                    outcome = accountProblem(account)?.let { Result.Failed(it, failureOf(account) ?: RefreshFailure.REFUSED, account) }
                         ?: Result.Loaded(emptyList(), SOURCE_API, account)
                     break
                 }
@@ -176,9 +186,10 @@ class ProviderLoader(private val fetcher: TextFetcher) {
         val server = provider.url
         val user = provider.username.orEmpty()
         val pass = provider.password.orEmpty()
-        if (user.isBlank() || pass.isEmpty()) return Result.Failed("Enter the username and password from your provider.")
+        if (user.isBlank() || pass.isEmpty()) return Result.Failed("Enter the username and password from your provider.", RefreshFailure.REFUSED)
 
         var failure: String? = null
+        var kind = RefreshFailure.UNREACHABLE
         for (ua in agentsFor(provider)) {
             val headers = mapOf("User-Agent" to ua)
             val auth = try {
@@ -189,17 +200,18 @@ class ProviderLoader(private val fetcher: TextFetcher) {
             if (auth.ok) {
                 val account = XtreamApi.parseAccount(auth.body)
                 if (account != null) {
-                    accountProblem(account)?.let { return Result.Failed(it) }
+                    accountProblem(account)?.let { return Result.Failed(it, failureOf(account) ?: RefreshFailure.REFUSED, account) }
                     loadApiStreams(server, user, pass, account, ua)?.let { return it }
                 }
             } else {
                 failure = FetchErrors.forHttp(auth.code)
+                kind = kindOf(auth.code)
             }
             val playlist = loadPlaylist(provider, provider.playlistUrl(), headers, ua)
             playlist.result?.let { return it }
-            failure = playlist.failure ?: failure
+            if (playlist.failure != null) { failure = playlist.failure; kind = playlist.kind }
         }
-        return Result.Failed(failure ?: GENERIC)
+        return Result.Failed(failure ?: GENERIC, kind)
     }
 
     private suspend fun loadApiStreams(server: String, user: String, pass: String, account: XtreamApi.Account, ua: String): Result? {
@@ -223,11 +235,12 @@ class ProviderLoader(private val fetcher: TextFetcher) {
         }
     }
 
-    private data class Attempt(val result: Result.Loaded?, val failure: String?)
+    private data class Attempt(val result: Result.Loaded?, val failure: String?, val kind: RefreshFailure = RefreshFailure.UNREACHABLE)
 
     private suspend fun loadPlaylist(provider: Provider, url: String, headers: Map<String, String>, ua: String? = null): Attempt {
         val agents = if (ua != null) listOf(ua) else agentsFor(provider)
         var failure: String? = null
+        var kind = RefreshFailure.UNREACHABLE
         for (agent in agents) {
             val response = try {
                 fetcher.get(url, headers + ("User-Agent" to agent))
@@ -236,17 +249,19 @@ class ProviderLoader(private val fetcher: TextFetcher) {
             }
             if (!response.ok) {
                 failure = FetchErrors.forHttp(response.code)
+                kind = kindOf(response.code)
                 continue
             }
             val channels = M3uParser.parse(response.body)
             if (channels.isEmpty()) {
                 failure = "The provider answered, but not with a channel list. " +
                     if (provider.kind == ProviderKind.XTREAM) "Check the username and password." else "Check the playlist link."
+                kind = RefreshFailure.UNREACHABLE
                 continue
             }
             return Attempt(Result.Loaded(withUserAgent(channels, agent), "M3U playlist", null, M3uParser.guideUrl(response.body)), null)
         }
-        return Attempt(null, failure)
+        return Attempt(null, failure, kind)
     }
 
     private fun withUserAgent(channels: List<Channel>, ua: String): List<Channel> =
@@ -275,6 +290,20 @@ class ProviderLoader(private val fetcher: TextFetcher) {
                 "This subscription has expired. Renew it with the provider."
             else -> null
         }
+
+        /** Statuses that mean the provider has ended the account (M7b, plan Q3); any other inactive one refuses. */
+        private val ENDED_STATUSES = setOf("expired", "banned", "disabled")
+
+        /** Why [account] cannot be used, by the provider's own word; null when it can. */
+        fun failureOf(account: XtreamApi.Account, nowEpochSeconds: Long = Portable.nowMillis() / 1000): RefreshFailure? = when {
+            !account.authenticated -> RefreshFailure.REFUSED
+            !account.active -> if (account.status?.trim()?.lowercase() in ENDED_STATUSES) RefreshFailure.ENDED else RefreshFailure.REFUSED
+            (account.expiresAt ?: Long.MAX_VALUE) < nowEpochSeconds -> RefreshFailure.ENDED
+            else -> null
+        }
+
+        /** A panel that says 401 or 403 answered and turned the TV away; any other error did not answer. */
+        private fun kindOf(code: Int) = if (code == 401 || code == 403) RefreshFailure.REFUSED else RefreshFailure.UNREACHABLE
 
         /** Category name -> channel count, largest first; channels without a category under "". */
         fun groups(channels: List<Channel>): List<Pair<String, Int>> =

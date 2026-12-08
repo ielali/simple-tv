@@ -116,6 +116,56 @@ class ProviderLoaderTest {
     }
 
     @Test
+    fun `a failure says whether the subscription ended - was refused - or did not answer`() = runTest {
+        accountBody = """{"user_info":{"auth":1,"status":"Expired","exp_date":"1000"}}"""
+        val expired = load(xtream()) as ProviderLoader.Result.Failed
+        assertEquals(RefreshFailure.ENDED, expired.kind)
+        assertEquals(1000L, expired.account?.expiresAt)
+        assertEquals("Expired", expired.account?.status)
+
+        accountBody = """{"user_info":{"auth":1,"status":"Active","exp_date":"1000"}}"""
+        assertEquals(RefreshFailure.ENDED, (load(xtream()) as ProviderLoader.Result.Failed).kind)
+        for (word in listOf("Banned", "disabled")) {
+            accountBody = """{"user_info":{"auth":1,"status":"$word"}}"""
+            val r = load(xtream()) as ProviderLoader.Result.Failed
+            assertEquals(RefreshFailure.ENDED, r.kind, word)
+            assertEquals(null, r.account?.expiresAt)
+        }
+        accountBody = """{"user_info":{"auth":0}}"""
+        assertEquals(RefreshFailure.REFUSED, (load(xtream()) as ProviderLoader.Result.Failed).kind)
+        // A status the TV does not know is not taken for an end.
+        accountBody = """{"user_info":{"auth":1,"status":"Pending"}}"""
+        assertEquals(RefreshFailure.REFUSED, (load(xtream()) as ProviderLoader.Result.Failed).kind)
+
+        refuseUserAgent = null
+        val gone = ProviderLoader(panel).load(xtream().copy(url = "http://unreachable.test"))
+        assertEquals(RefreshFailure.UNREACHABLE, (gone as ProviderLoader.Result.Failed).kind)
+    }
+
+    @Test
+    fun `a panel that answers 401 or 403 refuses - other errors do not answer`() = runTest {
+        apiEnabled = false
+        playlistEnabled = false
+        refuseUserAgent = null
+        val missing = load(xtream()) as ProviderLoader.Result.Failed
+        assertEquals(RefreshFailure.UNREACHABLE, missing.kind)
+        assertEquals(null, missing.account)
+        // Every User-Agent turned away with 403: the panel answered, and said no.
+        apiEnabled = true
+        playlistEnabled = true
+        val refusing = ProviderLoader { _, _ -> HttpResult(403, "no") }
+        assertEquals(RefreshFailure.REFUSED, (refusing.load(xtream()) as ProviderLoader.Result.Failed).kind)
+    }
+
+    @Test
+    fun `the catalog's failure carries the kind and the account`() = runTest {
+        accountBody = """{"user_info":{"auth":1,"status":"Expired","exp_date":"1000"}}"""
+        val r = ProviderLoader(panel).loadCatalog(xtream(), hasSaved = true) as ProviderLoader.CatalogResult.Failed
+        assertEquals(RefreshFailure.ENDED, r.kind)
+        assertEquals(1000L, r.account?.expiresAt)
+    }
+
+    @Test
     fun `falls back to the playlist when the api is disabled`() = runTest {
         apiEnabled = false
         val r = load(xtream()) as ProviderLoader.Result.Loaded

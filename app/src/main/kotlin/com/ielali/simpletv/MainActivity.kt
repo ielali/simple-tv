@@ -100,6 +100,9 @@ class MainActivity : ComponentActivity() {
             filter = live::setFilter,
             typing = live::typeFilter,
             hero = { shellVm.shell.focusLive(); live.chooseHero(it) },
+            retry = { shellVm.shell.focusLive(); live.chooseRetry() },
+            ended = { shellVm.shell.focusLive(); live.chooseEnded(it) },
+            emptyBack = { shellVm.shell.focusLive(); live.chooseEmptyBack() },
         )
     }
 
@@ -465,6 +468,7 @@ class MainActivity : ComponentActivity() {
         poster = { row, index -> shellVm.shell.touchLibrary(tab) { choose(row, index) } },
         source = { i -> shellVm.shell.touchLibrary(tab) { chooseSource(i) } },
         retry = { shellVm.shell.touchLibrary(tab) { retry() } },
+        ended = { button -> shellVm.shell.touchLibrary(tab) { chooseEnded(button) } },
     )
 
     /** Every remote key comes through here first so nothing in the view tree can steal focus. */

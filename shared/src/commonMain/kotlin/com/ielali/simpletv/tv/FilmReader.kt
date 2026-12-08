@@ -48,6 +48,11 @@ class FilmReader(
     private val cached: (provider: String, type: CatalogType, id: String) -> FilmMeta? = { _, _, _ -> null },
     private val details: suspend (provider: String, type: CatalogType, id: String, early: suspend (FilmMeta) -> Unit) -> FilmMeta? =
         { _, _, _, _ -> null },
+    /**
+     * Whether the provider has ended [provider]'s subscription (M7b, plan Q8): nothing of it plays,
+     * opened from Films, Series, Continue watching or Search alike.
+     */
+    private val ended: (provider: String) -> Boolean = { false },
 ) : FilmDetailsData {
 
     /** Whether the TV hides category [group] of [provider]'s [type] now (F4): never once the PIN has shown hidden ones. */
@@ -90,7 +95,7 @@ class FilmReader(
     suspend fun source(film: LibraryItem): FilmSource? {
         if (film.episode != null) return episodeSource(film)
         if (film.type != CatalogType.FILM) return null
-        val from = provider(film.providerId) ?: return null
+        val from = provider(film.providerId)?.takeIf { !ended(it.id) } ?: return null
         // The same listing the details showed, now with its address.
         val item = store.playableListings(from.id, CatalogType.FILM, film.itemId).firstOrNull { !concealed(from.id, CatalogType.FILM, it.group.orEmpty()) } ?: return null
         if (adultLocked() && cached(from.id, CatalogType.FILM, item.id)?.adult == true) return null
@@ -110,7 +115,7 @@ class FilmReader(
      */
     private suspend fun episodeSource(ep: LibraryItem): FilmSource? {
         val tag = ep.episode ?: return null
-        val from = provider(ep.providerId) ?: return null
+        val from = provider(ep.providerId)?.takeIf { !ended(it.id) } ?: return null
         if (ep.type != CatalogType.SERIES || from.kind != ProviderKind.XTREAM) return null
         if (listing(ep) == null) return null
         if (adultLocked() && cached(from.id, CatalogType.SERIES, ep.itemId)?.adult == true) return null

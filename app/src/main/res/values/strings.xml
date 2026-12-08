@@ -360,4 +360,24 @@
         <item quantity="other">%1$d picked</item>
     </plurals>
     <string name="run_failed">Telly could not save that setup is finished. Press OK to try again.</string>
+    <!-- M7b: boards Sources-offline, State-expired, State-empty -->
+    <string name="source_ended">Subscription ended</string>
+    <string name="source_refused">Sign-in refused</string>
+    <string name="source_last_update">Last update %1$s</string>
+    <string name="source_never_updated">Never updated</string>
+    <string name="offline_tag">Offline</string>
+    <string name="offline_unreachable">%1$s is not answering. Its channels stay in My channels, but they may not play until it is back.</string>
+    <string name="offline_refused">%1$s did not accept the username and password. Change them in Settings, Subscriptions, or on the setup page.</string>
+    <string name="state_try_again">Try again</string>
+    <string name="state_trying">Trying…</string>
+    <string name="ended_tag">Ended</string>
+    <string name="ended_on">Your subscription ended on %1$s</string>
+    <string name="ended_title">Your subscription has ended</string>
+    <string name="ended_body">%1$s has stopped sending channels. Renew it with your provider, then try again. Channels from your other sources still play.</string>
+    <string name="ended_subscriptions">Subscriptions</string>
+    <string name="empty_title">%1$s has no channels right now</string>
+    <string name="empty_body">It may fill again after the next update at %1$s.</string>
+    <string name="empty_back">Back to categories</string>
+    <string name="hint_sources">Sources</string>
+    <string name="hint_categories">Categories</string>
 </resources>

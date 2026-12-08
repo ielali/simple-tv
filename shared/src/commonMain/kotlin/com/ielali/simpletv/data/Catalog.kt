@@ -78,6 +78,21 @@ data class RefreshRun(
     val message: String? = null,
 )
 
+/**
+ * Why a subscription's last refresh failed (M7b slice 2): [ENDED] only on the provider's word (an
+ * account Expired, Banned or Disabled, or an expiry date passed); [REFUSED] when the panel answered and
+ * would not let the TV in (wrong username or password, 401 or 403); [UNREACHABLE] for everything else.
+ */
+@Serializable
+enum class RefreshFailure { ENDED, REFUSED, UNREACHABLE }
+
+/**
+ * A subscription whose last refresh failed, as the TV shows it: [lastGood] when it last updated (0:
+ * never), [endedOn] the day an [RefreshFailure.ENDED] one ended, epoch millis, when the provider gave
+ * one that has passed.
+ */
+data class SourceProblem(val kind: RefreshFailure, val lastGood: Long, val endedOn: Long?)
+
 /** How a subscription's last refreshes went. Kept separately from the (large) catalog. */
 @Serializable
 data class CatalogStatus(
@@ -92,22 +107,43 @@ data class CatalogStatus(
     val maxConnections: Int? = null,
     val counts: Map<CatalogType, Int> = emptyMap(),
     val history: List<RefreshRun> = emptyList(),
+    /** Why the last refresh failed; null after a good one (and in statuses written before M7b). */
+    val failure: RefreshFailure? = null,
 ) {
-    /** [kept]: how many titles of each kind in [Catalog.keep] the TV now holds (else the last count stays). */
-    fun record(run: RefreshRun, catalog: Catalog?, account: XtreamApi.Account?, kept: Map<CatalogType, Int> = emptyMap()): CatalogStatus = copy(
+    /**
+     * [kept]: how many titles of each kind in [Catalog.keep] the TV now holds (else the last count stays).
+     * An [account] the provider sent sets the expiry, none included (renewed with no end date); a
+     * refresh without one keeps the date known.
+     */
+    fun record(
+        run: RefreshRun,
+        catalog: Catalog?,
+        account: XtreamApi.Account?,
+        kept: Map<CatalogType, Int> = emptyMap(),
+        failure: RefreshFailure? = null,
+    ): CatalogStatus = copy(
         lastRefresh = run.at,
         lastGood = if (run.ok) run.at else lastGood,
         ok = run.ok,
         added = if (run.ok) run.added else added,
         removed = if (run.ok) run.removed else removed,
         error = if (run.ok) null else run.message,
-        expiresAt = account?.expiresAt ?: expiresAt,
+        expiresAt = if (account != null) account.expiresAt else expiresAt,
         maxConnections = account?.maxConnections ?: maxConnections,
         counts = catalog?.let { c ->
             CatalogType.entries.associateWith { t -> if (t in c.keep) kept[t] ?: counts[t] ?: 0 else c.items.count { it.type == t } }
         } ?: counts,
         history = (listOf(run) + history).take(MAX_HISTORY),
+        failure = if (run.ok) null else failure ?: RefreshFailure.UNREACHABLE,
     )
+
+    /** The last refresh's failure as the TV shows it; null when it went well or was never tried. */
+    fun problem(): SourceProblem? {
+        if (ok || lastRefresh == 0L) return null
+        val kind = failure ?: RefreshFailure.UNREACHABLE
+        val endedOn = expiresAt?.takeIf { kind == RefreshFailure.ENDED && it * 1000 <= lastRefresh }?.let { it * 1000 }
+        return SourceProblem(kind, lastGood, endedOn)
+    }
 
     companion object { const val MAX_HISTORY = 10 }
 }

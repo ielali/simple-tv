@@ -169,4 +169,25 @@ class ShellSettingsTest {
         assertTrue(r.shell.onKey(RemoteKey.MENU, rtl = false, repeat = true).handled)
         assertTrue(r.shell.onKey(RemoteKey.CHANNEL_UP, rtl = false, repeat = true).handled)
     }
+
+    @Test fun `State-expired's Subscriptions opens Settings in Subscriptions' list`() = runTest {
+        val pad = PinPad(
+            backgroundScope, clock = { 0L }, pinSet = { true }, lockedUntil = { 0L },
+            verify = { PinVerdict.Ok }, onUnlock = {}, change = { _, _ -> PinChange.Done },
+        )
+        val settings = SettingsController(backgroundScope, language = { "" }, setLanguage = {}, pageOn = { true }, setPage = { null })
+        val form = TvForm(backgroundScope, newToken = { "t" }, submit = { _, _ -> null })
+        val none = object : LibraryData {
+            override suspend fun sources(type: com.ielali.simpletv.data.CatalogType) = emptyList<LibrarySource>()
+            override suspend fun rows(source: LibrarySource, type: com.ielali.simpletv.data.CatalogType) = LibraryRows(emptyList(), false)
+            override suspend fun page(source: LibrarySource, type: com.ielali.simpletv.data.CatalogType, row: LibraryRow, offset: Int, limit: Int) =
+                LibraryPage(0, offset, emptyList())
+        }
+        val films = LibraryController(backgroundScope, none, com.ielali.simpletv.data.CatalogType.FILM)
+        val shell = ShellController(pad = pad, reveal = HiddenReveal(), films = films, form = form, settings = settings)
+        films.openSubscriptions()
+        assertEquals(Tab.SETTINGS, shell.state.value.tab)
+        assertEquals(SettingsItem.SUBSCRIPTIONS, shell.state.value.settingsItem)
+        assertEquals(SettingsItem.SUBSCRIPTIONS, settings.state.value.list)
+    }
 }

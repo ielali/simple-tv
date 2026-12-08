@@ -1,5 +1,8 @@
 package com.ielali.simpletv.tv
 
+import com.ielali.simpletv.data.RefreshFailure
+import com.ielali.simpletv.data.SourceProblem
+
 import com.ielali.simpletv.data.CatalogType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -20,7 +23,11 @@ data class LibrarySource(
     val count: Int,
     val loaded: Boolean = true,
     val hidden: Boolean = false,
-)
+    /** Its last refresh failed (M7b); an ended one shows State-expired in place of its rows. */
+    val problem: SourceProblem? = null,
+) {
+    val ended: Boolean get() = problem?.kind == RefreshFailure.ENDED
+}
 
 /**
  * What a row of posters holds: the titles stopped part way in every subscription (slice 3), the
@@ -76,13 +83,17 @@ interface LibraryData {
     suspend fun rows(source: LibrarySource, type: CatalogType): LibraryRows
 
     suspend fun page(source: LibrarySource, type: CatalogType, row: LibraryRow, offset: Int, limit: Int): LibraryPage
+
+    /** Try again on State-expired (M7b): refreshes [source] and returns when done, joining one already running. */
+    suspend fun retry(source: LibrarySource) {}
 }
 
 /**
  * [WAITING]: a subscription is there but its catalog has not come yet. [EMPTY]: no subscription has a
- * title of this kind the TV shows. [FAILED]: the list could not be read; OK tries again.
+ * title of this kind the TV shows. [FAILED]: the list could not be read; OK tries again. [ENDED]: the
+ * subscription chosen has been ended by its provider (board State-expired); its chip stays.
  */
-enum class LibraryStatus { LOADING, READY, EMPTY, WAITING, FAILED }
+enum class LibraryStatus { LOADING, READY, EMPTY, WAITING, FAILED, ENDED }
 
 /** Where focus is: the subscriptions' chips (only with two or more), or the rows of posters. */
 enum class LibraryArea { SOURCES, ROWS }
@@ -113,7 +124,13 @@ data class LibraryState(
     val hidden: Boolean = false,
     /** OK on a poster before details and series screens exist: the screen says they come later. */
     val later: Boolean = false,
+    /** State-expired's button in focus, and whether its Try again is running. */
+    val endedFocus: EndedButton = EndedButton.TRY_AGAIN,
+    val retrying: Boolean = false,
 ) {
+    /** The subscription State-expired is about. */
+    val ended: LibrarySource? get() = sources.getOrNull(source)?.takeIf { status == LibraryStatus.ENDED }
+
     val chips: Boolean get() = sources.size >= 2
 
     /** The chips drawn, [LibraryController.VISIBLE_SOURCES] at most. */
@@ -161,6 +178,9 @@ class LibraryController(
      * did. Until a title can be opened (series, until slice 4) the screen says it comes later.
      */
     var opens: (LibraryItem) -> Boolean = { false }
+
+    /** State-expired's Subscriptions: the shell opens Settings on its Subscriptions section. */
+    var openSubscriptions: () -> Unit = {}
 
     /** A subscription's row in focus, and each row's focus and first poster drawn. */
     private class Places {
@@ -252,7 +272,7 @@ class LibraryController(
     /** Focus comes down from the tab row; false when there is nothing to focus. */
     fun enter(): Boolean {
         val s = _state.value
-        if (s.status != LibraryStatus.READY && s.status != LibraryStatus.FAILED) return false
+        if (s.status != LibraryStatus.READY && s.status != LibraryStatus.FAILED && s.status != LibraryStatus.ENDED) return false
         _state.value = s.copy(active = true)
         return true
     }
@@ -284,6 +304,7 @@ class LibraryController(
         if (!s.active) return NOT_HANDLED
         // Only arrows and paging keys act on a held key's repeats.
         if (repeat && key !in MOVES) return LibraryResult(key in KEPT)
+        if (s.status == LibraryStatus.ENDED) return endedKey(key, rtl, s)
         if (s.status != LibraryStatus.READY) return when (key) {
             RemoteKey.UP, RemoteKey.BACK, RemoteKey.ESCAPE -> toTabs()
             RemoteKey.OK -> { if (s.status == LibraryStatus.FAILED) reload(); HANDLED }
@@ -314,6 +335,50 @@ class LibraryController(
         leave()
         return LibraryResult(true, toTabs = true)
     }
+
+    /**
+     * State-expired (M7b): Try again and Subscriptions along the row; UP reaches the chips when there
+     * is a choice, else the tab row, as from the first row of posters; BACK goes to the tab row.
+     */
+    private fun endedKey(key: RemoteKey, rtl: Boolean, s: LibraryState): LibraryResult {
+        val forward = if (rtl) RemoteKey.LEFT else RemoteKey.RIGHT
+        val backward = if (rtl) RemoteKey.RIGHT else RemoteKey.LEFT
+        val dir = when (key) { forward -> 1; backward -> -1; else -> 0 }
+        if (s.area == LibraryArea.SOURCES) return sourcesKey(key, dir, s)
+        val all = EndedButton.entries
+        return when {
+            dir != 0 -> { _state.value = s.copy(endedFocus = all[(s.endedFocus.ordinal + dir).coerceIn(0, all.lastIndex)]); HANDLED }
+            key == RemoteKey.OK -> {
+                when (s.endedFocus) {
+                    EndedButton.TRY_AGAIN -> retryEnded()
+                    EndedButton.SUBSCRIPTIONS -> openSubscriptions()
+                }
+                HANDLED
+            }
+            key == RemoteKey.UP -> if (s.chips) { _state.value = s.copy(area = LibraryArea.SOURCES).chipOn(s.source); HANDLED } else toTabs()
+            key == RemoteKey.BACK || key == RemoteKey.ESCAPE -> toTabs()
+            else -> LibraryResult(key in KEPT || key in MOVES)
+        }
+    }
+
+    /** Try again on State-expired: once the refresh is done the chips and rows are read again. */
+    private fun retryEnded() {
+        val s = _state.value
+        val source = s.ended ?: return
+        if (s.retrying) return
+        _state.value = s.copy(retrying = true)
+        scope.launch {
+            try {
+                runCatching { data.retry(source) }
+            } finally {
+                _state.update { it.copy(retrying = false) }
+            }
+            reload()
+        }
+    }
+
+    /** A subscription's refresh has finished, here or elsewhere: an ended one, or one back, shows so. */
+    fun statusChanged() = refresh()
 
     private fun sourcesKey(key: RemoteKey, dir: Int, s: LibraryState): LibraryResult = when {
         dir != 0 -> { _state.value = s.chipOn((s.sourceFocus + dir).coerceIn(0, s.sources.lastIndex)); HANDLED }
@@ -405,7 +470,8 @@ class LibraryController(
             if (token != loadGen) return@launch
             if (all == null) return@launch failed()
             // Subscriptions with nothing to show are not offered: one still loading, one without films.
-            val offered = all.filter { it.count > 0 }
+            // One its provider has ended stays, to say so (State-expired), whatever it still holds.
+            val offered = all.filter { it.count > 0 || it.ended }
             if (offered.isEmpty()) {
                 return@launch nothing(if (all.any { !it.loaded }) LibraryStatus.WAITING else LibraryStatus.EMPTY, all.any { it.hidden })
             }
@@ -413,8 +479,11 @@ class LibraryController(
             // A state with nothing on it (empty, failed) has no subscriptions, so none is "on screen".
             val onScreen = before.sources.getOrNull(before.source)?.id
             val chosen = choosing
+            // With nothing chosen, an ended subscription is not the one landed on while another has titles.
             val at = listOfNotNull(chosen, onScreen, lastSource, remembered())
-                .firstNotNullOfOrNull { id -> offered.indexOfFirst { it.id == id }.takeIf { it >= 0 } } ?: 0
+                .firstNotNullOfOrNull { id -> offered.indexOfFirst { it.id == id }.takeIf { it >= 0 } }
+                ?: offered.indexOfFirst { !it.ended }.takeIf { it >= 0 } ?: 0
+            if (offered[at].ended) return@launch landEnded(offered, at, picked = offered[at].id == chosen)
             val read = runCatching { data.rows(offered[at], type) }.getOrNull()
             if (token != loadGen) return@launch
             if (read == null) return@launch failed()
@@ -449,6 +518,28 @@ class LibraryController(
             sources = offered, source = at, rows = read.rows, row = row, hidden = read.hidden,
         ).chipOn(chip)
         show()
+    }
+
+    /**
+     * State-expired for the subscription at [at]: its chip stays with the others, focus on Try again
+     * (or on its chip, while the chips have focus).
+     */
+    private fun landEnded(offered: List<LibrarySource>, at: Int, picked: Boolean) {
+        val s = _state.value
+        val source = offered[at]
+        val onChips = !picked && s.area == LibraryArea.SOURCES && offered.size >= 2
+        val chip = if (onChips) offered.indexOfFirst { it.id == s.sources.getOrNull(s.sourceFocus)?.id }.takeIf { it >= 0 } ?: at else at
+        val same = s.status == LibraryStatus.ENDED && s.sources.getOrNull(s.source)?.id == source.id
+        lastSource = source.id
+        choosing = null
+        if (picked) remember(source.id)
+        dropPages()
+        laterJob?.cancel()
+        _state.value = s.copy(
+            status = LibraryStatus.ENDED, area = if (onChips) LibraryArea.SOURCES else LibraryArea.ROWS,
+            sources = offered, source = at, rows = emptyList(), row = 0, shown = emptyList(), hidden = false, later = false,
+            endedFocus = if (same) s.endedFocus else EndedButton.TRY_AGAIN,
+        ).chipOn(chip)
     }
 
     /** Nothing to draw or to focus: the tab row has focus again if it was here. */
@@ -573,9 +664,20 @@ class LibraryController(
     /** A touch on a subscription's chip. */
     fun chooseSource(i: Int) {
         val s = _state.value
-        if (s.status != LibraryStatus.READY || i !in s.sources.indices) return
+        if ((s.status != LibraryStatus.READY && s.status != LibraryStatus.ENDED) || i !in s.sources.indices) return
         _state.value = s.copy(active = true, area = LibraryArea.SOURCES).chipOn(i)
         pick(i)
+    }
+
+    /** A touch on State-expired's Try again or Subscriptions. */
+    fun chooseEnded(button: EndedButton) {
+        val s = _state.value
+        if (s.status != LibraryStatus.ENDED) return
+        _state.value = s.copy(active = true, area = LibraryArea.ROWS, endedFocus = button)
+        when (button) {
+            EndedButton.TRY_AGAIN -> retryEnded()
+            EndedButton.SUBSCRIPTIONS -> openSubscriptions()
+        }
     }
 
     /** A touch on "Try again". */

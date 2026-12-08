@@ -78,6 +78,7 @@ import com.ielali.simpletv.tv.LiveScreen
 import com.ielali.simpletv.tv.LiveSource
 import com.ielali.simpletv.tv.LiveState
 import com.ielali.simpletv.tv.SourceKind
+import com.ielali.simpletv.tv.EndedButton
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -94,6 +95,12 @@ class LiveActions(
     val typing: (String) -> Unit = {},
     /** The hero's button at this index (Watch, Add). */
     val hero: (Int) -> Unit = {},
+    /** The offline bar's Try again (board Sources-offline). */
+    val retry: () -> Unit = {},
+    /** State-expired's buttons. */
+    val ended: (EndedButton) -> Unit = {},
+    /** State-empty's Back to categories. */
+    val emptyBack: () -> Unit = {},
 )
 
 /**
@@ -118,6 +125,7 @@ fun LiveTv(
             else Home(state, if (noSignal) PlaybackState.ERROR else playback, nowNext, actions, video)
         LiveScreen.SOURCES -> Sources(state, actions)
         LiveScreen.CATEGORIES -> state.browse?.let { Categories(it, state.active, actions, filterPhone) }
+        LiveScreen.ENDED -> state.ended?.let { EndedSource(state, it, actions) }
     }
 }
 
@@ -352,12 +360,31 @@ private fun Sources(state: LiveState, actions: LiveActions) {
                 SourceCard(s, state.mine, focused = state.active && state.sourceFocus == i) { actions.source(i) }
             }
         }
+        state.offlineBar?.let { s ->
+            OfflineBar(
+                sourceName(s), s.problem!!, focused = state.active && state.sourceRetry, retrying = s.id in state.retrying,
+                onTry = actions.retry,
+            )
+        }
         Spacer(Modifier.weight(1f))
         Row(verticalAlignment = Alignment.CenterVertically) {
             // Hints fill what is left, ending at the far side.
             if (state.sources.any { it.hidden }) HiddenNote()
-            Hints(R.string.hint_open, back = R.string.hint_home)
+            Hints(if (state.sourceRetry && state.offlineBar != null) R.string.hint_choose else R.string.hint_open, back = R.string.hint_home)
         }
+    }
+}
+
+/** Board State-expired: a subscription its provider has ended, opened from Sources or the Browse card. */
+@Composable
+private fun EndedSource(state: LiveState, source: LiveSource, actions: LiveActions) {
+    Column(Modifier.fillMaxSize()) {
+        Ended(
+            sourceName(source), source.problem, focus = state.endedFocus.takeIf { state.active }, retrying = source.id in state.retrying,
+            onTry = { actions.ended(EndedButton.TRY_AGAIN) }, onSubscriptions = { actions.ended(EndedButton.SUBSCRIPTIONS) },
+        )
+        Spacer(Modifier.weight(1f))
+        Hints(R.string.hint_choose, back = if (state.endedViaSources) R.string.hint_sources else R.string.hint_home)
     }
 }
 
@@ -385,8 +412,11 @@ private fun SourceCard(s: LiveSource, mine: List<LiveChannel>, focused: Boolean,
             sourceName(s),
             color = ink, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
-        if (s.offline) {
-            Text(stringResource(R.string.source_offline), color = if (focused) TellyColors.TextOnFocusMuted else TellyColors.Alert, fontSize = 18.sp)
+        // A subscription in trouble says what and when it last updated, in place of its counts (board Sources-offline).
+        s.problem?.let { p ->
+            Text(problemLine(p), color = if (focused) TellyColors.TextOnFocusMuted else TellyColors.Alert, fontSize = 18.sp)
+            Text(lastUpdate(p), color = muted, fontSize = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            return@Column
         }
         Text(pluralStringResource(R.plurals.live_channels, s.channels, s.channels), color = muted, fontSize = 18.sp)
         Text(
@@ -441,7 +471,9 @@ private fun Categories(b: Browse, active: Boolean, actions: LiveActions, filterP
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (b.total == 0 && b.rows.isEmpty()) {
+                if (b.empty) {
+                    EmptyCategory(b.open?.let { categoryName(it) }.orEmpty(), b.nextUpdate, focused = active && b.column == LiveColumn.CHANNELS, onBack = actions.emptyBack)
+                } else if (b.listed && b.total == 0 && b.rows.isEmpty()) {
                     Text(stringResource(R.string.live_nothing), color = TellyColors.Muted, fontSize = TellyType.Body, modifier = Modifier.padding(14.dp))
                 }
                 b.rows.forEachIndexed { r, ch ->
@@ -461,8 +493,12 @@ private fun Categories(b: Browse, active: Boolean, actions: LiveActions, filterP
                     modifier = Modifier.padding(end = 20.dp),
                 )
             }
-            KeyHint(stringResource(R.string.hint_ok), stringResource(if (b.column == LiveColumn.CHANNELS) R.string.hint_watch else R.string.hint_open))
-            if (b.column == LiveColumn.CHANNELS) {
+            val onEmpty = b.empty && b.column == LiveColumn.CHANNELS
+            KeyHint(stringResource(R.string.hint_ok), stringResource(if (onEmpty) R.string.hint_choose else if (b.column == LiveColumn.CHANNELS) R.string.hint_watch else R.string.hint_open))
+            if (onEmpty) {
+                Spacer(Modifier.width(20.dp))
+                KeyHint(stringResource(R.string.hint_back), stringResource(R.string.hint_categories))
+            } else if (b.column == LiveColumn.CHANNELS) {
                 Spacer(Modifier.width(20.dp))
                 KeyHint(stringResource(R.string.hint_menu), stringResource(R.string.options_title))
             }
