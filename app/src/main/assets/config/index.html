@@ -3962,7 +3962,7 @@ let loginShown = false;
 async function showLogin() {
   if (loginShown) return; loginShown = true;
   // 'pin', or 'code' once the TV shows a one-time code (ADR-033): the TV never shows the PIN itself.
-  let pin = ''; let msg = null; let lockedUntil = 0; let busy = false; let mode = 'pin';
+  let pin = ''; let msg = null; let lockedUntil = 0; let busy = false; let mode = 'pin'; let typing = false;
   try { const a = await GET('/api/auth'); if (a.setPinFirst) { loginShown = false; showSetPin(); return; } if (!a.pinSet || a.signedIn) { loginShown = false; render(); return; } lockedUntil = a.lockedUntil ? Date.now() + (a.lockedUntil - a.now) : 0; } catch (e) { /* show the form anyway */ }
   let tick = null;
   const locked = () => lockedUntil > Date.now();
@@ -3988,8 +3988,11 @@ async function showLogin() {
     </div></div>`;
     document.title = 'Enter your PIN · Telly';
     const inp = $('#pinIn');
-    if (!isLocked && currentSize !== 'phone') inp.focus();
-    inp.oninput = () => { pin = inp.value.replace(/\D/g, '').slice(0, 6); if (msg && msg.k === 'err') msg = null; paint(); };
+    // Each digit repaints the form: keep the keyboard up and the caret after the last digit, or the
+    // next digit lands in front (4321 for 1234) or, on a phone, nowhere.
+    if (!isLocked && (typing || currentSize !== 'phone')) { inp.focus(); inp.setSelectionRange(pin.length, pin.length); }
+    typing = false;
+    inp.oninput = () => { pin = inp.value.replace(/\D/g, '').slice(0, 6); if (msg && msg.k === 'err') msg = null; typing = true; paint(); };
     inp.onkeydown = (e) => { if (e.key === 'Enter') submit(); };
     $$('[data-k]').forEach((b) => b.onclick = () => { if (b.dataset.k === 'del') pin = pin.slice(0, -1); else if (pin.length < 6) pin += b.dataset.k; if (msg && msg.k === 'err') msg = null; paint(); });
     $('#unlock').onclick = submit;
@@ -4035,7 +4038,7 @@ async function showLogin() {
 let setPinShown = false;
 function showSetPin() {
   if (setPinShown) return; setPinShown = true; loginShown = false;
-  let pin = ''; let msg = null; let busy = false;
+  let pin = ''; let msg = null; let busy = false; let typing = false;
   function paint() {
     $('#app').className = 'app ' + currentSize;
     $('#app').innerHTML = `<div class="solo grow"><div class="center col g24" style="max-width:420px">
@@ -4052,8 +4055,10 @@ function showSetPin() {
     </div></div>`;
     document.title = 'Set a PIN · Telly';
     const inp = $('#pinIn');
-    if (currentSize !== 'phone') inp.focus();
-    inp.oninput = () => { pin = inp.value.replace(/\D/g, '').slice(0, 6); msg = null; paint(); };
+    // As on the sign-in form: typing keeps the keyboard and puts the caret after the last digit.
+    if (typing || currentSize !== 'phone') { inp.focus(); inp.setSelectionRange(pin.length, pin.length); }
+    typing = false;
+    inp.oninput = () => { pin = inp.value.replace(/\D/g, '').slice(0, 6); msg = null; typing = true; paint(); };
     inp.onkeydown = (e) => { if (e.key === 'Enter') submit(); };
     $$('[data-k]').forEach((b) => b.onclick = () => { if (b.dataset.k === 'del') pin = pin.slice(0, -1); else if (pin.length < 6) pin += b.dataset.k; msg = null; paint(); });
     $('#setPin').onclick = submit;
