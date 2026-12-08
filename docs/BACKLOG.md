@@ -385,6 +385,10 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Done
 
+- Switching between TV settings sections on the page: each switch rebuilt the whole page and left
+  the section blank until the TV answered, so it flickered. From one section to another the frame
+  now stays and the section paints from memory at once, then again with the TV's answer. Found on
+  the Kogan in M7c's check.
 - Typing the PIN on the page's sign-in and Set a PIN forms: each digit repaints the form, which
   put the caret before the digits (1234 arrived as 4321) and, on a phone, dropped the keyboard
   after the first digit, so Unlock stayed greyed. The form now keeps the keyboard and the caret

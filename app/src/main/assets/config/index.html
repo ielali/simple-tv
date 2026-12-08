@@ -1140,18 +1140,26 @@ let renderSeq = 0;
 async function render() {
   // Set a PIN stays until a PIN is saved: going back in the browser's history does not get round it.
   if (setPinShown || tvFormShown) return;
+  const was = route.name;
   parseRoute();
   preview.leave(route.name);
   const seq = ++renderSeq;
   route.hashShown = location.hash || '#/home';
   if (route.name === 'first') { await screens.first.render(seq); return; }
   const meta = TITLES[route.name] || TITLES.home;
-  renderShell(meta[0], meta[1]);
-  document.title = meta[0] + ' · Telly';
+  // From one TV settings section to another: the shell stays and the section paints from memory at
+  // once, so the page does not blank and redraw while the TV answers.
+  const soft = route.name === 'settings' && was === 'settings' && !!$('#content');
+  if (soft) {
+    if (route.hashShown !== lastScrolled) { lastScrolled = route.hashShown; window.scrollTo(0, 0); }
+  } else {
+    renderShell(meta[0], meta[1]);
+    document.title = meta[0] + ' · Telly';
+  }
   if (route.name === 'cats') setCrumb('On the TV', '#/settings/tv');
   const content = $('#content');
   try {
-    await screens[route.name].render(content, seq);
+    await screens[route.name].render(content, seq, soft);
   } catch (e) {
     if (seq !== renderSeq || e.status === 401) return;
     content.innerHTML = errorCard(e);
@@ -2945,16 +2953,21 @@ screens.settings = (() => {
   let guardLoading = false;
   /** "Change in Advanced" on the clock card: Advanced opens at the ratings card. */
   let jumpTo = null;
-  async function render(el, seq) {
+  async function render(el, seq, soft) {
     // Signed in with the TV's one-time code: open the PIN form straight away (Locks and remote).
     if (state.changePin) { state.changePin = false; changeNote = true; pinMode = 'set'; pinDraft = ''; }
-    loaded = false; guardSeen = false; guardLoading = true;
+    // Another section of this visit: painted from memory now, painted again once the TV has answered.
+    const quick = !!soft && loaded;
+    if (quick) paint();
+    else {
+      loaded = false; guardSeen = false; guardLoading = true;
+      if (!state.settings || !state.status) el.innerHTML = loadingCard(4);
+    }
     // Always ask the TV: which keys are saved can change from another phone, or after a restart.
-    if (!state.settings || !state.status) el.innerHTML = loadingCard(4);
     const [st, se] = await Promise.all([GET('/api/status'), GET('/api/settings')]);
     if (stale(seq)) return;
     state.status = st; state.settings = se; loaded = true;
-    paint();
+    if (!quick) paint();
     // Signed in with the TV's code: take the household to the new-PIN form.
     if (changeNote) { const pi = $('#pinIn'); if (pi) { pi.closest('section').scrollIntoView({ block: 'center' }); pi.focus(); lastScrolled = route.hashShown; } }
     if (jumpTo && route.parts[0] === 'advanced') { const c = $('#' + jumpTo); if (c) { c.scrollIntoView({ block: 'start' }); lastScrolled = route.hashShown; } }
@@ -3640,7 +3653,9 @@ screens.settings = (() => {
     // Bare #/settings: the list on a phone, On the TV wider. The address stays as it is.
     const sec = def ? key : (phone ? 'hub' : 'tv');
     if (phone && def) { setTitle(def[1], def[2]); setCrumb('TV settings', '#/settings'); } else { setTitle(TITLES.settings[0], TITLES.settings[1]); setCrumb(null); }
+    const navX = ($('.setnav', el) || {}).scrollLeft || 0;
     el.innerHTML = `<div class="setlayout">${!phone || sec === 'hub' ? navHtml(sec) : ''}${sec !== 'hub' ? `<div class="col g24 setpane">${PANES[sec]()}</div>` : ''}</div>`;
+    const nav = $('.setnav', el); if (nav) nav.scrollLeft = navX;
     bind(el);
     paintGuideCard(); paintYtAccount();
     if (restore) restore();
