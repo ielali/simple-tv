@@ -1475,6 +1475,36 @@ Decided in M6 (#9):
   category is still shown, then the Guide reads it again or goes back to My channels. Options or
   full screen on a channel now hidden close; Watch checks the channel first. My channels carry on.
 
+Decided in M7 (#10):
+- **First run** (boards Run-language to Run-pin2, `FirstRunController`): language, the subscription,
+  its download, Run-pick, "Who is this TV for?", then the PIN twice with no skip. Steps the phone
+  does are skipped, on the way in and while the TV waits on them (a subscription, its channels,
+  channels picked, YouTube channels only, the PIN). Each step is saved (`firstRunStep`,
+  `firstRunMode`, which the page cannot write and a restore clears), so a restart resumes where
+  the viewer was; BACK from the PIN forgets the mode chosen. The mode switches only once the PIN is
+  saved (Q8); a final save that fails says so on Who and OK tries again. Nothing plays behind
+  first run, and nothing typed there reaches the key log, the guard's included.
+- **Run-pick** (Q4): **a change from the board**, which draws one list. Two columns, the first
+  subscription's groups with categories and their channels, paged by 50; OK picks and numbers in
+  pick order, OK again takes one out (found by what it is, never by number). Done and Skip for now
+  sit on the end side, one arrow from any channel, so a remote without channel keys reaches them.
+- **Download** (Q10): the subscription's name and a spinner; no count, since the loader reports none.
+- **Typing on the TV** (F1, Q5): **changes F1.** Fields the system keyboard types into (Live TV's
+  Filter, Add subscription) show a QR code with a single-use token that opens the page at that
+  form; Search keeps its key grid without one. Passwords and credentialed addresses are never
+  sent back to the phone. Without a network address, or with the page off, the QR gives way to a
+  note saying why.
+- **Settings** (board Settings, `SettingsController`): Subscriptions, Language, TV mode, PIN, Setup
+  page, Hidden categories, About. OK or the arrow toward the end side goes into a section's list;
+  it opens again on its first section. Subscriptions shows three, counts the rest, and keeps its
+  QR code beside them. Relative times are in the TV's language.
+- **The setup page off** (Q6): on the TV, off after the board's confirm (Keep on focused) or on at
+  once, no PIN; refused while a restore waits, and kept on in Simple mode. While it is off, QR codes
+  and Forgot PIN's address give way to "The setup page is off".
+- **PIN on the TV** (Q7): the current PIN, then the new one twice, on the six-slot pad, under the
+  lock the page's PIN changes take; tries count against the page's lock.
+- **"What is playing" on the page** (Q9): not in M7; a backlog item.
+
 Sizes are drawn, not yet seen on a TV:
 each screen is checked at 1080p on the Kogan. The Arabic strings are a draft.
 
