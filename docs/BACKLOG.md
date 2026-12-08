@@ -182,6 +182,11 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Later
 
+- **The debug app's page in the background** (found in M7c's Kogan check): beside the release
+  app, Android freezes Telly debug as soon as another app is in front, and its page on 8081 stops
+  answering until Telly debug is brought forward. Checking a build on the household's TV then
+  takes over its screen. A foreground service while the page is in use, or a note in #20's install
+  steps, would do.
 - **A test harness for the setup page** (M7c plan Q2): `config/index.html` now has routes, a
   resize repaint and a late second paint; M7c checked them with a scripted browser pass on the
   emulator. A headless run of the page against a fake API in CI would keep them checked.
@@ -380,6 +385,14 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Done
 
+- Switching between TV settings sections on the page: each switch rebuilt the whole page and left
+  the section blank until the TV answered, so it flickered. From one section to another the frame
+  now stays and the section paints from memory at once, then again with the TV's answer. Found on
+  the Kogan in M7c's check.
+- Typing the PIN on the page's sign-in and Set a PIN forms: each digit repaints the form, which
+  put the caret before the digits (1234 arrived as 4321) and, on a phone, dropped the keyboard
+  after the first digit, so Unlock stayed greyed. The form now keeps the keyboard and the caret
+  after the last digit. The on-screen keypad was not affected. Found on the Kogan in M7c's check.
 - M7c The setup page's TV settings in sections (#82, ADR-036): On the TV, Locks and remote,
   Updates and backup, This page and Advanced, each at its own route with a one-line status from
   the TV; a list beside the section on a laptop, tabs on a tablet, a list then one page per section
