@@ -81,6 +81,8 @@ data class PlayerResult(val handled: Boolean, val closed: Player? = null)
  * - Loading turns into No signal after [noSignalMs]; the engine keeps retrying, and the picture
  *   coming back clears it.
  * - BACK cancels typed digits first, then closes.
+ * - The arrow toward the start side opens the channel list over the video ([miniList], board
+ *   Mini-list); MENU (or a long OK, ADR-039) the channel's options ([options], board Options), M7b.
  * - On a film or series channel ([LiveChannel.queue], M5 Q9) Right, Left, OK and the media keys move
  *   within it as in Simple mode (ADR-019, [QueueKeys]): the app carries them out ([queueKey]) and
  *   reports what plays ([queueState], [queueEmpty]). OK tunes typed digits first.
@@ -98,6 +100,15 @@ class PlaybackController(
     val state: StateFlow<Player?> = _state.asStateFlow()
 
     private val tuner = ChannelTuner(scope, digitTimeoutMs)
+
+    /** The channel list over the video (board Mini-list, M7b): the list this channel plays from. */
+    val miniList = MiniListController(scope, data, mine)
+
+    /**
+     * Options for the channel playing (MENU, or a long OK, ADR-039), set by Live TV: its My channels
+     * choices, Open in guide and Channel list (board Options over full screen, M7b). Whether they opened.
+     */
+    var options: (Player) -> Boolean = { false }
     /** Number keys typed and not yet tuned, shown over whatever screen is up. */
     val digits: StateFlow<String> = tuner.pendingDigits
 
@@ -137,6 +148,7 @@ class PlaybackController(
      */
     fun dismiss() {
         stepJob?.cancel(); bannerJob?.cancel(); stageJob?.cancel(); target = null
+        miniList.close()
         _state.value = null
     }
 
@@ -158,13 +170,85 @@ class PlaybackController(
             return
         }
         stepJob?.cancel(); target = null
+        // The list it showed was read while the PIN showed hidden categories.
+        miniList.close()
         // As My channels has it: its own number on the banner, not the provider's (F3).
         _state.value = p.copy(channel = list[i], place = Place.mine(i, list.size))
     }
 
-    fun onKey(key: RemoteKey?, repeat: Boolean = false): PlayerResult {
+    /**
+     * My channels were read again (an edit here or on the page): one of them playing from My channels
+     * takes its entry as it is now, its number on the banner and its place for up and down.
+     */
+    fun mineChanged() {
+        val p = _state.value ?: return
+        // A list of My channels open over it is read again: an entry taken out must not stay to be played.
+        if (miniList.state.value?.place?.mine == true) miniList.reload()
+        if (!p.place.mine || p.place.filter.isNotEmpty() || p.channel.lineupId == null) return
+        val list = mine()
+        val i = list.indexOfFirst { it.lineupId == p.channel.lineupId }
+        val next = if (i >= 0) p.copy(channel = list[i], place = p.place.copy(index = i, total = list.size))
+        // Taken out of My channels: it plays on; up and down go on from where it was.
+        else p.copy(place = p.place.copy(index = p.place.index.coerceAtMost((list.size - 1).coerceAtLeast(0)), total = list.size))
+        if (next != p) _state.value = next
+    }
+
+    /**
+     * The channel [key] turned out, from its address, to be a YouTube playlist (a subscription's entry:
+     * lists carry no address, ADR-023): its arrows are its own from now on, the list comes from Options.
+     */
+    fun playlist(key: String) {
+        val p = _state.value ?: return
+        if (p.channel.key != key || p.channel.playlist) return
+        _state.value = p.copy(channel = p.channel.copy(playlist = true))
+    }
+
+    /** The channel list over the video, on the channel playing (the start-side arrow, or Options' Channel list). */
+    fun openList() {
+        val p = _state.value ?: return
+        tuner.onCancel()
+        bannerJob?.cancel()
+        if (p.banner && !p.paused) _state.value = p.copy(banner = false)
+        miniList.open(p.place, p.channel)
+    }
+
+    /** A tap or TalkBack's activate on the channel list's row [i] (of the whole list): it plays. */
+    fun tapList(i: Int) {
+        val p = _state.value ?: return
+        miniList.tap(i).chosen?.let { (ch, place) -> pick(p, ch, place) }
+    }
+
+    private fun pick(p: Player, ch: LiveChannel, place: Place) {
+        stepJob?.cancel(); target = null
+        if (ch.key != p.channel.key) show(ch, place, p.origin) else _state.value = p.copy(place = place)
+    }
+
+    /** Options for the channel playing; none while a number is being typed (OK then tunes it). */
+    fun openOptions(): Boolean {
+        val p = _state.value ?: return false
+        if (digits.value.isNotEmpty()) return false
+        miniList.close()
+        return options(p)
+    }
+
+    /**
+     * [rtl]: the TV reads right to left; the arrow toward the start side, where the channel list
+     * opens, is then RIGHT.
+     */
+    fun onKey(key: RemoteKey?, repeat: Boolean = false, rtl: Boolean = false): PlayerResult {
         val p = _state.value ?: return NOT_HANDLED
         if (key == null) return NOT_HANDLED
+        // The channel list has every key while open; a number closes it and tunes My channels.
+        if (miniList.isOpen) {
+            if (key.digit != null) {
+                miniList.close()
+                if (!repeat) tuner.onDigit(key.digit!!)
+                return HANDLED
+            }
+            val r = miniList.onKey(key, repeat, rtl)
+            r.chosen?.let { (ch, place) -> pick(p, ch, place) }
+            return PlayerResult(r.handled)
+        }
         val pending = digits.value.isNotEmpty()
         if (p.channel.queue && key in QueueKeys.KEYS && !(key == RemoteKey.OK && pending)) {
             // Held, a key moves once; with nothing to play there is nothing to move through.
@@ -185,10 +269,20 @@ class PlaybackController(
                 pending -> { tuner.onCancel(); HANDLED }
                 else -> { close(); PlayerResult(true, closed = p) }
             }
-            // MENU drops a number being typed, as on Live TV's screens (M6 slice 2 review).
-            RemoteKey.MENU -> { if (pending && !repeat) tuner.onCancel(); HANDLED }
-            // Kept for the channel list over the video and Options (boards Mini-list, Options), later.
-            RemoteKey.LEFT, RemoteKey.RIGHT, RemoteKey.SETTINGS -> HANDLED
+            // MENU drops a number being typed, as on Live TV's screens (M6 slice 2 review); else the
+            // channel's options (board Options).
+            RemoteKey.MENU -> {
+                if (!repeat) { if (pending) tuner.onCancel() else openOptions() }
+                HANDLED
+            }
+            // The arrow toward the start side opens the channel list there (board Mini-list). A
+            // YouTube playlist keeps its arrows (ADR-023): its list is in Options.
+            RemoteKey.LEFT, RemoteKey.RIGHT -> {
+                val start = if (rtl) RemoteKey.RIGHT else RemoteKey.LEFT
+                if (key == start && !repeat && !p.channel.playlist) openList()
+                HANDLED
+            }
+            RemoteKey.SETTINGS -> HANDLED
             else -> NOT_HANDLED
         }
     }
@@ -268,6 +362,8 @@ class PlaybackController(
 
     private fun show(ch: LiveChannel, place: Place, origin: PlayOrigin?) {
         bannerJob?.cancel(); stageJob?.cancel()
+        // A number tuned, or a step, over the list: the list was of the channel before.
+        if (_state.value?.channel?.key != ch.key) miniList.close()
         target = null
         blocked?.takeIf { it.first == ch.key }?.let { (_, elsewhere) ->
             _state.value = Player(ch, place, if (elsewhere) PlayerStage.ELSEWHERE else PlayerStage.NO_SIGNAL, origin = origin)

@@ -403,4 +403,9 @@
     <string name="empty_back">العودة إلى الفئات</string>
     <string name="hint_sources">المصادر</string>
     <string name="hint_categories">الفئات</string>
+    <!-- M7b slice 3: the channel list over full screen (board Mini-list) and Options there. -->
+    <string name="option_channel_list">قائمة القنوات</string>
+    <string name="mini_list_search">نتائج «%1$s»</string>
+    <string name="hint_left">يسار</string>
+    <string name="hint_right">يمين</string>
 </resources>

@@ -380,4 +380,9 @@
     <string name="empty_back">Back to categories</string>
     <string name="hint_sources">Sources</string>
     <string name="hint_categories">Categories</string>
+    <!-- M7b slice 3: the channel list over full screen (board Mini-list) and Options there. -->
+    <string name="option_channel_list">Channel list</string>
+    <string name="mini_list_search">Results for “%1$s”</string>
+    <string name="hint_left">LEFT</string>
+    <string name="hint_right">RIGHT</string>
 </resources>

@@ -112,6 +112,7 @@ internal fun optionLabel(item: ChannelOption) = when (item) {
     ChannelOption.MOVE -> R.string.option_move
     ChannelOption.REMOVE -> R.string.option_remove
     ChannelOption.GUIDE -> R.string.option_guide
+    ChannelOption.LIST -> R.string.option_channel_list
 }
 
 /** Board Mine-reorder: the whole screen, the moving row white and lifted with its arrows. */

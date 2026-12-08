@@ -67,6 +67,8 @@ data class LiveChannel(
     val epgId: String? = null,
     /** A subscription's channel: the provider's own number, shown but never tuned (F3, M7b). */
     val providerNumber: Int? = null,
+    /** A YouTube playlist channel: Left, Right and OK move within it full screen (ADR-023). */
+    val playlist: Boolean = false,
 )
 
 /** One page of a category: the [total] it comes from and the items from [offset]. */
@@ -289,10 +291,15 @@ class LiveController(
 
     init {
         // What plays full screen is what plays: back on Home, the window carries on with it.
+        player.options = ::playerOptions
         scope.launch {
+            var shown: String? = null
             player.state.collect { p ->
-                // Full screen over an open dialog (a number typed just before MENU) leaves nothing behind it.
-                if (p != null) editor.close()
+                // Full screen over an open dialog (a number typed just before MENU) leaves nothing behind
+                // it; so does another channel coming full screen. Options opened over full screen stay
+                // while the same channel plays on (its picture coming, its banner going).
+                if (p != null && p.channel.key != shown) editor.close()
+                shown = p?.channel?.key
                 if (p != null && p.channel != _state.value.playing) _state.update { it.copy(playing = p.channel) }
             }
         }
@@ -313,6 +320,7 @@ class LiveController(
             }
             s.copy(mine = mine, playing = playing, homeFocus = focus, heroFocus = s.heroFocus?.coerceAtMost(heroButtons(playing, mine).lastIndex)?.takeIf { it >= 0 })
         }
+        player.mineChanged()
     }
 
     /**
@@ -329,6 +337,8 @@ class LiveController(
         // Each read takes a moment: what closes is what it was about, not a channel tuned since, a
         // number being typed or the options opened on another channel.
         val p = player.state.value?.channel ?: _state.value.playing
+        // The channel list over full screen is read again: what may show has changed (F4).
+        player.miniList.reload()
         if (p != null && p.lineupId == null && !shown(p)) closeChannel(gone = { it.key == p.key })
         editor.state.value.options?.channel?.let { ch ->
             if (ch.lineupId == null && !shown(ch) && editor.state.value.options?.channel?.key == ch.key) editor.close()
@@ -460,7 +470,7 @@ class LiveController(
         if (editor.isOpen && editor.onKey(key, repeat)) return HANDLED
         // Full screen has every key while it is up.
         if (player.state.value != null) {
-            val r = player.onKey(key, repeat)
+            val r = player.onKey(key, repeat, rtl)
             r.closed?.let(::returnFrom)
             return LiveResult(r.handled)
         }
@@ -559,6 +569,28 @@ class LiveController(
 
     /** State-expired's Subscriptions: the shell opens Settings on its Subscriptions section. */
     var openSubscriptions: () -> Unit = {}
+
+    /**
+     * Options over full screen (board Options, M7b Q2): the channel's My channels choices without
+     * Watch, which it already does; Open in guide only for playback from Live TV (M6 Q7), which
+     * leaves full screen for the Guide on that channel; and Channel list.
+     */
+    private fun playerOptions(p: Player): Boolean {
+        val fromLive = p.origin == null && p.place.category.kind != CategoryKind.SEARCH
+        val guide = openInGuide?.takeIf { fromLive }?.let { open ->
+            { c: LiveChannel ->
+                val now = player.state.value
+                player.close()
+                now?.let(::returnFrom)
+                open(c, now?.place ?: p.place)
+            }
+        }
+        // One of My channels whichever list it plays from (Search's, or added a moment ago from these
+        // options): its entry as My channels hold it now, so Move and Remove, not Add.
+        val mine = _state.value.mine
+        val entry = p.channel.lineupId?.let { id -> mine.firstOrNull { it.lineupId == id } } ?: mine.firstOrNull { it.sameItem(p.channel) }
+        return editor.open(entry ?: p.channel, inMine = entry != null, guide = guide, list = { player.openList() })
+    }
 
     /** A channel's options; a number typed just before is dropped, so it cannot tune under them. */
     private fun openOptions(ch: LiveChannel, inMine: Boolean) {

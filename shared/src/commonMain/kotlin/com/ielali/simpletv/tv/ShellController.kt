@@ -211,7 +211,9 @@ class ShellController(
             if (s.tab != Tab.SEARCH || s.focus != ShellFocus.CONTENT || s.modeDialog != null) {
                 _state.value = s.copy(tab = Tab.SEARCH, focus = ShellFocus.CONTENT, modeDialog = null)
             }
-            val r = live.player.onKey(key, repeat)
+            // Options over the video have the keys while open (a number closes them and tunes).
+            if (key != null && live.editor.isOpen && live.editor.onKey(key, repeat)) return HANDLED
+            val r = live.player.onKey(key, repeat, rtl)
             r.closed?.let { fromSearch = false; search?.returnTo(it.channel.key) }
             return ShellResult(r.handled)
         }
@@ -223,7 +225,8 @@ class ShellController(
                 leaveLibraries()
                 _state.value = s.copy(tab = Tab.GUIDE, focus = ShellFocus.CONTENT, modeDialog = null)
             }
-            val r = live.player.onKey(key, repeat)
+            if (key != null && live.editor.isOpen && live.editor.onKey(key, repeat)) return HANDLED
+            val r = live.player.onKey(key, repeat, rtl)
             r.closed?.let(guide::returnTo)
             return ShellResult(r.handled)
         }
@@ -438,6 +441,11 @@ class ShellController(
         if (form?.hasKeys == true) return false
         // Over a playing film: its subtitles and soundtrack (plan Q6).
         if (pad?.isOpen != true && film?.state?.value != null) return film.openTracks()
+        // Over a channel full screen, from whichever tab: its options (board Options, M7b).
+        if (live != null && pad?.isOpen != true && live.player.state.value != null) {
+            if (live.editor.isOpen || live.player.miniList.isOpen) return false
+            return live.player.openOptions()
+        }
         val s = _state.value
         // The Guide's focused channel (ADR-039: the Kogan's remote has no MENU).
         if (guide != null && live != null && s.tab == Tab.GUIDE && s.focus == ShellFocus.CONTENT && s.modeDialog == null) {

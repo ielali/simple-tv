@@ -3,9 +3,12 @@ package com.ielali.simpletv.tv
 import com.ielali.simpletv.data.CatalogItem
 import com.ielali.simpletv.data.CatalogType
 import com.ielali.simpletv.data.Channel
+import com.ielali.simpletv.data.SourceType
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** How Live TV, Search and full screen name a channel: My channels' number, or the provider's (F3). */
 class LiveViewsTest {
@@ -67,5 +70,24 @@ class SearchHitsTest {
         assertNull(f.providerNumber)
         assertNull(f.minutes)
         assertEquals(40, f.percent)
+    }
+
+    @Test
+    fun `a YouTube playlist channel is marked as one - a single video and a stream are not`() {
+        val list = Channel(id = "Y", number = 3, name = "Songs", url = "https://www.youtube.com/playlist?list=PL0123456789abcdef", type = SourceType.YOUTUBE)
+        val video = list.copy(url = "https://www.youtube.com/watch?v=abcdefghijk")
+        assertTrue(LiveViews.lineup(list, numbered = true, logo = null).playlist)
+        assertFalse(LiveViews.lineup(video, numbered = true, logo = null).playlist)
+        assertFalse(LiveViews.lineup(list.copy(type = SourceType.STREAM, url = "http://h/9.ts"), numbered = true, logo = null).playlist)
+    }
+
+    @Test
+    fun `a subscription's YouTube playlist is marked as one in its lists and in Search`() {
+        val item = CatalogItem("7", "Songs", CatalogType.LIVE, url = "https://www.youtube.com/playlist?list=PL0123456789abcdef")
+        assertTrue(LiveViews.item("p", item).playlist)
+        assertTrue(LiveViews.hit(LiveViews.searchHit("p", item, null)).playlist)
+        val stream = item.copy(url = "http://h/7.ts")
+        assertFalse(LiveViews.item("p", stream).playlist)
+        assertFalse(LiveViews.hit(LiveViews.searchHit("p", stream, null)).playlist)
     }
 }
