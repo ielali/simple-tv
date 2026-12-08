@@ -182,6 +182,8 @@ class PlaybackController(
      */
     fun mineChanged() {
         val p = _state.value ?: return
+        // A list of My channels open over it is read again: an entry taken out must not stay to be played.
+        if (miniList.state.value?.place?.mine == true) miniList.reload()
         if (!p.place.mine || p.place.filter.isNotEmpty() || p.channel.lineupId == null) return
         val list = mine()
         val i = list.indexOfFirst { it.lineupId == p.channel.lineupId }
@@ -189,6 +191,16 @@ class PlaybackController(
         // Taken out of My channels: it plays on; up and down go on from where it was.
         else p.copy(place = p.place.copy(index = p.place.index.coerceAtMost((list.size - 1).coerceAtLeast(0)), total = list.size))
         if (next != p) _state.value = next
+    }
+
+    /**
+     * The channel [key] turned out, from its address, to be a YouTube playlist (a subscription's entry:
+     * lists carry no address, ADR-023): its arrows are its own from now on, the list comes from Options.
+     */
+    fun playlist(key: String) {
+        val p = _state.value ?: return
+        if (p.channel.key != key || p.channel.playlist) return
+        _state.value = p.copy(channel = p.channel.copy(playlist = true))
     }
 
     /** The channel list over the video, on the channel playing (the start-side arrow, or Options' Channel list). */

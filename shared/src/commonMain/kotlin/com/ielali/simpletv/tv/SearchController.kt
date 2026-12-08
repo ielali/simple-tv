@@ -29,6 +29,8 @@ data class SearchHit(
     val percent: Int? = null,
     /** A live channel: the provider's own number (F3, M7b). */
     val providerNumber: Int? = null,
+    /** A live channel that is a YouTube playlist, where the address was read (ADR-023). */
+    val playlist: Boolean = false,
 )
 
 data class SearchPage(val total: Int, val items: List<SearchHit>)

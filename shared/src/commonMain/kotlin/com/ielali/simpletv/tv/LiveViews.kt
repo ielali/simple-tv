@@ -38,7 +38,7 @@ object LiveViews {
         return LiveChannel(
             key = "item:$provider:${item.id}", name = parts.name, chips = parts.chips,
             logo = item.logo?.takeIf { it.isNotBlank() }, providerId = provider, itemId = item.id,
-            rawName = item.name, epgId = item.epgId, providerNumber = item.num,
+            rawName = item.name, epgId = item.epgId, providerNumber = item.num, playlist = YouTubeEmbed.isPlaylist(item.url),
         )
     }
 
@@ -54,12 +54,13 @@ object LiveViews {
             providerId = provider, itemId = item.id,
             minutes = item.minutes?.takeIf { it > 0 }, score = item.score, percent = percent,
             providerNumber = item.num.takeIf { item.type == CatalogType.LIVE },
+            playlist = item.type == CatalogType.LIVE && YouTubeEmbed.isPlaylist(item.url),
         )
     }
 
     /** A live search result, as full screen plays it and steps through the results. */
     fun hit(h: SearchHit) = LiveChannel(
         key = h.key, name = h.name, chips = h.chips, logo = h.logo, providerId = h.providerId, itemId = h.itemId,
-        providerNumber = h.providerNumber,
+        providerNumber = h.providerNumber, playlist = h.playlist,
     )
 }

@@ -57,27 +57,31 @@ fun FullPlayer(
 ) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (p.stage != PlayerStage.ELSEWHERE) video()
-        when (p.stage) {
-            PlayerStage.LOADING -> Loading(p.channel)
-            // The channel list takes the start side: no banner beside it.
-            PlayerStage.PLAYING -> if (p.banner && list == null) Banner {
-                if (p.channel.queue) QueueBanner(p, backTo(p, digits)) else PlayingBanner(p.channel, nowNext, backTo(p, digits))
-            }
-            PlayerStage.NO_SIGNAL -> {
-                Box(Modifier.fillMaxSize().background(TellyColors.Scrim))
-                Banner { Notice(p.channel, R.string.player_no_signal, R.string.player_no_signal_body, spinner = true, backTo(p, digits)) }
-            }
-            PlayerStage.EMPTY -> {
-                // Nothing to play yet: the tile above the banner, and the TV looks again each minute (A2).
-                Box(Modifier.fillMaxSize().background(TellyColors.Ground).padding(bottom = 200.dp), contentAlignment = Alignment.Center) { LogoTile(p.channel, 160.dp) }
-                Banner {
-                    Notice(p.channel, if (p.checking) R.string.checking_films else R.string.no_films, R.string.queue_empty_body, spinner = p.checking, backTo(p, digits))
+        // With the channel list open, Loading, No signal and the rest are laid out beside it, toward the
+        // end side, so their words are never under the panel (A2).
+        Box(Modifier.fillMaxSize().padding(start = if (list != null) MiniListWidth else 0.dp)) {
+            when (p.stage) {
+                PlayerStage.LOADING -> Loading(p.channel)
+                // The channel list takes the start side: no banner beside it.
+                PlayerStage.PLAYING -> if (p.banner && list == null) Banner {
+                    if (p.channel.queue) QueueBanner(p, backTo(p, digits)) else PlayingBanner(p.channel, nowNext, backTo(p, digits))
                 }
-            }
-            PlayerStage.ELSEWHERE -> {
-                // The tile in the space above the banner.
-                Box(Modifier.fillMaxSize().background(TellyColors.Ground).padding(bottom = 200.dp), contentAlignment = Alignment.Center) { LogoTile(p.channel, 160.dp) }
-                Banner { Notice(p.channel, R.string.player_elsewhere, R.string.player_elsewhere_body, spinner = false, backTo(p, digits)) }
+                PlayerStage.NO_SIGNAL -> {
+                    Box(Modifier.fillMaxSize().background(TellyColors.Scrim))
+                    Banner { Notice(p.channel, R.string.player_no_signal, R.string.player_no_signal_body, spinner = true, backTo(p, digits)) }
+                }
+                PlayerStage.EMPTY -> {
+                    // Nothing to play yet: the tile above the banner, and the TV looks again each minute (A2).
+                    Box(Modifier.fillMaxSize().background(TellyColors.Ground).padding(bottom = 200.dp), contentAlignment = Alignment.Center) { LogoTile(p.channel, 160.dp) }
+                    Banner {
+                        Notice(p.channel, if (p.checking) R.string.checking_films else R.string.no_films, R.string.queue_empty_body, spinner = p.checking, backTo(p, digits))
+                    }
+                }
+                PlayerStage.ELSEWHERE -> {
+                    // The tile in the space above the banner.
+                    Box(Modifier.fillMaxSize().background(TellyColors.Ground).padding(bottom = 200.dp), contentAlignment = Alignment.Center) { LogoTile(p.channel, 160.dp) }
+                    Banner { Notice(p.channel, R.string.player_elsewhere, R.string.player_elsewhere_body, spinner = false, backTo(p, digits)) }
+                }
             }
         }
         // Board Mini-list: solid, on the start side, the picture playing on beside it.

@@ -43,11 +43,15 @@ import com.ielali.simpletv.tv.MiniList
  * over the video, which plays on beside it (ADR-036: nothing see-through over video). It mirrors in
  * Arabic with the layout. [tap]: a touch or TalkBack's activate on a row, by its place in the list.
  */
+/** The panel's width: full screen's own text moves beside it while it is open (A2). */
+internal val MiniListWidth = 380.dp
+
 @Composable
 fun MiniListView(l: MiniList, tap: (Int) -> Unit) {
-    val title = listTitle(l.place.category)
+    // While the list is checked (F4), no name: a category hidden meanwhile is never named.
+    val title = if (l.checking) "" else listTitle(l.place.category)
     Box(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxHeight().width(380.dp).align(Alignment.CenterStart).background(TellyColors.Ground)) {
+        Row(Modifier.fillMaxHeight().width(MiniListWidth).align(Alignment.CenterStart).background(TellyColors.Ground)) {
             Column(
                 Modifier.weight(1f).fillMaxHeight().semantics { paneTitle = title }
                     .padding(start = TellyDimens.SafeSideH, end = 20.dp, top = TellyDimens.SafeSideV, bottom = TellyDimens.SafeSideV),

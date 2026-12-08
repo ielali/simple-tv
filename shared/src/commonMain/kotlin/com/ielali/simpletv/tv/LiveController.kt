@@ -554,7 +554,11 @@ class LiveController(
                 open(c, now?.place ?: p.place)
             }
         }
-        return editor.open(p.channel, inMine = p.place.mine, guide = guide, list = { player.openList() })
+        // One of My channels whichever list it plays from (Search's, or added a moment ago from these
+        // options): its entry as My channels hold it now, so Move and Remove, not Add.
+        val mine = _state.value.mine
+        val entry = p.channel.lineupId?.let { id -> mine.firstOrNull { it.lineupId == id } } ?: mine.firstOrNull { it.sameItem(p.channel) }
+        return editor.open(entry ?: p.channel, inMine = entry != null, guide = guide, list = { player.openList() })
     }
 
     /** A channel's options; a number typed just before is dropped, so it cannot tune under them. */

@@ -34,6 +34,7 @@ import com.ielali.simpletv.full.SearchView
 import com.ielali.simpletv.tv.ShellFocus
 import com.ielali.simpletv.config.NetworkAddress
 import com.ielali.simpletv.data.SourceType
+import com.ielali.simpletv.youtube.YouTubeEmbed
 import com.ielali.simpletv.data.playsOnSimpleTv
 import com.ielali.simpletv.tv.QueueEmpty
 import com.ielali.simpletv.full.Digits
@@ -391,6 +392,10 @@ class MainActivity : ComponentActivity() {
                         shellVm.live.player.canPlay(ch.key)
                         if ((play as LivePlay).full) vm.fullPlayQueue(playable) else vm.fullPlay(null)
                         return@startInFront
+                    }
+                    // A subscription's YouTube playlist (lists carry no address): its arrows are its own (ADR-023).
+                    if (playable != null && playable.type == SourceType.YOUTUBE && YouTubeEmbed.isPlaylist(playable.url)) {
+                        shellVm.live.player.playlist(ch.key)
                     }
                     if (playable == null || playable.type != SourceType.STREAM) {
                         shellVm.live.player.cannotPlay(ch.key, elsewhere = playable != null)

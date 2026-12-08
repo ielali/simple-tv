@@ -80,4 +80,14 @@ class SearchHitsTest {
         assertFalse(LiveViews.lineup(video, numbered = true, logo = null).playlist)
         assertFalse(LiveViews.lineup(list.copy(type = SourceType.STREAM, url = "http://h/9.ts"), numbered = true, logo = null).playlist)
     }
+
+    @Test
+    fun `a subscription's YouTube playlist is marked as one in its lists and in Search`() {
+        val item = CatalogItem("7", "Songs", CatalogType.LIVE, url = "https://www.youtube.com/playlist?list=PL0123456789abcdef")
+        assertTrue(LiveViews.item("p", item).playlist)
+        assertTrue(LiveViews.hit(LiveViews.searchHit("p", item, null)).playlist)
+        val stream = item.copy(url = "http://h/7.ts")
+        assertFalse(LiveViews.item("p", stream).playlist)
+        assertFalse(LiveViews.hit(LiveViews.searchHit("p", stream, null)).playlist)
+    }
 }
