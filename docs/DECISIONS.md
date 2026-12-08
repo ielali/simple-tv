@@ -1541,6 +1541,28 @@ Decided in M7b (#61):
   shows Watch on YouTube (the official app only). While adult titles are not played, Trailer waits
   for TMDB's answer, and a title that locks closes the trailer before any hand-off.
 
+M7c (#82) split the setup page's TV settings into sections, after the December 2026 `Settings-*`
+boards. The page only; no API change.
+- **Five sections, not four**: On the TV, Locks and remote, Updates and backup, This page, and
+  **Advanced** (the TV guide, YouTube connections, film details and ratings, erase), which the
+  boards leave out. "More for this TV" is gone: Mode, Categories, Back up and restore and This
+  setup page are summary cards with a button inside their sections.
+- **Routes**: `#/settings/{tv,locks,updates,page,advanced}`. `#/settings/page` is now the This page
+  section, so the on/off switch moved to `#/settings/setup`; an old bookmark lands on the section,
+  whose Manage this page opens the switch. Bare `#/settings` is the section list on a phone and On
+  the TV wider, and the address is never rewritten when the window grows.
+- **Back links go to the parent section** in a crumb above the title: Mode and Categories to On the
+  TV, Backup to Updates and backup, the switch to This page. Only a phone section's "TV settings"
+  goes to bare `#/settings`. Other screens have no crumb.
+- **Statuses come from the TV**, not the boards' samples: Locks names the guard only after a
+  successful guard answer on a build that has one, in the pill's words; Updates shows the saved
+  update time and the last backup (short month only in the laptop list), or the restore's state.
+- **Crossing 820 or 1100 px** lays the section out again from what the page already holds: no
+  fetch, no new address, nothing on Mode, Backup or the switch (a passphrase may be mid-typing).
+  This repaint and the late one after the guard keep the focused field, its caret, open sections
+  and anything typed but not saved.
+- The tablet tabs scroll sideways if the five labels do not fit; at 820 px they fit.
+
 Sizes are drawn, not yet seen on a TV:
 each screen is checked at 1080p on the Kogan. The Arabic strings are a draft.
 

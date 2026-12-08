@@ -156,6 +156,25 @@ body{margin:0}
 .step.on{color:var(--ink)}.step.on .b{background:var(--primary);color:var(--onp);border-color:transparent}.step.done .b{background:var(--mint);color:var(--okink);border-color:transparent}
 .center{max-width:720px;width:100%;margin-inline:auto}
 .dialog{max-width:440px;border-radius:20px;border:1px solid var(--line);background:var(--card);padding:24px;box-shadow:0 12px 40px rgba(28,28,28,.18)}
+.setlayout{display:grid;gap:24px;grid-template-columns:300px minmax(0,1fr);align-items:start}
+.tablet .setlayout,.phone .setlayout{grid-template-columns:minmax(0,1fr);gap:16px}
+.setpane{max-width:760px;width:100%}
+.setnav{padding:8px;display:flex;flex-direction:column;gap:2px}
+.phone .setnav{padding:8px}
+.setitem{display:flex;align-items:center;gap:12px;min-height:68px;padding:8px 12px;border-radius:12px;color:var(--ink);text-decoration:none}
+.setitem:hover,.setitem.on{background:var(--tint)}
+.setlabel{display:block;font-weight:700;font-size:15px;line-height:20px}
+.setsum{display:block;margin-top:2px}
+.setchev{color:var(--muted);flex:none}
+.desktop .setchev{display:none}
+.tablet .setnav{flex-direction:row;padding:4px;border-radius:999px;gap:2px}
+.tablet .setitem{flex:1;min-height:44px;padding:0 12px;border-radius:999px;justify-content:center;text-align:center;white-space:nowrap;color:var(--muted)}
+.tablet .setitem .icobox,.tablet .setsum,.tablet .setchev{display:none}
+.tablet .setlabel{font-size:14px;font-weight:600}
+.tablet .setitem.on{background:var(--primary);color:var(--onp)}
+.crumb{display:inline-flex;align-items:center;gap:2px;padding:12px 6px;margin:-12px -6px -8px -8px;color:var(--primary);font-weight:600;text-decoration:none}
+.top.hascrumb{padding-top:12px}.tablet .top.hascrumb{padding-top:8px}.phone .top.hascrumb{padding-top:4px}
+.app a.btn{text-decoration:none}
 details summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center;gap:8px;list-style:none}
 details summary::-webkit-details-marker{display:none}
 table{border-collapse:collapse;width:100%}
@@ -175,7 +194,7 @@ table{border-collapse:collapse;width:100%}
   </sc-for>
   <div class="sidefoot">
     <span class="pill {{tvPillClass}}"><span class="dot"></span></span>
-    <div class="txt grow"><div style="font-weight:700">{{tvLine}}</div><div class="cap">192.168.1.20:8080</div></div>
+    <div class="txt grow"><div style="font-weight:700">{{tvLine}}</div><div class="cap">192.168.0.79:8080</div></div>
   </div>
 </aside>
 </sc-if>
@@ -183,8 +202,9 @@ table{border-collapse:collapse;width:100%}
 <div class="main">
 
 <sc-if value="{{showShell}}" hint-placeholder-val="{{true}}">
-<header class="top">
+<header class="top {{topCls}}">
   <div class="titleblock">
+    <sc-if value="{{hasCrumb}}"><a class="crumb" href="#"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>{{crumb}}</a></sc-if>
     <h1 class="h1">{{title}}</h1>
     <p class="sub">{{subtitle}}</p>
   </div>
@@ -208,7 +228,7 @@ table{border-collapse:collapse;width:100%}
         <div class="f fw g8"><button class="btn pri">Try again</button></div>
         <details>
           <summary><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ic.right}}"></path></svg>How to get back in</summary>
-          <ol class="muted" style="margin:4px 0 0;padding-inline-start:20px;line-height:26px"><li>Switch the TV on and wait for Telly to start.</li><li>Check this phone is on the same Wi-Fi as the TV.</li><li>Open the address shown on the TV: 192.168.1.20:8080</li></ol>
+          <ol class="muted" style="margin:4px 0 0;padding-inline-start:20px;line-height:26px"><li>Switch the TV on and wait for Telly to start.</li><li>Check this phone is on the same Wi-Fi as the TV.</li><li>Open the address shown on the TV: 192.168.0.79:8080</li></ol>
         </details>
       </div>
     </section>
@@ -478,23 +498,30 @@ table{border-collapse:collapse;width:100%}
 
 <!-- ============ SETTINGS ============ -->
 <sc-if value="{{scr.settings}}" hint-placeholder-val="{{false}}">
-  <div class="g2">
-    <div class="col g24">
+  <div class="setlayout">
+    <sc-if value="{{setNavShown}}">
+    <nav class="card setnav" aria-label="TV settings sections">
+      <sc-for list="{{setSecs}}" as="s" hint-placeholder-count="4">
+        <a class="setitem {{s.cls}}" href="#">
+          <span class="icobox {{s.box}}"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{s.d}}"></path></svg></span>
+          <span class="grow"><span class="setlabel">{{s.label}}</span><span class="cap setsum">{{s.sum}}</span></span>
+          <svg class="setchev" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
+        </a>
+      </sc-for>
+    </nav>
+    </sc-if>
+    <sc-if value="{{setPaneShown}}">
+    <div class="col g24 setpane">
+      <sc-if value="{{ssec.tv}}">
+      <section class="card col g12">
+        <div class="f g12"><h2 class="sec grow">Mode</h2><span class="pill ok"><span class="dot"></span>Simple mode</span></div>
+        <p class="muted">One channel at a time with a big number and no menus. Full mode adds Live TV, a guide, films, series and search.</p>
+        <div><a class="btn" href="#">Change mode</a></div>
+      </section>
       <section class="card col g12">
         <h2 class="sec">TV language</h2>
         <div class="seg full"><button>Same as the TV</button><button class="on">English</button><button dir="rtl">العربية</button></div>
         <p class="hint">Changes the words on the TV screen, like the channel banner. This page stays in English.</p>
-      </section>
-      <section class="card col g12">
-        <h2 class="sec">Appearance of this page</h2>
-        <div class="seg full"><button class="on">Same as my device</button><button>Light</button><button>Dark</button></div>
-        <p class="hint">Applies on this phone or computer only.</p>
-      </section>
-      <section class="card col g12">
-        <h2 class="sec">Daily channel list update</h2>
-        <p class="muted">The TV refreshes your subscriptions' channel lists once a day.</p>
-        <label class="field" style="max-width:200px"><span>Update at</span><span class="inp"><input value="9:00 pm" aria-label="Update time"></span></label>
-        <p class="hint">Pick a time when nobody is watching. You can also refresh any subscription now.</p>
       </section>
       <section class="card col g12">
         <h2 class="sec">How YouTube plays</h2>
@@ -502,21 +529,17 @@ table{border-collapse:collapse;width:100%}
         <div class="opt"><span class="radio"></span><div><div style="font-weight:700">In the YouTube app</div><div class="muted">Uses the account signed in on the TV. With Premium there are no ads. Up and down still change channel.</div></div></div>
       </section>
       <section class="card col g12">
+        <div class="f g12"><h2 class="sec grow">Categories on the TV</h2><span class="pill info">112 of 118 shown</span></div>
+        <p class="muted">Choose which categories show when browsing in Full mode. Adult categories stay hidden until someone enters the PIN on the TV.</p>
+        <div><a class="btn" href="#">Choose categories</a></div>
+      </section>
+      </sc-if>
+      <sc-if value="{{ssec.locks}}">
+      <section class="card col g12">
         <div class="f g12"><h2 class="sec grow">PIN</h2><span class="pill ok"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 11h12v9H6zM9 11V8a3 3 0 0 1 6 0v3"></path></svg>Set</span></div>
         <p class="muted">Opens this page, shows hidden categories on the TV and leaves Simple mode. 4 to 6 digits. It can be changed but not removed, and the TV never shows it.</p>
         <div class="f fw g8"><button class="btn">Change PIN</button></div>
       </section>
-      <section class="card col g8">
-        <h2 class="sec">More for this TV</h2>
-        <div class="list">
-          <div class="li tap"><div class="grow"><div style="font-weight:600">Mode</div><div class="cap">Simple mode</div></div><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></div>
-          <div class="li tap"><div class="grow"><div style="font-weight:600">Categories on the TV</div><div class="cap">112 of 118 shown</div></div><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></div>
-          <div class="li tap"><div class="grow"><div style="font-weight:600">Back up and restore</div><div class="cap">Last backup 12 November</div></div><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></div>
-          <div class="li tap"><div class="grow"><div style="font-weight:600">This setup page</div><div class="cap">On</div></div><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></div>
-        </div>
-      </section>
-    </div>
-    <div class="col g24">
       <section class="card col g12">
         <div class="f g12"><h2 class="sec grow">Home guard</h2><span class="pill {{guardPc}}"><span class="dot"></span>{{guardWord}}</span></div>
         <p class="muted">Keeps the TV on Telly. The Home button comes back here, and the assistant and app buttons do nothing.</p>
@@ -532,11 +555,39 @@ table{border-collapse:collapse;width:100%}
         </div>
         <button class="btn ghost" style="align-self:flex-start">Clear list</button>
       </section>
+      </sc-if>
+      <sc-if value="{{ssec.updates}}">
+      <section class="card col g12">
+        <h2 class="sec">Daily channel list update</h2>
+        <p class="muted">The TV refreshes your subscriptions' channel lists once a day.</p>
+        <label class="field" style="max-width:200px"><span>Update at</span><span class="inp"><input value="9:00 pm" aria-label="Update time"></span></label>
+        <p class="hint">Pick a time when nobody is watching. You can also refresh any subscription now.</p>
+      </section>
+      <section class="card col g12">
+        <h2 class="sec">Back up and restore</h2>
+        <p class="muted">Keep a copy of your channels, subscriptions and settings, or move them to a new TV.</p>
+        <div class="cap">Last backup 12 November</div>
+        <div><a class="btn" href="#">Back up or restore</a></div>
+      </section>
+      </sc-if>
+      <sc-if value="{{ssec.page}}">
+      <section class="card col g12">
+        <h2 class="sec">Appearance of this page</h2>
+        <div class="seg full"><button class="on">Same as my device</button><button>Light</button><button>Dark</button></div>
+        <p class="hint">Applies on this phone or computer only.</p>
+      </section>
       <section class="card f g16 fw">
         <div class="qr"><svg viewBox="0 0 25 25" width="116" height="116" fill="currentColor" shape-rendering="crispEdges" role="img" aria-label="QR code for this page"><path d="{{qrD}}"></path></svg></div>
-        <div class="grow col g8" style="min-width:180px"><h2 class="sec">This TV</h2><div>Open this page on any phone on the same Wi-Fi:</div><div style="font-weight:700;font-size:16px">http://192.168.1.20:8080</div><div class="cap">Telly version 1.0.0</div></div>
+        <div class="grow col g8" style="min-width:180px"><h2 class="sec">This TV</h2><div>Open this page on any phone on the same Wi-Fi:</div><div style="font-weight:700;font-size:16px">http://192.168.0.79:8080</div><div class="cap">Telly version 1.0.0</div></div>
       </section>
+      <section class="card col g12">
+        <div class="f g12"><h2 class="sec grow">This setup page</h2><span class="pill ok"><span class="dot"></span>On</span></div>
+        <p class="muted">Anyone on your Wi-Fi who knows the PIN can open it. It can't be turned off while the TV is in Simple mode.</p>
+        <div><a class="btn" href="#">Manage this page</a></div>
+      </section>
+      </sc-if>
     </div>
+    </sc-if>
   </div>
 </sc-if>
 
@@ -705,7 +756,7 @@ table{border-collapse:collapse;width:100%}
     <div class="col g16">
       <section class="card col g12">
         <div class="f g12"><h2 class="sec grow">This setup page</h2><span class="sw on" role="switch" aria-checked="true" aria-label="Setup page on"></span></div>
-        <p class="muted">While it is on, anyone on your Wi-Fi who knows the PIN can open this page at <span dir="ltr" style="font-weight:600;color:var(--ink)">192.168.1.20:8080</span>.</p>
+        <p class="muted">While it is on, anyone on your Wi-Fi who knows the PIN can open this page at <span dir="ltr" style="font-weight:600;color:var(--ink)">192.168.0.79:8080</span>.</p>
         <p class="hint">In Full mode everything day to day also works with the remote, so the page is optional.</p>
       </section>
       <section class="card col g12" style="opacity:.75">
@@ -795,7 +846,9 @@ class Component extends DCLogic {
       link:'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
       close:'M6 6l12 12M18 6L6 18',
       right:'M9 6l6 6-6 6',
-      pencil:'M4 20h4L19 9l-4-4L4 16z'
+      pencil:'M4 20h4L19 9l-4-4L4 16z',
+      lock:'M6 11h12v9H6zM9 11V8a3 3 0 0 1 6 0v3',
+      page:'M6 3h9l4 4v14H6zM15 3v4h4'
     };
 
     const scrNames = ['home','lineup','add','subs','film','settings','first','states','login','mode','backup','cats','page','setpin'];
@@ -839,6 +892,25 @@ class Component extends DCLogic {
     let t = titles[screen] || ['', ''];
     if (screen === 'film' && filmMode === 'series') t = ['New series channel', 'Plays one series, episode by episode, and remembers where it stopped.'];
     if (screen === 'home' && tv === 'off') t = ['Home', 'The TV is not answering right now.'];
+
+    // TV settings: four sections. Laptop: list beside the section. Tablet: tabs above it. Phone: a list, then one section per page.
+    const secRaw = p.sec || (size === 'phone' ? 'hub' : 'tv');
+    const secKey = (size !== 'phone' && secRaw === 'hub') ? 'tv' : secRaw;
+    const secDef = [
+      { k:'tv', label:'On the TV', sum:'Simple mode · English', sub:'What the TV shows and how it plays.', d:ic.tv },
+      { k:'locks', label:'Locks and remote', sum:'PIN set · Home guard ' + (guard === 'paused' ? 'paused' : 'on'), sub:'The PIN, Home guard and the remote buttons.', d:ic.lock },
+      { k:'updates', label:'Updates and backup', sum:'Daily at 9:00 pm · last backup 12 Nov', sub:'Channel list updates and backups.', d:ic.refresh },
+      { k:'page', label:'This page', sum:'On · 192.168.0.79:8080', sub:'How this page looks and who can open it.', d:ic.page }
+    ];
+    const ssec = {}; secDef.forEach(d => ssec[d.k] = (d.k === secKey));
+    const setSecs = secDef.map(d => ({ label:d.label, sum:d.sum, d:d.d, cls: d.k === secKey ? 'on' : '', box: (d.k === secKey && size === 'desktop') ? 'pr' : 't' }));
+    const setNavShown = size !== 'phone' || secKey === 'hub';
+    const setPaneShown = secKey !== 'hub';
+    let crumb = '';
+    const secOf = k => secDef.find(d => d.k === k);
+    if (screen === 'settings' && size === 'phone' && secKey !== 'hub') { t = [secOf(secKey).label, secOf(secKey).sub]; crumb = 'TV settings'; }
+    const parentSec = { mode:'tv', cats:'tv', backup:'updates', page:'page' }[screen];
+    if (parentSec) crumb = secOf(parentSec).label;
 
     const tvOn = showShell && tv === 'on';
     const tvOff = showShell && tv === 'off';
@@ -956,6 +1028,7 @@ class Component extends DCLogic {
     const spHint = spCode ? 'Someone needs to be in the room with the TV to read the code.' : 'The TV never shows your PIN. If you forget it, the TV can show a one-time code instead.';
 
     return {
+      ssec, setSecs, setNavShown, setPaneShown, crumb, hasCrumb: !!crumb, topCls: crumb ? 'hascrumb' : '',
       restoreRows, adultCats, tvCats, spCode, spBoxes, spTitle, spBody, spBtn, spAria, spHint,
       size, themeStyle: theme === 'dark' ? dark : light, ic, scr, showShell, nav, tabs,
       pinWrong, pinLocked, pinDots, keys, lockDis,
