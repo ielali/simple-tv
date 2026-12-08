@@ -207,4 +207,68 @@ class FullYouTubeTest {
         val film = LiveChannel("lineup:f1", "Films", lineupId = "f1", queue = true)
         assertNotEquals(FullPlayKey.of(film, full = false), FullPlayKey.of(film, full = true))
     }
+
+    // Review fixes
+
+    private val talks = LiveChannel("item:p:8", "Talks", providerId = "p", itemId = "8")
+
+    @Test fun `a subscription's youtube entry found from its address plays as a youtube channel`() = runTest {
+        val p = player()
+        p.open(talks, Place.mine(0, 1))
+        p.youtube(talks.key, playlist = false)
+        assertTrue(p.state.value!!.channel.youtube)
+        advanceTimeBy(15_001); runCurrent()
+        assertEquals(PlayerStage.NO_SIGNAL, p.state.value?.stage)
+        advanceTimeBy(10_001); runCurrent()
+        assertEquals(1, p.state.value?.attempt, "its player is loaded again as a youtube channel's is")
+    }
+
+    @Test fun `a subscription's youtube entry goes to the youtube app when the household chose it`() = runTest {
+        val p = player(app = true)
+        p.open(talks, Place.mine(0, 1))
+        p.youtube(talks.key, playlist = false)
+        assertEquals(PlayerStage.IN_APP, p.state.value?.stage)
+        assertEquals(talks.key, p.handOff.value?.channel?.key)
+    }
+
+    @Test fun `the same channel's number again keeps the loading deadline`() = runTest {
+        val p = player()
+        p.play(news)
+        advanceTimeBy(10_000); runCurrent()
+        p.onKey(RemoteKey.DIGIT_4); p.onKey(RemoteKey.OK); runCurrent()
+        assertEquals(PlayerStage.LOADING, p.state.value?.stage)
+        advanceTimeBy(15_001); runCurrent()
+        assertEquals(PlayerStage.NO_SIGNAL, p.state.value?.stage, "never Loading for ever")
+    }
+
+    @Test fun `a new page for a playing channel must show its picture in time`() = runTest {
+        val p = player()
+        p.play(news)
+        p.onStream("y1", PlaybackState.PLAYING)
+        p.newPage("y1")
+        advanceTimeBy(15_001); runCurrent()
+        assertEquals(PlayerStage.NO_SIGNAL, p.state.value?.stage, "a page that never loads is not a blank screen")
+        advanceTimeBy(10_001); runCurrent()
+        assertEquals(1, p.state.value?.attempt)
+    }
+
+    @Test fun `a page for another channel is not counted`() = runTest {
+        val p = player()
+        p.play(news)
+        p.onStream("y1", PlaybackState.PLAYING)
+        p.newPage("y2")
+        advanceTimeBy(60_000); runCurrent()
+        assertEquals(PlayerStage.PLAYING, p.state.value?.stage)
+    }
+
+    @Test fun `a player ready but idle turns to no signal`() = runTest {
+        val p = player()
+        p.play(news)
+        advanceTimeBy(10_000); runCurrent()
+        p.onStream("y1", PlaybackState.TUNING)
+        advanceTimeBy(14_000); runCurrent()
+        assertEquals(PlayerStage.LOADING, p.state.value?.stage, "ready starts the wait for the picture again")
+        advanceTimeBy(1_001); runCurrent()
+        assertEquals(PlayerStage.NO_SIGNAL, p.state.value?.stage)
+    }
 }

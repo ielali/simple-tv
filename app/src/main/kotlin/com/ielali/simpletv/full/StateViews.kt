@@ -41,11 +41,14 @@ import java.util.Locale
  * and Series. They only draw; keys go to the controllers through the shell.
  */
 
+/** The alert tags' size: F2's floor for body text, which Arabic needs as much as English. */
+internal val AlertTagSize = 18.sp
+
 /** The red tag of a source in trouble: "Offline" or "Ended". */
 @Composable
 internal fun AlertTag(text: String) {
     Text(
-        text, color = TellyColors.Ground, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+        text, color = TellyColors.Ground, fontSize = AlertTagSize, fontWeight = FontWeight.Bold, maxLines = 1,
         modifier = Modifier.background(TellyColors.Alert, RoundedCornerShape(999.dp)).padding(horizontal = 12.dp),
     )
 }
@@ -90,19 +93,31 @@ internal fun lastUpdate(p: SourceProblem): String {
  * would not let the TV in. Its channels stay in My channels; Try again asks it again.
  */
 @Composable
-internal fun OfflineBar(name: String, p: SourceProblem, focused: Boolean, retrying: Boolean, onTry: () -> Unit) {
+internal fun OfflineBar(
+    name: String,
+    p: SourceProblem,
+    focused: Boolean,
+    retrying: Boolean,
+    onTry: () -> Unit,
+    modifier: Modifier = Modifier.padding(top = 18.dp, end = TellyDimens.SafeSideH),
+    /** Where no card says when it last updated (Categories), the bar says it. */
+    withLastUpdate: Boolean = false,
+) {
     Row(
-        Modifier.fillMaxWidth().padding(top = 18.dp, end = TellyDimens.SafeSideH)
+        modifier.fillMaxWidth()
             .background(TellyColors.Dialog, RoundedCornerShape(TellyDimens.RadiusCard))
             .border(1.dp, TellyColors.Line, RoundedCornerShape(TellyDimens.RadiusCard))
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         AlertTag(stringResource(R.string.offline_tag))
-        Text(
-            stringResource(if (p.kind == RefreshFailure.REFUSED) R.string.offline_refused else R.string.offline_unreachable, name),
-            color = TellyColors.Text, fontSize = 18.sp, modifier = Modifier.weight(1f),
-        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                stringResource(if (p.kind == RefreshFailure.REFUSED) R.string.offline_refused else R.string.offline_unreachable, name),
+                color = TellyColors.Text, fontSize = 18.sp,
+            )
+            if (withLastUpdate) Text(lastUpdate(p), color = TellyColors.Muted, fontSize = 18.sp, maxLines = 1)
+        }
         StateButton(stringResource(if (retrying) R.string.state_trying else R.string.state_try_again), focused, onTry, small = true)
     }
 }

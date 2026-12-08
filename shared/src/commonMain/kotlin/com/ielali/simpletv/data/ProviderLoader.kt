@@ -190,16 +190,20 @@ class ProviderLoader(private val fetcher: TextFetcher) {
 
         var failure: String? = null
         var kind = RefreshFailure.UNREACHABLE
+        // The account as last read: it goes with the failure even when the channels then fail, so a
+        // renewal (in use, no end date) is known though nothing else came.
+        var read: XtreamApi.Account? = null
         for (ua in agentsFor(provider)) {
             val headers = mapOf("User-Agent" to ua)
             val auth = try {
                 fetcher.get(XtreamApi.accountUrl(server, user, pass), headers)
             } catch (e: IOException) {
-                return Result.Failed(FetchErrors.forNetwork(e)) // unreachable server: a new User-Agent won't help
+                return Result.Failed(FetchErrors.forNetwork(e), account = read) // unreachable server: a new User-Agent won't help
             }
             if (auth.ok) {
                 val account = XtreamApi.parseAccount(auth.body)
                 if (account != null) {
+                    read = account
                     accountProblem(account)?.let { return Result.Failed(it, failureOf(account) ?: RefreshFailure.REFUSED, account) }
                     loadApiStreams(server, user, pass, account, ua)?.let { return it }
                 }
@@ -209,9 +213,13 @@ class ProviderLoader(private val fetcher: TextFetcher) {
             }
             val playlist = loadPlaylist(provider, provider.playlistUrl(), headers, ua)
             playlist.result?.let { return it }
-            if (playlist.failure != null) { failure = playlist.failure; kind = playlist.kind }
+            if (playlist.failure != null) {
+                failure = playlist.failure
+                // A panel that turned the TV away is not taken for one that did not answer by a playlist missing after.
+                if (kind != RefreshFailure.REFUSED || playlist.kind == RefreshFailure.REFUSED) kind = playlist.kind
+            }
         }
-        return Result.Failed(failure ?: GENERIC, kind)
+        return Result.Failed(failure ?: GENERIC, kind, read)
     }
 
     private suspend fun loadApiStreams(server: String, user: String, pass: String, account: XtreamApi.Account, ua: String): Result? {
@@ -283,11 +291,12 @@ class ProviderLoader(private val fetcher: TextFetcher) {
             (listOfNotNull(provider.userAgent?.trim()?.takeIf { it.isNotEmpty() }) + USER_AGENTS).distinct()
         private const val GENERIC = "The channel list could not be downloaded."
 
+        /** What [failureOf] found, in the caregiver's words; the provider's word of an end comes first. */
         fun accountProblem(account: XtreamApi.Account, nowEpochSeconds: Long = Portable.nowMillis() / 1000): String? = when {
+            endedStatus(account) -> "The provider says this account is ${account.status}. Contact the provider."
+            pastEnd(account, nowEpochSeconds) -> "This subscription has expired. Renew it with the provider."
             !account.authenticated -> "The provider did not accept this username and password."
             !account.active -> "The provider says this account is ${account.status}. Contact the provider."
-            (account.expiresAt ?: Long.MAX_VALUE) < nowEpochSeconds ->
-                "This subscription has expired. Renew it with the provider."
             else -> null
         }
 
@@ -296,11 +305,14 @@ class ProviderLoader(private val fetcher: TextFetcher) {
 
         /** Why [account] cannot be used, by the provider's own word; null when it can. */
         fun failureOf(account: XtreamApi.Account, nowEpochSeconds: Long = Portable.nowMillis() / 1000): RefreshFailure? = when {
-            !account.authenticated -> RefreshFailure.REFUSED
-            !account.active -> if (account.status?.trim()?.lowercase() in ENDED_STATUSES) RefreshFailure.ENDED else RefreshFailure.REFUSED
-            (account.expiresAt ?: Long.MAX_VALUE) < nowEpochSeconds -> RefreshFailure.ENDED
+            // The provider's word that the account ended wins over a refusal or another status.
+            endedStatus(account) || pastEnd(account, nowEpochSeconds) -> RefreshFailure.ENDED
+            !account.authenticated || !account.active -> RefreshFailure.REFUSED
             else -> null
         }
+
+        private fun endedStatus(account: XtreamApi.Account) = account.status?.trim()?.lowercase() in ENDED_STATUSES
+        private fun pastEnd(account: XtreamApi.Account, now: Long) = (account.expiresAt ?: Long.MAX_VALUE) < now
 
         /** A panel that says 401 or 403 answered and turned the TV away; any other error did not answer. */
         private fun kindOf(code: Int) = if (code == 401 || code == 403) RefreshFailure.REFUSED else RefreshFailure.UNREACHABLE

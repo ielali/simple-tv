@@ -171,7 +171,9 @@ object YouTubeEmbed {
      * Full mode's page for a YouTube channel (M7b slice 4): the official IFrame Player API, as the
      * playlist page uses, so the TV hears when the picture comes and when the player gives up (an
      * owner who refuses embedding, a live stream that is off). It reports through the same `SimpleTv`
-     * bridge, with index -1 for a single video, and [YouTubeReports.STUCK] on an error. A playlist
+     * bridge, with index -1 for a single video, [YouTubeReports.READY] when its player is ready and
+     * [YouTubeReports.STUCK] on an error. The referrer policy is set, as ADR-031 found the player
+     * needs one (error 153 without). A playlist
      * gets [playlistHtml]. Simple mode keeps [html]. Ids are checked by [parse].
      */
     fun watchHtml(target: Target, resume: Resume? = null): String {
@@ -186,6 +188,7 @@ object YouTubeEmbed {
         <!doctype html>
         <html><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="referrer" content="strict-origin-when-cross-origin">
         <style>html,body{margin:0;background:#000;height:100%;overflow:hidden}#p,iframe{position:fixed;inset:0;width:100%;height:100%;border:0}</style>
         </head><body><div id="p"></div>
         <script>
@@ -194,7 +197,7 @@ object YouTubeEmbed {
           SimpleTv.report(-1, d.video_id||'', d.title||'', Math.floor((player&&player.getCurrentTime&&player.getCurrentTime())||0), s);}catch(e){}}
         function onYouTubeIframeAPIReady(){player=new YT.Player('p',{width:'100%',height:'100%',$video
           playerVars:{${channel}autoplay:1,controls:0,rel:0,modestbranding:1,playsinline:1,iv_load_policy:3,fs:0,origin:'$ORIGIN'},
-          events:{onReady:function(e){e.target.playVideo();},
+          events:{onReady:function(e){report(${YouTubeReports.READY});e.target.playVideo();},
             onStateChange:function(e){report(e.data);},
             onError:function(e){report(${YouTubeReports.STUCK});}}});}
         setInterval(function(){if(player&&player.getPlayerState)report(player.getPlayerState());},10000);

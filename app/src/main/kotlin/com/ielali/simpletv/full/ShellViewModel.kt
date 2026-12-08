@@ -30,6 +30,7 @@ import com.ielali.simpletv.tv.SearchController
 import com.ielali.simpletv.tv.SeriesController
 import com.ielali.simpletv.tv.SettingsController
 import com.ielali.simpletv.tv.ShellController
+import com.ielali.simpletv.tv.StatusWatch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -284,12 +285,7 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             // A refresh has ended, well or not, here or on the page (M7b): Sources' cards, the offline
             // bar and State-expired say what is so now, and so do Films and Series.
-            tv.catalogs.statuses.map { all -> all.mapValues { (_, st) -> Triple(st.lastRefresh, st.ok, st.failure) } }
-                .distinctUntilChanged().drop(1).collect {
-                    live.statusChanged()
-                    films.statusChanged()
-                    series.statusChanged()
-                }
+            StatusWatch.follow(tv.catalogs.statuses, live, films, series)
         }
         viewModelScope.launch {
             // A catalog has come, or a subscription has gone: Films and Series read their rows again.

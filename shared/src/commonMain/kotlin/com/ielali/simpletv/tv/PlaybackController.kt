@@ -212,6 +212,8 @@ class PlaybackController(
      */
     fun mineChanged() {
         val p = _state.value ?: return
+        // A list of My channels open over it is read again: an entry taken out must not stay to be played.
+        if (miniList.state.value?.place?.mine == true) miniList.reload()
         if (!p.place.mine || p.place.filter.isNotEmpty() || p.channel.lineupId == null) return
         val list = mine()
         val i = list.indexOfFirst { it.lineupId == p.channel.lineupId }
@@ -219,6 +221,39 @@ class PlaybackController(
         // Taken out of My channels: it plays on; up and down go on from where it was.
         else p.copy(place = p.place.copy(index = p.place.index.coerceAtMost((list.size - 1).coerceAtLeast(0)), total = list.size))
         if (next != p) _state.value = next
+    }
+
+    /**
+     * The channel [key] turned out, from its address, to be on YouTube (a subscription's entry: lists
+     * read without addresses cannot tell, ADR-023): it plays in YouTube's own player from now on, or in
+     * the YouTube app as the household chose; a [playlist]'s arrows are its own, the list in Options.
+     */
+    fun youtube(key: String, playlist: Boolean) {
+        val p = _state.value ?: return
+        if (p.channel.key != key || (p.channel.youtube && p.channel.playlist == playlist)) return
+        val ch = p.channel.copy(youtube = true, playlist = playlist)
+        if (p.stage == PlayerStage.LOADING && !p.channel.youtube && youtubeApp() && !playlist) {
+            stageJob?.cancel()
+            _state.value = p.copy(channel = ch, stage = PlayerStage.IN_APP, banner = false)
+            _handOff.value = HandOff(ch, ++handOffs)
+            return
+        }
+        _state.value = p.copy(channel = ch)
+    }
+
+    /**
+     * A new YouTube page for [id] (its player built again: a retry, or full screen back from under
+     * Options or a dialog): it must show its picture in time like the first, else No signal (A2).
+     */
+    fun newPage(id: String) {
+        val p = _state.value ?: return
+        if (!p.channel.youtube || !p.channel.matches(id)) return
+        if (p.stage != PlayerStage.LOADING && p.stage != PlayerStage.PLAYING) return
+        if (p.stage == PlayerStage.PLAYING) {
+            bannerJob?.cancel()
+            _state.value = p.copy(stage = PlayerStage.LOADING, banner = false)
+        }
+        waitForPicture(p.channel)
     }
 
     /** The channel list over the video, on the channel playing (the start-side arrow, or Options' Channel list). */
@@ -336,7 +371,9 @@ class PlaybackController(
                 _state.value = p.copy(stage = PlayerStage.NO_SIGNAL, banner = false)
                 retryLater(p.channel)
             }
-            PlaybackState.TUNING, PlaybackState.IDLE -> Unit
+            // A YouTube player ready but not yet playing: the wait for its picture counts from now.
+            PlaybackState.TUNING -> if (p.channel.youtube && p.stage == PlayerStage.LOADING) waitForPicture(p.channel)
+            PlaybackState.IDLE -> Unit
         }
     }
 
@@ -377,7 +414,8 @@ class PlaybackController(
      * stream is left to the engine, which never stops retrying.
      */
     private fun retryLater(ch: LiveChannel) {
-        if (!ch.youtube) return
+        // The channel as it is now: a subscription's entry is known to be on YouTube only once read.
+        if (_state.value?.channel?.takeIf { it.key == ch.key }?.youtube != true) return
         retryJob?.cancel()
         val wait = RETRY_MS[tries.coerceAtMost(RETRY_MS.size - 1)]
         retryJob = scope.launch {
@@ -435,8 +473,14 @@ class PlaybackController(
         }
         if (ch.youtube) {
             val was = _state.value?.takeIf { same }
-            // The same channel again (its own number, a pick from the list): it carries on as it is.
-            if (was != null) { _state.value = was.copy(channel = ch, place = place, origin = origin); return }
+            // The same channel again (its own number, a pick from the list): it carries on as it is, and
+            // still waits for its picture, or shows its banner, as it did.
+            if (was != null) {
+                _state.value = was.copy(channel = ch.copy(youtube = true, playlist = ch.playlist || was.channel.playlist), place = place, origin = origin)
+                if (was.stage == PlayerStage.LOADING) waitForPicture(ch)
+                if (was.banner) showBanner()
+                return
+            }
             if (youtubeApp() && !ch.playlist) {
                 _state.value = Player(ch, place, PlayerStage.IN_APP, origin = origin)
                 _handOff.value = HandOff(ch, ++handOffs)

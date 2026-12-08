@@ -38,7 +38,10 @@ import com.ielali.simpletv.tv.LiveCategory
 import com.ielali.simpletv.tv.LiveChannel
 import com.ielali.simpletv.tv.MiniList
 
-/** The channel list's width: YouTube's player shrinks by it rather than be covered (M7b slice 4). */
+/**
+ * The panel's width: full screen's own text moves beside it while it is open (A2), and YouTube's
+ * player shrinks by it rather than be covered (M7b slice 4).
+ */
 internal val MiniListWidth = 380.dp
 
 /**
@@ -48,7 +51,8 @@ internal val MiniListWidth = 380.dp
  */
 @Composable
 fun MiniListView(l: MiniList, tap: (Int) -> Unit) {
-    val title = listTitle(l.place.category)
+    // While the list is checked (F4), no name: a category hidden meanwhile is never named.
+    val title = if (l.checking) "" else listTitle(l.place.category)
     Box(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxHeight().width(MiniListWidth).align(Alignment.CenterStart).background(TellyColors.Ground)) {
             Column(

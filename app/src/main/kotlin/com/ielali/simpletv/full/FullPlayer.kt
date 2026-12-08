@@ -18,12 +18,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.tv.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.layout.boundsInParent
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -72,25 +68,29 @@ fun FullPlayer(
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         video()
-        when (p.stage) {
-            PlayerStage.LOADING -> Loading(p.channel)
-            // The channel list takes the start side: no banner beside it.
-            PlayerStage.PLAYING -> if (p.banner && list == null) Banner {
-                if (p.channel.queue) QueueBanner(p, backTo(p, digits)) else PlayingBanner(p.channel, nowNext, backTo(p, digits))
-            }
-            PlayerStage.NO_SIGNAL -> {
-                Box(Modifier.fillMaxSize().background(TellyColors.Scrim))
-                Banner { Notice(p.channel, R.string.player_no_signal, R.string.player_no_signal_body, spinner = true, backTo(p, digits)) }
-            }
-            PlayerStage.EMPTY -> {
-                // Nothing to play yet: the tile above the banner, and the TV looks again each minute (A2).
-                Box(Modifier.fillMaxSize().background(TellyColors.Ground).padding(bottom = 200.dp), contentAlignment = Alignment.Center) { LogoTile(p.channel, 160.dp) }
-                Banner {
-                    Notice(p.channel, if (p.checking) R.string.checking_films else R.string.no_films, R.string.queue_empty_body, spinner = p.checking, backTo(p, digits))
+        // With the channel list open, Loading, No signal and the rest are laid out beside it, toward the
+        // end side, so their words are never under the panel (A2).
+        Box(Modifier.fillMaxSize().padding(start = if (list != null) MiniListWidth else 0.dp)) {
+            when (p.stage) {
+                PlayerStage.LOADING -> Loading(p.channel)
+                // The channel list takes the start side: no banner beside it.
+                PlayerStage.PLAYING -> if (p.banner && list == null) Banner {
+                    if (p.channel.queue) QueueBanner(p, backTo(p, digits)) else PlayingBanner(p.channel, nowNext, backTo(p, digits))
                 }
+                PlayerStage.NO_SIGNAL -> {
+                    Box(Modifier.fillMaxSize().background(TellyColors.Scrim))
+                    Banner { Notice(p.channel, R.string.player_no_signal, R.string.player_no_signal_body, spinner = true, backTo(p, digits)) }
+                }
+                PlayerStage.EMPTY -> {
+                    // Nothing to play yet: the tile above the banner, and the TV looks again each minute (A2).
+                    Box(Modifier.fillMaxSize().background(TellyColors.Ground).padding(bottom = 200.dp), contentAlignment = Alignment.Center) { LogoTile(p.channel, 160.dp) }
+                    Banner {
+                        Notice(p.channel, if (p.checking) R.string.checking_films else R.string.no_films, R.string.queue_empty_body, spinner = p.checking, backTo(p, digits))
+                    }
+                }
+                // Only YouTube channels go to the YouTube app.
+                PlayerStage.IN_APP, PlayerStage.NO_APP -> Unit
             }
-            // Only YouTube channels go to the YouTube app.
-            PlayerStage.IN_APP, PlayerStage.NO_APP -> Unit
         }
         // Board Mini-list: solid, on the start side, the picture playing on beside it.
         list?.let { MiniListView(it, tapList) }
@@ -150,9 +150,6 @@ private fun YouTubePlayer(
     youtube: (@Composable (Modifier) -> Unit)?,
     covered: Boolean,
 ) {
-    val density = LocalDensity.current
-    var bandPx by remember { mutableIntStateOf(0) }
-    var digitsPx by remember { mutableIntStateOf(0) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when (p.stage) {
             PlayerStage.IN_APP, PlayerStage.NO_APP -> {
@@ -169,29 +166,25 @@ private fun YouTubePlayer(
             }
             else -> {
                 val band = p.stage != PlayerStage.PLAYING || (p.banner && list == null)
-                if (!covered && youtube != null) {
-                    youtube(
-                        Modifier.fillMaxSize().padding(
-                            start = if (list != null) MiniListWidth else 0.dp,
-                            top = if (digits.isNotEmpty()) with(density) { digitsPx.toDp() } else 0.dp,
-                            bottom = if (band) with(density) { bandPx.toDp() } else 0.dp,
-                        ),
-                    )
-                }
-                if (band) {
-                    Banner(onHeight = { bandPx = it }) {
-                        when (p.stage) {
-                            PlayerStage.NO_SIGNAL -> Notice(p.channel, R.string.player_no_signal, R.string.player_no_signal_body, spinner = true, backTo(p, digits))
-                            PlayerStage.PLAYING -> PlayingBanner(p, nowNext, backTo(p, digits))
-                            else -> Notice(
-                                p.channel, stringResource(R.string.player_loading, p.channel.name), stringResource(R.string.player_loading_plain),
-                                spinner = true, backTo(p, digits),
-                            )
+                // A column, not layers: the digits' row and the band take their own room and the player
+                // the rest, from the first frame on. Nothing is ever drawn over YouTube's player (ADR-024).
+                Column(Modifier.fillMaxSize()) {
+                    if (digits.isNotEmpty()) Box(Modifier.fillMaxWidth()) { Digits(digits, Modifier.align(Alignment.TopEnd)) }
+                    Box(Modifier.weight(1f).fillMaxWidth().padding(start = if (list != null) MiniListWidth else 0.dp)) {
+                        if (!covered && youtube != null) youtube(Modifier.fillMaxSize())
+                    }
+                    if (band) {
+                        BannerPanel {
+                            when (p.stage) {
+                                PlayerStage.NO_SIGNAL -> Notice(p.channel, R.string.player_no_signal, R.string.player_no_signal_body, spinner = true, backTo(p, digits))
+                                PlayerStage.PLAYING -> PlayingBanner(p, nowNext, backTo(p, digits))
+                                else -> Notice(
+                                    p.channel, stringResource(R.string.player_loading, p.channel.name), stringResource(R.string.player_loading_plain),
+                                    spinner = true, backTo(p, digits),
+                                )
+                            }
                         }
                     }
-                }
-                if (digits.isNotEmpty()) {
-                    Digits(digits, Modifier.align(Alignment.TopEnd).onGloballyPositioned { digitsPx = it.boundsInParent().bottom.toInt() })
                 }
             }
         }
@@ -205,16 +198,20 @@ private fun PlayingBanner(p: Player, nowNext: NowNext?, back: Int) {
     if (p.channel.playlist) QueueBanner(p, back) else PlayingBanner(p.channel, nowNext, back)
 }
 
-/** The solid panel along the bottom that every banner uses; [onHeight] hears how tall it is drawn. */
+/** The solid panel along the bottom that every banner uses. */
 @Composable
-internal fun Banner(onHeight: (Int) -> Unit = {}, content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        Column(Modifier.fillMaxWidth().heightIn(min = 200.dp).background(TellyColors.Dialog).onGloballyPositioned { onHeight(it.size.height) }) {
-            // The top edge runs the screen's full width, as the boards draw it.
-            Box(Modifier.fillMaxWidth().height(1.dp).background(TellyColors.Line))
-            Column(Modifier.padding(start = TellyDimens.SafeSideH, end = TellyDimens.SafeSideH, top = 28.dp, bottom = TellyDimens.SafeSideV)) {
-                content()
-            }
+internal fun Banner(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) { BannerPanel(content) }
+}
+
+/** The banner's panel itself, for a layout that gives it its own room (YouTube's player). */
+@Composable
+private fun BannerPanel(content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().heightIn(min = 200.dp).background(TellyColors.Dialog)) {
+        // The top edge runs the screen's full width, as the boards draw it.
+        Box(Modifier.fillMaxWidth().height(1.dp).background(TellyColors.Line))
+        Column(Modifier.padding(start = TellyDimens.SafeSideH, end = TellyDimens.SafeSideH, top = 28.dp, bottom = TellyDimens.SafeSideV)) {
+            content()
         }
     }
 }

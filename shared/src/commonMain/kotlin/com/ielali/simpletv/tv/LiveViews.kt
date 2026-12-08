@@ -4,6 +4,7 @@ import com.ielali.simpletv.data.CatalogItem
 import com.ielali.simpletv.data.CatalogType
 import com.ielali.simpletv.data.Channel
 import com.ielali.simpletv.data.ChannelName
+import com.ielali.simpletv.data.M3uParser
 import com.ielali.simpletv.data.SourceType
 import com.ielali.simpletv.data.playsOnSimpleTv
 import com.ielali.simpletv.youtube.YouTubeEmbed
@@ -38,7 +39,8 @@ object LiveViews {
         return LiveChannel(
             key = "item:$provider:${item.id}", name = parts.name, chips = parts.chips,
             logo = item.logo?.takeIf { it.isNotBlank() }, providerId = provider, itemId = item.id,
-            rawName = item.name, epgId = item.epgId, providerNumber = item.num,
+            rawName = item.name, epgId = item.epgId, providerNumber = item.num, playlist = YouTubeEmbed.isPlaylist(item.url),
+            youtube = item.url?.let(M3uParser::isYouTube) == true,
         )
     }
 
@@ -54,12 +56,14 @@ object LiveViews {
             providerId = provider, itemId = item.id,
             minutes = item.minutes?.takeIf { it > 0 }, score = item.score, percent = percent,
             providerNumber = item.num.takeIf { item.type == CatalogType.LIVE },
+            playlist = item.type == CatalogType.LIVE && YouTubeEmbed.isPlaylist(item.url),
+            youtube = item.type == CatalogType.LIVE && item.url?.let(M3uParser::isYouTube) == true,
         )
     }
 
     /** A live search result, as full screen plays it and steps through the results. */
     fun hit(h: SearchHit) = LiveChannel(
         key = h.key, name = h.name, chips = h.chips, logo = h.logo, providerId = h.providerId, itemId = h.itemId,
-        providerNumber = h.providerNumber,
+        providerNumber = h.providerNumber, playlist = h.playlist, youtube = h.youtube,
     )
 }
