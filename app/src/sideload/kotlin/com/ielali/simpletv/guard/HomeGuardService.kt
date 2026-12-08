@@ -386,8 +386,10 @@ class HomeGuardService : AccessibilityService() {
         // and nothing typed is kept in the key log (it would be the PIN).
         if (leave.isOpen) return false
         // Full mode logs its own presses, and never those typed into its PIN pad; a service Android
-        // left running there must not log them either.
-        if (firstDown && (application as SimpleTvApp).settings.current().mode == com.ielali.simpletv.data.TvMode.SIMPLE) {
+        // left running there must not log them either. Nor during first run: its PIN and a
+        // subscription's password are typed on the remote there, while the page is open without a PIN.
+        val app = application as SimpleTvApp
+        if (firstDown && app.firstRunDone() && app.settings.current().mode == com.ielali.simpletv.data.TvMode.SIMPLE) {
             KeyLog.shared.record(
                 KeyLogEntry(System.currentTimeMillis(), code, KeyEvent.keyCodeToString(code), "guard", action.name)
             )

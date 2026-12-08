@@ -56,6 +56,15 @@ class FirstRunTest {
     }
 
     @Test
+    fun `the page cannot move first run on or choose its mode`() {
+        val before = AppSettings(firstRunDone = false, firstRunStep = "WHO")
+        val patch = """{"firstRunStep": "PIN", "firstRunMode": "SIMPLE"}"""
+        val merged = SettingsMerge.merge(before, kotlinx.serialization.json.Json.parseToJsonElement(patch) as kotlinx.serialization.json.JsonObject)
+        assertEquals("WHO", merged.firstRunStep)
+        assertNull(merged.firstRunMode)
+    }
+
+    @Test
     fun `the page cannot undo first run either`() {
         for (patch in listOf("""{"firstRunDone": false}""", """{"firstRunDone": null}""")) {
             val merged = SettingsMerge.merge(AppSettings(firstRunDone = true), kotlinx.serialization.json.Json.parseToJsonElement(patch) as kotlinx.serialization.json.JsonObject)

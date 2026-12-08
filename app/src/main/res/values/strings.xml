@@ -324,4 +324,40 @@
         <item quantity="one">%1$d more on the setup page</item>
         <item quantity="other">%1$d more on the setup page</item>
     </plurals>
+    <string name="run_language_title">Choose a language</string>
+    <!-- Each language described in itself, as TvLanguage names it: not translated. -->
+    <string name="run_language_en_desc" translatable="false">Menus and messages in English</string>
+    <string name="run_language_ar_desc" translatable="false">القوائم والرسائل بالعربية</string>
+    <string name="run_sub_title">Add your IPTV subscription</string>
+    <string name="run_sub_body">Telly has no channels of its own. Add yours from a phone or laptop on the same Wi-Fi.</string>
+    <string name="run_sub_step1">Open this address in a browser</string>
+    <string name="run_sub_step2">Enter your server, username and password, or a playlist link</string>
+    <string name="run_sub_step3">Come back here and press OK</string>
+    <string name="run_sub_remote">Enter details with the remote</string>
+    <string name="run_sub_added">Get the channels</string>
+    <string name="run_download_title">Getting your channels</string>
+    <string name="run_download_body">Large subscriptions take a minute or two.</string>
+    <string name="run_download_failed">The channels did not come. Check the subscription on the setup page, or press OK to try again.</string>
+    <string name="run_pick_title">Pick a few channels</string>
+    <string name="run_pick_body">They become My channels, numbered in the order you pick.</string>
+    <string name="run_pick_done">Done</string>
+    <string name="run_pick_skip">Skip for now</string>
+    <string name="run_pick_none">No channels to pick from yet.</string>
+    <string name="hint_pick">Pick</string>
+    <string name="hint_previous">Back</string>
+    <string name="run_who_title">Who is this TV for?</string>
+    <string name="run_who_me">Me</string>
+    <string name="run_who_me_desc">Full mode: Live TV, guide, films, series and search.</string>
+    <string name="run_who_simple">Someone who wants it simple</string>
+    <string name="run_who_simple_desc">Simple mode: one channel at a time, big numbers, no menus.</string>
+    <string name="run_who_later">You can change this later in Settings.</string>
+    <string name="run_pin_title">Choose a PIN</string>
+    <string name="run_pin_body">4 to 6 digits. It shows hidden categories and leaves Simple mode.</string>
+    <string name="run_pin_again_title">Enter the PIN again</string>
+    <string name="run_pin_again_body">Type the same digits to confirm. If they differ, you start again.</string>
+    <plurals name="run_picked">
+        <item quantity="one">%1$d picked</item>
+        <item quantity="other">%1$d picked</item>
+    </plurals>
+    <string name="run_failed">Telly could not save that setup is finished. Press OK to try again.</string>
 </resources>

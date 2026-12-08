@@ -94,6 +94,32 @@ class SimpleTvApp : Application() {
         }
     }
 
+    /**
+     * First run's PIN (M7 slice 5), under the lock every PIN change takes. A PIN the page set
+     * meanwhile is kept: first run is then over with it, as if typed here.
+     */
+    suspend fun setFirstPin(pin: String): com.ielali.simpletv.tv.PinChange = authLock.withLock {
+        if (restoreJournal.pending()) return@withLock com.ielali.simpletv.tv.PinChange.Restoring
+        if (!secrets.current().pin.isNullOrEmpty()) return@withLock com.ielali.simpletv.tv.PinChange.Done
+        if (!com.ielali.simpletv.config.PinAuth.isValidPin(pin)) return@withLock com.ielali.simpletv.tv.PinChange.Refused(com.ielali.simpletv.tv.PinVerdict.Wrong(0))
+        secrets.setPin(pin)
+        pinAuth.reset()
+        com.ielali.simpletv.tv.PinChange.Done
+    }
+
+    /**
+     * First run is over (Q8): the chosen mode, then done, its step and mode cleared. Done is saved
+     * even when the switch could not be, so the TV never asks for first run again; the mode is
+     * Settings' to change then. False when done could not be saved: first run says so and tries again.
+     */
+    suspend fun finishFirstRun(mode: com.ielali.simpletv.data.TvMode): Boolean {
+        val r = runCatching { modes.switchTo(mode) }.getOrNull()
+        if (r?.saved != true) Log.w("TellySetup", "First run could not switch to $mode")
+        return runCatching { settings.update { it.copy(firstRunDone = true, firstRunStep = null, firstRunMode = null) } }
+            .onFailure { Log.e("TellySetup", "Could not save that first run is over", it) }
+            .isSuccess
+    }
+
     /** Hidden categories shown for the session by the PIN (F4, ADR-036). */
     val reveal = com.ielali.simpletv.tv.HiddenReveal()
 

@@ -132,6 +132,9 @@ shared/                   Kotlin Multiplatform core for Android, iOS and tvOS (A
                           single-use token) and data/SubscriptionForm (Add subscription's checks),
                           tv/SettingsController (Full mode's Settings beyond its sections: the
                           lists, the setup page's switch; M7) and PinPad's change mode (Q7),
+                          tv/FirstRunController (first run on a new TV, M7: language, subscription,
+                          download, picking My channels, who the TV is for, the PIN; FirstRunHost
+                          is the app's half, in ShellViewModel; full/FirstRunView draws it),
                           data/WatchProgress (Full mode's resume rules: where films stopped,
                           Continue watching, the watched mark; watch_progress.json's model),
                           tv/LibraryController, LibraryReader (Films' and Series' rows),
