@@ -431,7 +431,7 @@ the handover's open questions for it (section 8) and records them in ADR-036.
   with the bundled SQLite for Android, iOS and tvOS, on Kotlin 2.2.21 and AGP 8.11.1 (#33); the
   catalogs read from it with the page's answers unchanged, the pre-M2 JSON catalogs moved in once
   (#34); the guide for every channel a day ahead, staged and swapped in, kept for My channels only
-  when too big (#35). Kogan checks: #36.
+  when too big (#35). Kogan checks: #20.
 - M1 Release key, build flavours, export and import (#4, ADR-033, ADR-037): `sideload` and `play`
   flavours, the home guard in `sideload` only (#21); release builds signed in CI with a key held in
   Actions secrets, debug builds as `com.ielali.simpletv.debug` on port 8081 that never take over a TV
