@@ -1559,8 +1559,13 @@ boards. The page only; no API change.
   update time and the last backup (short month only in the laptop list), or the restore's state.
 - **Crossing 820 or 1100 px** lays the section out again from what the page already holds: no
   fetch, no new address, nothing on Mode, Backup or the switch (a passphrase may be mid-typing).
-  This repaint and the late one after the guard keep the focused field, its caret, open sections
-  and anything typed but not saved.
+  This repaint, the late one after the guard and the guide's and YouTube's late answers keep the
+  focused control, its caret, sections opened or closed by hand and anything typed but not saved;
+  a save repaints only if the household is still on the screen where it was made.
+- **An unknown guard is neither drawn nor described**: a failed guard request keeps what the TV said
+  before, and with no answer at all there is no Home guard card and no "hold Back" line, so the
+  play build never advertises a guard (S7). The guide and YouTube cards are fetched, and YouTube's
+  sign-in polled, only while Advanced is open.
 - The tablet tabs scroll sideways if the five labels do not fit; at 820 px they fit.
 
 Sizes are drawn, not yet seen on a TV:

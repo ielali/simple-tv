@@ -2941,12 +2941,14 @@ screens.settings = (() => {
   let loaded = false;
   /** The guard answered this visit, and this build has one: only then does Locks' status line name it. */
   let guardSeen = false;
+  /** This visit's guard question has not been answered yet: its card shows a placeholder meanwhile. */
+  let guardLoading = false;
   /** "Change in Advanced" on the clock card: Advanced opens at the ratings card. */
   let jumpTo = null;
   async function render(el, seq) {
     // Signed in with the TV's one-time code: open the PIN form straight away (Locks and remote).
     if (state.changePin) { state.changePin = false; changeNote = true; pinMode = 'set'; pinDraft = ''; }
-    loaded = false; guardSeen = false;
+    loaded = false; guardSeen = false; guardLoading = true;
     // Always ask the TV: which keys are saved can change from another phone, or after a restart.
     if (!state.settings || !state.status) el.innerHTML = loadingCard(4);
     const [st, se] = await Promise.all([GET('/api/status'), GET('/api/settings')]);
@@ -2957,18 +2959,23 @@ screens.settings = (() => {
     if (changeNote) { const pi = $('#pinIn'); if (pi) { pi.closest('section').scrollIntoView({ block: 'center' }); pi.focus(); lastScrolled = route.hashShown; } }
     if (jumpTo && route.parts[0] === 'advanced') { const c = $('#' + jumpTo); if (c) { c.scrollIntoView({ block: 'start' }); lastScrolled = route.hashShown; } }
     jumpTo = null;
-    loadGuideCard(); loadYtAccount();
+    // The guide and YouTube cards are Advanced's: asked for only when it is open.
+    if (route.parts[0] === 'advanced') { loadGuideCard(); loadYtAccount(); }
     const [guard, keys, qr] = await Promise.all([GET('/api/guard').catch(() => null), GET('/api/keys').catch(() => []), state.qr ? state.qr : GET('/api/qr').catch(() => null), loadRatings(true)]);
     if (stale(seq)) return;
-    state.guard = guard; state.keys = keys; state.qr = qr;
+    if (guard) { guard.fetchedAt = Date.now(); state.guard = guard; }
+    guardLoading = false; state.keys = keys; state.qr = qr;
     guardSeen = !!guard && guard.available !== false;
     // Painted again with the guard, the keys and the QR code, keeping focus and anything half-typed.
     // Not Backup: a passphrase may be mid-typing there.
     if (route.parts[0] !== 'backup') paint(true);
   }
   const S = () => state.settings;
+  /** Paints again only if the household is still on the screen where the change was made. */
+  const paintIfStill = (at) => { if (route.hashShown === at) paint(); };
   async function setSetting(patch, done) {
-    try { state.settings = await saving(() => PUT('/api/settings', patch), done); paint(); } catch (e) { paint(); }
+    const at = route.hashShown;
+    try { state.settings = await saving(() => PUT('/api/settings', patch), done); paintIfStill(at); } catch (e) { paintIfStill(at); }
   }
   function qrSvg() {
     const q = state.qr; if (!q) return '';
@@ -2986,6 +2993,7 @@ screens.settings = (() => {
     const provider = g.sources.filter((s) => s.kind === 'provider');
     const presets = g.sources.filter((s) => s.kind === 'preset');
     const links = g.sources.filter((s) => s.kind === 'link');
+    const restoreGuide = keepTyping(el);
     el.innerHTML = `<h2 class="sec">TV guide</h2>
       <p class="muted">Shows what's on now and next in the channel banner and on this page. Your provider's own guide comes first; the free guides below fill the gaps.</p>
       ${provider.length ? `<div class="list">${provider.map((s) => `<div class="li"><div class="grow"><div style="font-weight:600">${esc(s.label)}</div><div class="cap">${srcLine(s)}</div></div><span class="pill ${s.ok ? 'ok' : 'err'}"><span class="dot"></span>${s.ok ? 'In use' : 'Not working'}</span></div>`).join('')}</div>` : ''}
@@ -2996,11 +3004,12 @@ screens.settings = (() => {
       <div class="f fw g8"><button class="btn" id="gRefresh" type="button" ${g.refreshing ? 'disabled' : ''}>${g.refreshing ? '<span class="spin"></span>Updating…' : ico('refresh', 18) + 'Update the guide now'}</button></div>
       <p class="hint">Free guides are run by volunteers and can stop working. The TV fetches them at most twice a day.${g.usingDefault ? ` Chosen for you from the TV's region (${esc(countryName(g.region))}).` : ''}</p>`;
     const chosenIds = () => [...presets.filter((s) => s.chosen).map((s) => s.id), ...links.map((s) => s.url).filter(Boolean)];
-    const save = async (list, done) => { try { guideV = await saving(() => PUT('/api/guide/sources', { sources: list }), done); paintGuideCard(); setTimeout(loadGuideCard, 8000); } catch (e) { /* toast */ } };
+    const save = async (list, done) => { try { guideV = await saving(() => PUT('/api/guide/sources', { sources: list }), done); const gl = $('#gLink'); if (gl) gl.value = ''; paintGuideCard(); setTimeout(loadGuideCard, 8000); } catch (e) { /* toast */ } };
     $$('[data-gsrc]', el).forEach((c) => c.onchange = () => { const ids = chosenIds().filter((x) => x !== c.dataset.gsrc); if (c.checked) ids.unshift(c.dataset.gsrc); save(ids, 'Saved. The TV is getting the guide now.'); });
     $$('[data-glink-rm]', el).forEach((b) => b.onclick = () => save(chosenIds().filter((x) => x !== b.dataset.glinkRm), 'Removed.'));
     $('#gLinkAdd', el).onclick = () => { const v = $('#gLink').value.trim(); if (!/^https?:\/\/\S+$/i.test(v)) { toast('A guide link starts with http:// or https://.', null, 5000); return; } save(chosenIds().concat([v]), 'Added. The TV is getting the guide now.'); };
     $('#gRefresh', el).onclick = async () => { try { guideV = await POST('/api/guide/refresh'); paintGuideCard(); setTimeout(loadGuideCard, 10000); } catch (e) { if (e.status !== 401) toast(e.message, null, 6000); } };
+    restoreGuide();
   }
 
   /* --- YouTube account (suggestions) --- */
@@ -3009,7 +3018,7 @@ screens.settings = (() => {
     try { ytAcc = await GET('/api/youtube/account'); } catch (e) { /* offline */ }
     paintYtAccount();
     clearTimeout(ytT);
-    if (ytAcc && ytAcc.pending && route.name === 'settings') ytT = setTimeout(loadYtAccount, 3000);
+    if (ytAcc && ytAcc.pending && route.name === 'settings' && route.parts[0] === 'advanced') ytT = setTimeout(loadYtAccount, 3000);
   }
   /** The heading says how things stand, so it shows even while the section is closed. */
   const ytState = (a) => !a ? '' : a.connected ? 'Connected' + (a.accountName ? ' as ' + a.accountName : '') : a.pending ? 'Waiting for the code' : a.hasClient ? 'Client saved, not connected' : 'Not set up';
@@ -3027,6 +3036,7 @@ screens.settings = (() => {
         ${a.connected ? '<p class="hint">Saving a different client ID signs the TV out of YouTube; connect again afterwards.</p>' : ''}
         <div class="f fw g8"><button class="btn pri" id="ytConn" type="button">${a.connected ? 'Save' : 'Connect'}</button>${a.connected || ytEdit ? '<button class="btn" id="ytEditCancel" type="button">Cancel</button>' : ''}${a.hasClient ? '<button class="btn ghost" id="ytForget" type="button">Forget this client</button>' : ''}</div>
         <p class="hint">Google shows a warning that the app isn't verified, because it's your own private app. Choose “Continue”. The TV only reads your subscriptions; it can't change anything on YouTube.</p>`;
+    const restoreYt = keepTyping(el);
     el.innerHTML = a.pending
       ? `<div class="card col g8" style="padding:16px"><div>On your phone or computer, go to</div><div style="font-weight:700" dir="ltr">${esc(a.pending.verificationUrl.replace(/^https?:\/\//, ''))}</div><div>and enter this code:</div><div class="codebox" dir="ltr">${esc(a.pending.userCode)}</div><div class="f g8 cap"><span class="spin" style="width:14px;height:14px"></span>Waiting for you to allow it… The code works for ${Math.max(1, Math.round((a.pending.expiresAt - a.now) / 60000))} minutes.</div><div><button class="btn" id="ytCancel" type="button">Cancel</button></div></div>${clientLine}`
       : a.connected && !ytEdit
@@ -3053,7 +3063,10 @@ screens.settings = (() => {
         paintYtAccount();
       } catch (e) { c.disabled = false; c.textContent = a.connected ? 'Save' : 'Connect'; if (e.status !== 401) toast(e.message, null, 6000); }
     });
+    restoreYt();
   }
+  /** The TMDB key check under way, and the TV's last refusal. */
+  let tmdbBusy = false; let tmdbErr = '';
   function ratingsCard() {
     const r = state.ratings; const s = S(); const st = state.status; const has = !!(st.hasTmdbKey || (r && r.hasTmdbKey));
     const tvC = (r && r.tvRegion) || st.tvRegion || '';
@@ -3064,8 +3077,8 @@ screens.settings = (() => {
       <div class="li" style="padding:0;min-height:44px"><div class="grow"><div style="font-weight:600">TMDB key</div><div class="cap">${has ? 'Saved on the TV. It is never shown again.' : 'Not added yet.'}</div></div><span class="pill ${has ? 'ok' : 'info'}">${has ? ico('check', 14, 2.4) + 'Saved' : 'Not added'}</span>${has ? '<button class="btn ghost" id="tmdbRemove" type="button">Remove</button>' : ''}</div>
       <details ${has ? '' : 'open'}><summary>${ico('right', 18)}${has ? 'Replace the key' : 'Add your TMDB key'}</summary><div class="col g8">
         <ol class="muted" style="margin:0;padding-inline-start:20px;line-height:22px"><li>Make a free account at themoviedb.org.</li><li>Open Settings, then API, and ask for a key for personal use.</li><li>Copy the long “API Read Access Token” and paste it here.</li></ol>
-        <div class="f fw g8"><label class="inp grow" style="min-width:200px"><span class="sr">TMDB key</span><input id="tmdbKey" type="password" autocomplete="off" spellcheck="false" dir="ltr" placeholder="Paste the API Read Access Token"></label><button class="btn" id="tmdbSave">Check and save</button></div>
-        <p class="hint">It stays on the TV and is never shown again.</p><p class="hint err hide" id="tmdbErr"></p>
+        <div class="f fw g8"><label class="inp grow" style="min-width:200px"><span class="sr">TMDB key</span><input id="tmdbKey" type="password" autocomplete="off" spellcheck="false" dir="ltr" placeholder="Paste the API Read Access Token"></label><button class="btn" id="tmdbSave" ${tmdbBusy ? 'disabled' : ''}>${tmdbBusy ? '<span class="spin"></span>Checking…' : 'Check and save'}</button></div>
+        <p class="hint">It stays on the TV and is never shown again.</p><p class="hint err ${tmdbErr ? '' : 'hide'}" id="tmdbErr">${esc(tmdbErr)}</p>
       </div></details>
       <label class="field"><span>Rating country</span><span class="inp" style="max-width:340px"><select id="rCountry" ${countries.length ? '' : 'disabled'}>
         <option value="" ${s.ratingCountry ? '' : 'selected'}>Same as the TV${tvC ? ' (' + esc(countryName(tvC)) + ')' : ''}</option>
@@ -3140,7 +3153,7 @@ screens.settings = (() => {
   /** The guard's pill: its word and colour. In Full mode it is off by design, whatever is saved for Simple mode. */
   function guardState(g) {
     const inFull = modeNow() === 'FULL';
-    const paused = !inFull && g.pausedUntil > g.now;
+    const paused = !inFull && g.pausedUntil - g.now - (Date.now() - (g.fetchedAt || Date.now())) > 0;
     const word = inFull ? 'Off in Full mode' : !g.guardEnabled ? 'Off' : !g.serviceEnabled ? 'Not active' : paused ? 'Paused' : 'On';
     const pc = inFull || !g.guardEnabled ? 'info' : !g.serviceEnabled ? 'err' : paused ? 'warn' : 'ok';
     return { inFull, paused, word, pc };
@@ -3148,7 +3161,8 @@ screens.settings = (() => {
   function guardCard() {
     const g = state.guard;
     if (noGuard()) return '';
-    if (!g) return `<section class="card col g12"><h2 class="sec">Home guard</h2><div class="skel"></div></section>`;
+    // Unknown: a placeholder while the TV is asked, then nothing if it did not answer.
+    if (!g) return guardLoading ? `<section class="card col g12"><h2 class="sec">Home guard</h2><div class="skel"></div></section>` : '';
     // In Full mode the guard is off by design: no error, no pause, only the household's choice for Simple mode.
     const { inFull, paused, word, pc } = guardState(g);
     const left = Math.max(0, g.pausedUntil - g.now - (Date.now() - (g.fetchedAt || Date.now())));
@@ -3395,7 +3409,7 @@ screens.settings = (() => {
     };
     return `<section class="card col g8">
       <div class="f g12"><div class="grow"><h2 class="sec">Remote buttons</h2><p class="cap">Press a button on the remote, then refresh.</p></div><button class="btn" id="kRefresh">${ico('refresh', 18)}Refresh</button></div>
-      <div class="muted" style="line-height:22px">On the TV, <b>channel up and down</b> change channel. The blue <b>Live TV</b> button opens the channel list: up and down choose, OK watches, Back goes back to the channel that was on.${noGuard() ? '' : ' Holding <b>Back</b> for 5 seconds pauses Telly and opens the TV’s Wi-Fi settings.'} Holding <b>OK</b> for 4 seconds asks for the PIN to leave Simple mode. For “previous channel” on one press, or a <b>Menu</b> button on a remote without one, give a spare button that job below.</div>
+      <div class="muted" style="line-height:22px">On the TV, <b>channel up and down</b> change channel. The blue <b>Live TV</b> button opens the channel list: up and down choose, OK watches, Back goes back to the channel that was on.${!state.guard || noGuard() ? '' : ' Holding <b>Back</b> for 5 seconds pauses Telly and opens the TV’s Wi-Fi settings.'} Holding <b>OK</b> for 4 seconds asks for the PIN to leave Simple mode. For “previous channel” on one press, or a <b>Menu</b> button on a remote without one, give a spare button that job below.</div>
       ${latest.length ? `<div class="list">${latest.map((k) => { const r = result(k);
         const extra = k.action === 'PASS' || k.action === 'SYSTEM' ? ' · opened another app' : '';
         const right = k.assignable ? picker(k) : k.blocked ? `<button class="btn" data-unblock="${k.keyCode}">Unblock</button>` : r ? `<span class="pill ${r[0]}"><span class="dot"></span>${r[1]}</span>` : k.blockable ? `<button class="btn" data-block="${k.keyCode}">Block this button</button>` : '<span class="pill info">Passed on</span>';
@@ -3596,16 +3610,21 @@ screens.settings = (() => {
    * household did not ask for (the late paint after the guard, a resize). Not the PIN: pinDraft holds it.
    */
   function keepTyping(el) {
+    const FOCUSABLE = 'a[href],button,input,select,textarea,summary';
     const a = document.activeElement;
-    const id = a && el.contains(a) ? a.id : '';
+    const inside = !!a && a !== el && el.contains(a);
+    // By its id, else by its place among the controls: the same section paints the same controls.
+    const id = inside ? a.id : '';
+    const at = inside && !id ? $$(FOCUSABLE, el).indexOf(a) : -1;
     let from = null, to = null; try { from = a.selectionStart; to = a.selectionEnd; } catch (e) { /* not a text field */ }
-    const typed = $$('input[id]', el).filter((i) => /^(text|password|url|search)$/.test(i.type) && i.id !== 'pinIn' && i.value).map((i) => [i.id, i.value]);
-    // Sections opened by hand (the YouTube key, the TMDB key) stay open.
+    // What was typed and not saved, even a field emptied by hand. Not the PIN: pinDraft holds it.
+    const typed = $$('input[id]', el).filter((i) => /^(text|password|url|search|email)$/.test(i.type) && i.id !== 'pinIn' && i.value !== i.defaultValue).map((i) => [i.id, i.value]);
+    // Disclosures opened or closed by hand stay that way.
     const opened = $$('details', el).map((d) => d.open);
     return () => {
-      $$('details', el).forEach((d, i) => { if (opened[i]) d.open = true; });
-      typed.forEach(([k, v]) => { const n = $('#' + k, el); if (n && !n.value) n.value = v; });
-      const n = id && $('#' + id, el); if (!n) return;
+      const ds = $$('details', el); if (ds.length === opened.length) ds.forEach((d, i) => { d.open = opened[i]; });
+      typed.forEach(([k, v]) => { const n = $('#' + k, el); if (n) n.value = v; });
+      const n = id ? $('#' + id, el) : at >= 0 ? $$(FOCUSABLE, el)[at] : null; if (!n) return;
       n.focus({ preventScroll: true });
       try { if (from != null) n.setSelectionRange(from, to); } catch (e) { /* not a text field */ }
     };
@@ -3614,8 +3633,8 @@ screens.settings = (() => {
   function paint(keep) {
     const el = $('#content'); if (!el || route.name !== 'settings' || !state.status || !state.settings) return;
     const key = route.parts[0];
-    if (SUBS[key]) { paintSub(el, key); return; }
     const restore = keep ? keepTyping(el) : null;
+    if (SUBS[key]) { paintSub(el, key); if (restore) restore(); return; }
     const phone = currentSize === 'phone';
     const def = SECTIONS.find(([k]) => k === key);
     // Bare #/settings: the list on a phone, On the TV wider. The address stays as it is.
@@ -3645,7 +3664,7 @@ screens.settings = (() => {
       const minutes = +b.dataset.pvmin;
       setSetting({ previewMinutes: minutes }, minutes ? `A preview now plays for ${PREVIEW_TIMES.find(([k]) => k === minutes)[1]}.` : 'A preview now plays until you close it.');
     });
-    const t = $('#rTime', el); if (t) t.onchange = () => { if (t.value) setSetting({ catalogRefreshTime: t.value }, `Saved. The lists update at ${clock(new Date('2000-01-01T' + t.value).getTime())} each day.`).then(() => GET('/api/status').then((s) => { state.status = s; paint(); })); };
+    const t = $('#rTime', el); if (t) t.onchange = () => { if (t.value) setSetting({ catalogRefreshTime: t.value }, `Saved. The lists update at ${clock(new Date('2000-01-01T' + t.value).getTime())} each day.`).then(() => { const at = route.hashShown; return GET('/api/status').then((s) => { state.status = s; paintIfStill(at); }); }); };
     on('#eraseAll', 'onclick', async () => {
       if (!(await dialog({ title: 'Erase everything on this TV?', text: 'All channels, subscriptions, keys, the YouTube sign-in and the PIN are deleted from the TV. This can’t be undone.', ok: 'Erase everything', danger: true }))) return;
       if (!(await dialog({ title: 'Are you sure?', text: 'Telly will start again as new, with no channels.', ok: 'Yes, erase it', danger: true }))) return;
@@ -3657,10 +3676,14 @@ screens.settings = (() => {
     });
     const tk = $('#tmdbSave', el);
     if (tk) tk.onclick = async () => {
-      const v = $('#tmdbKey').value.trim(); const e = $('#tmdbErr'); if (!v) return;
-      tk.disabled = true; tk.innerHTML = '<span class="spin"></span>Checking…';
-      try { await PUT('/api/tmdb/key', { key: v }); toast('Saved. The TV is getting film details now.'); state.status = await GET('/api/status'); await loadRatings(true); paint(); }
-      catch (x) { tk.disabled = false; tk.textContent = 'Check and save'; if (x.status !== 401 && e) { e.textContent = x.message; e.classList.remove('hide'); } }
+      const v = $('#tmdbKey').value.trim(); if (!v || tmdbBusy) return;
+      const at = route.hashShown;
+      tmdbBusy = true; tmdbErr = ''; paint(true);
+      try {
+        await PUT('/api/tmdb/key', { key: v }); toast('Saved. The TV is getting film details now.');
+        tmdbBusy = false; const k = $('#tmdbKey'); if (k) k.value = '';
+        state.status = await GET('/api/status'); await loadRatings(true); paintIfStill(at);
+      } catch (x) { tmdbBusy = false; if (x.status !== 401) tmdbErr = x.message; if (route.hashShown === at) paint(true); }
     };
     on('#tmdbRemove', 'onclick', async () => {
       if (!(await dialog({ title: 'Remove the TMDB key?', text: 'Film channels with rating rules will only play films the TV has already checked.', ok: 'Remove key', danger: true }))) return;
@@ -3725,14 +3748,16 @@ screens.settings = (() => {
       const msg = { list: 'Done. That button opens the channel list.', previous: 'Done. That button goes back to the previous channel.', menu: 'Done. That button is Menu now: it opens the settings card, and in Full mode a channel’s options.', blocked: 'Blocked. That button does nothing now.', '': 'Done. That button does its usual job again.' }[job];
       try { await setSetting(patch, msg); state.keys = await GET('/api/keys'); paint(); } catch (e) { paint(); }
     });
+    // While the guard is paused: the countdown on Locks, and when it ends, the guard asked again so
+    // the card and the list's status line stop saying paused, on whichever section is open.
     clearInterval(pauseTick);
-    if (g && g.pausedUntil > g.now && $('#pauseLeft', el)) {
+    if (g && g.pausedUntil > g.now) {
       g.fetchedAt = g.fetchedAt || Date.now();
       pauseTick = setInterval(() => {
-        const el2 = $('#pauseLeft'); if (!el2 || route.name !== 'settings') { clearInterval(pauseTick); return; }
+        if (route.name !== 'settings') { clearInterval(pauseTick); return; }
         const left = g.pausedUntil - g.now - (Date.now() - g.fetchedAt);
-        if (left <= 0) { clearInterval(pauseTick); GET('/api/guard').then((x) => { state.guard = x; paint(); }); return; }
-        el2.textContent = `Paused. ${Math.floor(left / 60000)} min ${String(Math.floor((left % 60000) / 1000)).padStart(2, '0')} s left`;
+        if (left <= 0) { clearInterval(pauseTick); GET('/api/guard').then((x) => { x.fetchedAt = Date.now(); state.guard = x; paint(true); }).catch(() => paint(true)); return; }
+        const el2 = $('#pauseLeft'); if (el2) el2.textContent = `Paused. ${Math.floor(left / 60000)} min ${String(Math.floor((left % 60000) / 1000)).padStart(2, '0')} s left`;
       }, 1000);
     }
   }
