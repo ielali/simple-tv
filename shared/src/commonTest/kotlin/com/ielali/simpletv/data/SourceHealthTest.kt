@@ -63,4 +63,35 @@ class SourceHealthTest {
         assertNull(CatalogStatus().problem())
         assertNull(CatalogStatus(lastRefresh = 5, lastGood = 5).problem())
     }
+
+    // Review fix 1: an end the provider confirmed holds through an outage; only an account in use lifts it.
+
+    @Test
+    fun `an outage after an end keeps it ended - with its date`() {
+        val before = CatalogStatus().record(RefreshRun(5_000_000, false), null, ended, failure = RefreshFailure.ENDED)
+        val s = before.record(RefreshRun(6_000_000, false), null, null, failure = RefreshFailure.UNREACHABLE)
+        assertEquals(SourceProblem(RefreshFailure.ENDED, lastGood = 0L, endedOn = 1_000_000L), s.problem())
+    }
+
+    @Test
+    fun `a refusal after an end does not lift it`() {
+        val before = CatalogStatus().record(RefreshRun(5_000_000, false), null, ended, failure = RefreshFailure.ENDED)
+        val refused = XtreamApi.Account(false, null, null, null, null, emptyList())
+        val s = before.record(RefreshRun(6_000_000, false), null, refused, failure = RefreshFailure.REFUSED)
+        assertEquals(RefreshFailure.ENDED, s.problem()?.kind)
+    }
+
+    @Test
+    fun `an account in use lifts the end even when the channels then fail`() {
+        val before = CatalogStatus().record(RefreshRun(5_000_000, false), null, ended, failure = RefreshFailure.ENDED)
+        val s = before.record(RefreshRun(6_000_000, false), null, renewed, failure = RefreshFailure.UNREACHABLE)
+        assertEquals(SourceProblem(RefreshFailure.UNREACHABLE, lastGood = 0L, endedOn = null), s.problem())
+        assertNull(s.expiresAt)
+    }
+
+    @Test
+    fun `an end written before the flag still holds through an outage`() {
+        val old = CatalogStatus(lastRefresh = 5_000_000, ok = false, failure = RefreshFailure.ENDED)
+        assertEquals(RefreshFailure.ENDED, old.record(RefreshRun(6_000_000, false), null, null).problem()?.kind)
+    }
 }

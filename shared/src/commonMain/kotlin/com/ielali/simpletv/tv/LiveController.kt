@@ -177,7 +177,19 @@ data class LiveState(
     val endedFocus: EndedButton = EndedButton.TRY_AGAIN,
     /** State-expired was opened from Sources, so BACK returns there (else to Home). */
     val endedViaSources: Boolean = false,
+    /** Categories: focus is on the offline bar's Try again, under the categories. */
+    val categoryRetry: Boolean = false,
 ) {
+    /**
+     * The subscription whose categories are open has the offline bar (board Sources-offline), as a
+     * lone subscription does, opened straight from Home's Browse card. DOWN past the last category
+     * reaches its Try again.
+     */
+    val categoriesBar: LiveSource? get() = browse?.source?.takeIf { screen == LiveScreen.CATEGORIES && it.offline }
+
+    /** The card with the focus look on Sources: none while the offline bar's Try again has it. */
+    val focusedCard: Int? get() = sourceFocus.takeIf { !(sourceRetry && offlineBar != null) }
+
     /** The card in focus on Sources has the offline bar (board Sources-offline). */
     val offlineBar: LiveSource? get() = sources.getOrNull(sourceFocus)?.takeIf { screen == LiveScreen.SOURCES && it.offline }
 
@@ -249,6 +261,14 @@ class LiveController(
     private var filterDraft: String? = null
 
     /**
+     * [navGen] counts the times the viewer left a screen (BACK, Home, another source); [hideGen] the
+     * times categories may have been hidden (F4). A read of a source's categories that meets either
+     * on its way is not shown: after BACK it is dropped, after a hide it is read again.
+     */
+    private var navGen = 0
+    private var hideGen = 0
+
+    /**
      * Typing on the TV (M7, F1): while the filter's field is open its QR code lets a phone fill it.
      * What the phone sends is applied as Done would apply it.
      */
@@ -307,7 +327,12 @@ class LiveController(
      * Reads Sources and the open categories again in place: the page has shown or hidden categories
      * (F4), or the PIN has shown hidden ones for the session.
      */
-    fun refreshCategories(): Job = scope.launch {
+    fun refreshCategories(): Job {
+        hideGen++
+        return scope.launch { refreshCategoriesNow() }
+    }
+
+    private suspend fun refreshCategoriesNow() {
         // A subscription's channel from a category just hidden stops: full screen, the window, its options.
         // Each read takes a moment: what closes is what it was about, not a channel tuned since, a
         // number being typed or the options opened on another channel.
@@ -320,7 +345,7 @@ class LiveController(
         }
         when (_state.value.screen) {
             LiveScreen.SOURCES -> {
-                val all = runCatching { data.sources() }.getOrNull() ?: return@launch
+                val all = runCatching { data.sources() }.getOrNull() ?: return
                 _state.update {
                     val next = it.copy(sources = all, sourceFocus = it.sourceFocus.coerceAtMost(all.lastIndex).coerceAtLeast(0))
                     next.copy(sourceRetry = it.sourceRetry && next.offlineBar != null)
@@ -330,7 +355,8 @@ class LiveController(
                 val all = runCatching { data.sources() }.getOrNull()
                 if (all != null) _state.update { s ->
                     val b = s.browse
-                    s.copy(sources = all, browse = b?.copy(source = all.firstOrNull { it.id == b.source.id && it.kind == b.source.kind } ?: b.source))
+                    val next = s.copy(sources = all, browse = b?.copy(source = all.firstOrNull { it.id == b.source.id && it.kind == b.source.kind } ?: b.source))
+                    next.copy(categoryRetry = s.categoryRetry && next.categoriesBar != null)
                 }
                 afterEdit(focusKey = null)
             }
@@ -380,6 +406,7 @@ class LiveController(
     fun hiddenHid() {
         if (!revealOn) return
         revealOn = false
+        hideGen++
         val keep = beforeReveal
         beforeReveal = null
         closeChannel(gone = { !inMine(it) }, window = { !inMine(it) && it.key != keep })
@@ -421,6 +448,7 @@ class LiveController(
 
     /** Full mode opens again: Home, nothing remembered but what plays. */
     fun reset() {
+        navGen++
         previewJob?.cancel(); busy?.cancel(); dropList(); player.close(); editor.close(); closeFilterForm()
         remembered.clear(); lastSource = null; viaSources = false
         _state.update { LiveState(mine = it.mine, playing = it.playing) }
@@ -464,7 +492,10 @@ class LiveController(
         return when (s.screen) {
             LiveScreen.HOME -> homeKey(key, dir, step, s)
             LiveScreen.SOURCES -> sourcesKey(key, dir, s)
-            LiveScreen.CATEGORIES -> s.browse?.let { browseKey(key, dir, step, it) } ?: NOT_HANDLED
+            LiveScreen.CATEGORIES -> when {
+                s.categoryRetry && s.categoriesBar != null -> categoriesRetryKey(key, dir, s)
+                else -> s.browse?.let { browseKey(key, dir, step, it) } ?: NOT_HANDLED
+            }
             LiveScreen.ENDED -> endedKey(key, dir, s)
         }
     }
@@ -592,12 +623,15 @@ class LiveController(
             }
             LiveScreen.CATEGORIES -> {
                 val b0 = s.browse ?: return
+                val hide = hideGen
                 val read = runCatching { data.categories(b0.source) }.getOrNull()
                 // A channel moved in My channels: its place in the list as shown, filter and all.
                 val moved = if (focusKey != null && b0.open?.kind == CategoryKind.MINE) {
                     runCatching { data.channels(b0.source, b0.open!!, b0.filter, 0, MyChannelsEdit.MAX_NUMBER) }.getOrNull()
                         ?.items?.indexOfFirst { it.key == focusKey }?.takeIf { it >= 0 }
                 } else null
+                // Categories hidden while the reads were on their way: the read that follows the hide shows them.
+                if (hideGen != hide) return
                 // Keys pressed while the reads were on their way win: start again from the screen as it is now.
                 val now = _state.value
                 val b = now.browse?.takeIf { now.screen == LiveScreen.CATEGORIES && it.source.id == b0.source.id && it.source.kind == b0.source.kind } ?: return
@@ -760,6 +794,7 @@ class LiveController(
     }
 
     private fun leaveEnded(source: LiveSource) {
+        navGen++
         if (viaSources) {
             _state.update { st ->
                 st.copy(screen = LiveScreen.SOURCES, ended = null, sourceRetry = false, sourceFocus = st.sources.indexOfFirst { it.id == source.id }.coerceAtLeast(0))
@@ -814,24 +849,49 @@ class LiveController(
                     _state.value.screen == LiveScreen.ENDED -> openSourceNow(now)
                 }
             }
-            LiveScreen.CATEGORIES -> _state.update { st ->
-                val b = st.browse
-                st.copy(sources = all, browse = b?.copy(source = all.firstOrNull { it.id == b.source.id && it.kind == b.source.kind } ?: b.source))
+            LiveScreen.CATEGORIES -> {
+                val b = s.browse ?: return@launch
+                val now = all.firstOrNull { it.id == b.source.id && it.kind == b.source.kind } ?: b.source
+                if (now.ended) return@launch endCategories(now, all)
+                _state.update { st ->
+                    val next = st.copy(sources = all, browse = st.browse?.copy(source = now))
+                    // The bar gone, focus is back on the categories.
+                    next.copy(categoryRetry = st.categoryRetry && next.categoriesBar != null)
+                }
             }
             LiveScreen.HOME -> Unit
         }
     }
 
+    /** The provider has ended the subscription whose categories are open: State-expired at once. */
+    private fun endCategories(source: LiveSource, all: List<LiveSource>) {
+        val st = _state.value
+        val b = st.browse?.takeIf { st.screen == LiveScreen.CATEGORIES && it.source.id == source.id } ?: return
+        b.open?.let { remembered[source.id] = it.id to b.channel }
+        dropList()
+        closeFilterForm()
+        lastSource = source.id
+        _state.update {
+            it.copy(
+                screen = LiveScreen.ENDED, sources = all, ended = source, endedFocus = EndedButton.TRY_AGAIN, browse = null,
+                categoryRetry = false, sourceRetry = false, endedViaSources = viaSources,
+            )
+        }
+    }
+
     private fun backHome() {
+        navGen++
         _state.update { it.copy(screen = LiveScreen.HOME, homeFocus = it.mine.size, browse = null) }
     }
 
     private fun openSource(source: LiveSource) {
         if (busy?.isActive == true) return
+        navGen++
         busy = scope.launch { openSourceNow(source) }
     }
 
     private suspend fun openSourceNow(source: LiveSource) {
+        val nav = navGen
         if (source.ended) {
             lastSource = source.id
             _state.update {
@@ -839,16 +899,32 @@ class LiveController(
             }
             return
         }
-        val cats = runCatching { data.categories(source) }.getOrNull() ?: return
+        var cats: List<LiveCategory>
+        while (true) {
+            val hide = hideGen
+            cats = runCatching { data.categories(source) }.getOrNull() ?: return
+            // BACK, or another source, while it was read: what it read is no longer wanted.
+            if (navGen != nav) return
+            // Categories hidden while it was read: read them again, so none just hidden shows (F4).
+            if (hideGen == hide) break
+        }
         lastSource = source.id
         val (catId, channel) = remembered[source.id] ?: (null to 0)
         val c = cats.indexOfFirst { it.id == catId && catId != null }.coerceAtLeast(0)
         val b = Browse(source, cats, category = c, firstCategory = window(c, 0, cats.size, VISIBLE_CATEGORIES))
-        _state.update { it.copy(screen = LiveScreen.CATEGORIES, browse = b, ended = null, sourceRetry = false) }
+        _state.update { it.copy(screen = LiveScreen.CATEGORIES, browse = b, ended = null, sourceRetry = false, categoryRetry = false) }
         loadList(focus = channel)
     }
 
     // Categories and channels
+
+    /** The offline bar's Try again under the categories: OK runs it; UP or BACK returns to the categories. */
+    private fun categoriesRetryKey(key: RemoteKey, dir: Int, s: LiveState): LiveResult = when {
+        key == RemoteKey.OK -> { s.categoriesBar?.let(::retry); HANDLED }
+        key == RemoteKey.UP || key == RemoteKey.BACK || key == RemoteKey.ESCAPE -> { _state.value = s.copy(categoryRetry = false); HANDLED }
+        dir != 0 || key == RemoteKey.DOWN -> HANDLED
+        else -> NOT_HANDLED
+    }
 
     private fun browseKey(key: RemoteKey, dir: Int, step: Int, b: Browse): LiveResult {
         val page = key in PAGE_DOWN_KEYS || key in PAGE_UP_KEYS
@@ -866,6 +942,11 @@ class LiveController(
                 down != 0 -> {
                     val amount = if (page) VISIBLE_CATEGORIES else step
                     if (down < 0 && b.category == 0 && !page) return leave()
+                    // Past the last category: the offline bar's Try again, when there is one.
+                    if (down > 0 && !page && b.category == b.categories.lastIndex) {
+                        if (_state.value.categoriesBar != null) _state.update { it.copy(categoryRetry = true) }
+                        return HANDLED
+                    }
                     chooseCategory((b.category + down * amount).coerceIn(0, b.categories.lastIndex.coerceAtLeast(0)))
                     HANDLED
                 }
@@ -874,13 +955,18 @@ class LiveController(
                 dir < 0 -> HANDLED
                 else -> NOT_HANDLED
             }
-            // State-empty: its one button, Back to categories; BACK and the arrow back go there too.
+            // State-empty: its one button, Back to categories; BACK and the arrow back go there too. Up
+            // and down move along the categories, as from the list, so a held arrow passes through.
             LiveColumn.CHANNELS -> if (b.empty) when {
                 key == RemoteKey.OK || key == RemoteKey.BACK || key == RemoteKey.ESCAPE || dir < 0 -> {
                     putBrowse(b.copy(column = LiveColumn.CATEGORIES)); HANDLED
                 }
-                key == RemoteKey.UP && !page -> { putBrowse(b.copy(column = LiveColumn.FILTER)); HANDLED }
-                down != 0 || dir > 0 || key == RemoteKey.MENU -> HANDLED
+                down != 0 -> {
+                    val back = b.copy(column = LiveColumn.CATEGORIES)
+                    putBrowse(back)
+                    browseKey(key, dir, step, back)
+                }
+                dir > 0 || key == RemoteKey.MENU -> HANDLED
                 else -> NOT_HANDLED
             } else when {
                 down != 0 -> {
@@ -905,6 +991,7 @@ class LiveController(
     /** BACK clears a filter first; then Categories goes back to Sources, or to Home's Browse card. */
     private fun browseBack(b: Browse): LiveResult {
         if (b.filter.isNotEmpty()) { setFilter(""); return HANDLED }
+        navGen++
         b.open?.let { remembered[b.source.id] = it.id to b.channel }
         dropList()
         if (viaSources) {
@@ -973,7 +1060,13 @@ class LiveController(
             // Empty only when the provider's category itself holds nothing: not a filter that matched nothing.
             val empty = first.total == 0 && b.filter.isEmpty() && cat.kind == CategoryKind.GROUP
             val keepColumn = cur.column != LiveColumn.CHANNELS || first.total > 0 || empty
-            putBrowse(cur.copy(total = first.total, listed = true, empty = empty, column = if (keepColumn) cur.column else LiveColumn.CATEGORIES))
+            val column = when {
+                // State-empty for the category in focus: focus lands on its one button, Back to categories.
+                empty && cur.column == LiveColumn.CATEGORIES && !_state.value.categoryRetry -> LiveColumn.CHANNELS
+                keepColumn -> cur.column
+                else -> LiveColumn.CATEGORIES
+            }
+            putBrowse(cur.copy(total = first.total, listed = true, empty = empty, column = column))
             showChannels(if (known > 0) cur.channel else focus)
             if (empty) {
                 val next = runCatching { data.nextUpdate() }.getOrNull()
@@ -1049,6 +1142,10 @@ class LiveController(
     /** A touch on the offline bar's Try again, under the card in focus. */
     fun chooseRetry() {
         val s = _state.value
+        s.categoriesBar?.let { source ->
+            _state.value = s.copy(active = true, categoryRetry = true)
+            return retry(source)
+        }
         val source = s.offlineBar ?: return
         _state.value = s.copy(active = true, sourceRetry = true)
         retry(source)

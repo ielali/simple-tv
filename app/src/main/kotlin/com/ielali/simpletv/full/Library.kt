@@ -106,7 +106,7 @@ fun Library(state: LibraryState, taps: LibraryTaps = LibraryTaps()) {
             state.ended?.let { source ->
                 Ended(
                     source.name, source.problem, focus = state.endedFocus.takeIf { state.active && state.area == LibraryArea.ROWS },
-                    retrying = state.retrying, onTry = { taps.ended(EndedButton.TRY_AGAIN) }, onSubscriptions = { taps.ended(EndedButton.SUBSCRIPTIONS) },
+                    retrying = state.endedRetrying, onTry = { taps.ended(EndedButton.TRY_AGAIN) }, onSubscriptions = { taps.ended(EndedButton.SUBSCRIPTIONS) },
                 )
             }
         }

@@ -1,7 +1,9 @@
 package com.ielali.simpletv.tv
 
 import com.ielali.simpletv.data.CatalogItem
+import com.ielali.simpletv.data.CatalogStatus
 import com.ielali.simpletv.data.CatalogType
+import com.ielali.simpletv.data.RefreshFailure
 import com.ielali.simpletv.data.CategoryChoices
 import com.ielali.simpletv.data.CategoryVisibility
 import com.ielali.simpletv.data.Episode
@@ -49,11 +51,13 @@ class FilmReader(
     private val details: suspend (provider: String, type: CatalogType, id: String, early: suspend (FilmMeta) -> Unit) -> FilmMeta? =
         { _, _, _, _ -> null },
     /**
-     * Whether the provider has ended [provider]'s subscription (M7b, plan Q8): nothing of it plays,
+     * Each subscription's refresh status (M7b, plan Q8): nothing of one its provider has ended plays,
      * opened from Films, Series, Continue watching or Search alike.
      */
-    private val ended: (provider: String) -> Boolean = { false },
+    private val status: (provider: String) -> CatalogStatus,
 ) : FilmDetailsData {
+
+    private fun ended(provider: String): Boolean = status(provider).problem()?.kind == RefreshFailure.ENDED
 
     /** Whether the TV hides category [group] of [provider]'s [type] now (F4): never once the PIN has shown hidden ones. */
     private fun concealed(provider: String, type: CatalogType, group: String): Boolean =
