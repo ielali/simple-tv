@@ -357,4 +357,18 @@ class FilmReaderTest {
         endedSubs = setOf("p1")
         assertNull(reader.source(show("s1").ep("101")))
     }
+
+    @Test fun `a trailer from TMDB or the provider reaches the details and nothing else does`() = runTest {
+        load()
+        // TMDB's or the provider's youtube_trailer: both are kept as FilmMeta's trailer (M7b slice 5).
+        meta[FilmMeta.key(CatalogType.FILM, "f1")] = FilmMeta("f1", CatalogType.FILM, trailer = "dQw4w9WgXcQ")
+        assertEquals("dQw4w9WgXcQ", reader.held(film("f1"))?.trailer)
+        fetched = FilmMeta("f3", CatalogType.FILM, trailer = "M7lc1UVf-VE")
+        assertEquals("M7lc1UVf-VE", reader.fetch(film("f3"))?.trailer)
+        // Something that is not a YouTube video id never becomes a Trailer button.
+        fetched = FilmMeta("f3", CatalogType.FILM, trailer = "javascript:alert(1)")
+        assertNull(reader.fetch(film("f3"))?.trailer)
+        fetched = FilmMeta("f3", CatalogType.FILM)
+        assertNull(reader.fetch(film("f3"))?.trailer)
+    }
 }

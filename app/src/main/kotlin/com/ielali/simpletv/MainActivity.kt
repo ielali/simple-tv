@@ -45,6 +45,8 @@ import com.ielali.simpletv.full.SeriesView
 import com.ielali.simpletv.full.FullPlayer
 import com.ielali.simpletv.full.FullYouTubeSession
 import com.ielali.simpletv.full.FullYouTubeView
+import com.ielali.simpletv.full.TrailerView
+import com.ielali.simpletv.youtube.YouTubeEmbed
 import com.ielali.simpletv.tv.FullPlayKey
 import com.ielali.simpletv.data.YouTubePlayback
 import com.ielali.simpletv.full.FullShell
@@ -236,6 +238,7 @@ class MainActivity : ComponentActivity() {
                 val hiddenShown by app.reveal.shown.collectAsStateWithLifecycle()
                 val filmState by shellVm.film.state.collectAsStateWithLifecycle()
                 val detailsState by shellVm.details.state.collectAsStateWithLifecycle()
+                val trailerState by shellVm.trailer.state.collectAsStateWithLifecycle()
                 val showTitle by shellVm.show.details.collectAsStateWithLifecycle()
                 val showState by shellVm.show.state.collectAsStateWithLifecycle()
                 val formState by app.tvForm.state.collectAsStateWithLifecycle()
@@ -264,8 +267,16 @@ class MainActivity : ComponentActivity() {
                 val showOpen = showTitle
                 val episodes = showState
                 // A film playing covers its details, which cover the tab they were opened from.
+                val trailer = trailerState
                 if (film != null) {
                     FilmPlayerView(film, stalled = playback == PlaybackState.REBUFFERING, tapTrack = shellVm.film::tapTrack, video = { WindowVideo(vm.engine.player, subtitles = true) })
+                } else if (trailer != null) {
+                    // A film's trailer over its details (M7b slice 5): YouTube's player, nothing over it.
+                    TrailerView(
+                        trailer, inFront = lifeState.isAtLeast(Lifecycle.State.STARTED),
+                        report = { st -> lifecycleScope.launch { shellVm.trailer.report(st) } },
+                        watch = shellVm.trailer::tapWatch,
+                    )
                 } else if (live != null) {
                     FullPlayer(
                         live, digits, nowNext = guideVersion.let { shellVm.nowNext(live.channel) },
@@ -435,6 +446,8 @@ class MainActivity : ComponentActivity() {
         shellVm.live.player.position = {
             if (shellVm.live.player.state.value?.channel?.playlist == true) shellVm.youtube.positionMs else vm.engine.positionMs()
         }
+        // A trailer YouTube will not play here opens in the YouTube app, never a browser (ADR-031, A4).
+        shellVm.trailer.openApp = { id -> FullYouTubeSession.openInApp(this, YouTubeEmbed.Target.Video(id)) }
         // YouTube channels go to the YouTube app when the household chose it (M7b slice 4), once per tune.
         shellVm.live.player.youtubeApp = { app.settings.current().youtubePlayback == YouTubePlayback.YOUTUBE_APP }
         lifecycleScope.launch {

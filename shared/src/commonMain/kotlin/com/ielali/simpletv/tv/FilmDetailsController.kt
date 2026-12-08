@@ -29,6 +29,8 @@ data class FilmInfo(
     val backdrop: String? = null,
     /** TMDB marks the title adult (plan Q8). */
     val adult: Boolean = false,
+    /** The YouTube video id of its trailer, from TMDB or the provider (M7b slice 5). */
+    val trailer: String? = null,
 )
 
 /** What the details screen reads; the app answers from the cache database and `MetadataService`. */
@@ -72,11 +74,20 @@ data class FilmDetails(
     val resumeMs: Long? = null,
     /** How much of it was watched, 1 to 99, when its length is known. */
     val percent: Int? = null,
-    /** The button in focus: 0 is Resume (or Play), 1 Start over. */
+    /** The button in focus: 0 is Resume (or Play), 1 Start over, then Trailer. */
     val button: Int = 0,
 ) {
-    /** The buttons drawn: Resume and Start over, or Play. */
-    val buttons: Int get() = if (resumeMs != null) 2 else 1
+    /** Resume and Start over, or Play: the buttons that play the film. */
+    val playButtons: Int get() = if (resumeMs != null) 2 else 1
+
+    /** The trailer's YouTube id, when there is one and the film may be played now (a locked title offers none). */
+    val trailer: String? get() = if (locked) null else info?.trailer
+
+    /** The buttons drawn: Resume and Start over, or Play; then Trailer when there is one (M7b slice 5). */
+    val buttons: Int get() = playButtons + if (trailer != null) 1 else 0
+
+    /** Whether button [i] is Trailer. */
+    fun isTrailer(i: Int): Boolean = trailer != null && i == playButtons
 
     val year: Int? get() = film.year ?: info?.year
     val minutes: Int? get() = film.minutes ?: info?.minutes
@@ -90,8 +101,18 @@ data class FilmDetails(
     val rating: String? get() = info?.rating
 }
 
-/** [play]: OK on Resume, Start over or Play, the film to play from [fromMs]. [closed]: BACK left the details. */
-data class FilmDetailsResult(val handled: Boolean, val play: LibraryItem? = null, val fromMs: Long = 0L, val closed: Boolean = false)
+/**
+ * [play]: OK on Resume, Start over or Play, the film to play from [fromMs]. [trailer]: OK on Trailer,
+ * the YouTube id to play for [trailerOf]. [closed]: BACK left the details.
+ */
+data class FilmDetailsResult(
+    val handled: Boolean,
+    val play: LibraryItem? = null,
+    val fromMs: Long = 0L,
+    val closed: Boolean = false,
+    val trailer: String? = null,
+    val trailerOf: LibraryItem? = null,
+)
 
 /**
  * A film's details (M5 slice 2, board Film-details). Pure: the screen draws [state] and the shell
@@ -112,6 +133,8 @@ data class FilmDetailsResult(val handled: Boolean, val play: LibraryItem? = null
  *   beside it, else on Play. OK plays; BACK returns to the poster or the search result the film was
  *   opened from.
  * - A title TMDB marks adult has no Play while such titles are not played (Q8).
+ * - Trailer (M7b slice 5) comes after them when the details name one. It arrives with the details,
+ *   after the buttons before it: focus stays where it was. A locked title offers none.
  */
 class FilmDetailsController(
     private val scope: CoroutineScope,
@@ -278,7 +301,9 @@ class FilmDetailsController(
     private fun land(info: FilmInfo?, loading: Boolean) {
         val s = _state.value ?: return
         val lock = info?.adult == true && data.adultLocked()
-        _state.value = s.copy(info = info, loading = loading, locked = lock)
+        val next = s.copy(info = info, loading = loading, locked = lock)
+        // Trailer may go (the title locked): focus stays on a button that is there.
+        _state.value = next.copy(button = s.button.coerceIn(0, next.buttons - 1))
         if (lock && !s.locked) locked()
     }
 
@@ -299,10 +324,12 @@ class FilmDetailsController(
         return s.copy(resumeMs = WatchProgress.resumeAt(p), percent = WatchProgress.percent(p), button = 0)
     }
 
-    /** What OK on button [i] plays, from where. */
-    private fun start(s: FilmDetails, i: Int): FilmDetailsResult =
-        if (s.locked || i !in 0 until s.buttons) HANDLED
-        else FilmDetailsResult(true, play = s.film, fromMs = if (i == 0) s.resumeMs ?: 0L else 0L)
+    /** What OK on button [i] plays, from where: the film, or its trailer. */
+    private fun start(s: FilmDetails, i: Int): FilmDetailsResult = when {
+        s.locked || i !in 0 until s.buttons -> HANDLED
+        s.isTrailer(i) -> FilmDetailsResult(true, trailer = s.trailer, trailerOf = s.film)
+        else -> FilmDetailsResult(true, play = s.film, fromMs = if (i == 0) s.resumeMs ?: 0L else 0L)
+    }
 
     fun onKey(key: RemoteKey?, repeat: Boolean = false, rtl: Boolean = false): FilmDetailsResult {
         val s = _state.value
@@ -332,7 +359,7 @@ class FilmDetailsController(
     /** A touch on Resume (or Play): the film to play, or null when there is none to play. */
     fun tapPlay(): LibraryItem? = tapButton(0).play
 
-    /** A touch on button [i]: 0 Resume or Play, 1 Start over. */
+    /** A touch on button [i]: 0 Resume or Play, 1 Start over, then Trailer. */
     fun tapButton(i: Int): FilmDetailsResult = _state.value?.let { start(it, i) } ?: HANDLED
 
     private companion object {

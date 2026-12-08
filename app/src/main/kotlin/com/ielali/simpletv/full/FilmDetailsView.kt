@@ -59,7 +59,7 @@ import java.util.Locale
  * the title, its facts, the plot, how much was watched, and Resume and Start over, or Play. It only
  * draws [FilmDetails]; keys go to FilmDetailsController through the shell. [back]: the name of the
  * screen BACK returns to (Films, or Search). [play]: a touch on button 0 (Resume or Play) or 1 (Start
- * over). The board's Trailer is left out of M5 (plan Q7).
+ * over), then Trailer when the details name one (M7b slice 5).
  */
 @Composable
 fun FilmDetailsView(d: FilmDetails, back: Int, play: (Int) -> Unit = {}) {
@@ -96,6 +96,7 @@ fun FilmDetailsView(d: FilmDetails, back: Int, play: (Int) -> Unit = {}) {
             Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 if (!d.locked) {
                     val action = when {
+                        d.isTrailer(d.button) -> R.string.film_trailer
                         d.resumeMs == null -> R.string.film_play
                         d.button == 0 -> R.string.film_resume
                         else -> R.string.film_start_over
@@ -180,16 +181,16 @@ private fun Watched(d: FilmDetails) {
 }
 
 /**
- * Resume and Start over when the film stopped part way, else Play (board Film-details). The one in
- * focus has the white fill, dark text and lift (ADR-036); the other is outlined.
+ * Resume and Start over when the film stopped part way, else Play, then Trailer (board Film-details).
+ * The one in focus has the white fill, dark text and lift (ADR-036); the others are outlined.
  */
 @Composable
 private fun Buttons(d: FilmDetails, play: (Int) -> Unit) {
-    val labels = if (d.resumeMs != null) {
+    val labels = (if (d.resumeMs != null) {
         listOf(stringResource(R.string.film_resume_from, filmTime(d.resumeMs!!)), stringResource(R.string.film_start_over))
     } else {
         listOf(stringResource(R.string.film_play))
-    }
+    }) + listOfNotNull(d.trailer?.let { stringResource(R.string.film_trailer) })
     Row(Modifier.padding(top = 18.dp, start = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         labels.forEachIndexed { i, label ->
             TellySurface(

@@ -834,4 +834,66 @@ class FilmDetailsControllerTest {
         assertNull(c.onKey(RemoteKey.OK).play)
         assertNull(c.tapButton(1).play)
     }
+
+    // Trailer (M7b slice 5): after Resume and Start over, or after Play.
+
+    @Test fun `Trailer comes after Play and OK on it asks for the trailer`() = runTest {
+        val data = Fake().apply { fetched = FilmInfo(trailer = "dQw4w9WgXcQ") }
+        val c = controller(data)
+        c.open(film); runCurrent()
+        assertEquals(2, c.s.buttons)
+        assertEquals("dQw4w9WgXcQ", c.s.trailer)
+        assertEquals(0, c.s.button)
+        c.onKey(RemoteKey.RIGHT)
+        assertEquals(1, c.s.button)
+        val r = c.onKey(RemoteKey.OK)
+        assertNull(r.play)
+        assertEquals("dQw4w9WgXcQ", r.trailer)
+        assertEquals(film, r.trailerOf)
+        // The details stay open under the trailer.
+        assertNotNull(c.state.value)
+    }
+
+    @Test fun `Trailer comes after Resume and Start over`() = runTest {
+        val data = Fake().apply { place = stopped; fetched = FilmInfo(trailer = "dQw4w9WgXcQ") }
+        val c = controller(data)
+        c.open(film); runCurrent()
+        assertEquals(3, c.s.buttons)
+        c.onKey(RemoteKey.RIGHT); c.onKey(RemoteKey.RIGHT)
+        assertEquals(2, c.s.button)
+        assertEquals("dQw4w9WgXcQ", c.onKey(RemoteKey.OK).trailer)
+        assertEquals("dQw4w9WgXcQ", c.tapButton(2).trailer)
+        assertEquals(0L, c.tapButton(1).fromMs)
+    }
+
+    @Test fun `a trailer that arrives late does not move focus`() = runTest {
+        val data = Fake().apply { place = stopped; hold = true; fetched = FilmInfo(trailer = "dQw4w9WgXcQ") }
+        val c = controller(data)
+        c.open(film); runCurrent()
+        assertEquals(2, c.s.buttons)
+        c.onKey(RemoteKey.RIGHT)
+        assertEquals(1, c.s.button)
+        data.waiting.toList().forEach { it.resume(Unit) }; runCurrent()
+        assertEquals(3, c.s.buttons)
+        assertEquals(1, c.s.button)
+    }
+
+    @Test fun `without a trailer there is no Trailer button`() = runTest {
+        val data = Fake().apply { fetched = FilmInfo(plot = "No trailer.") }
+        val c = controller(data)
+        c.open(film); runCurrent()
+        assertEquals(1, c.s.buttons)
+        assertNull(c.tapButton(1).trailer)
+    }
+
+    @Test fun `a locked film offers no trailer either`() = runTest {
+        val data = Fake().apply { held = FilmInfo(adult = true, trailer = "dQw4w9WgXcQ") }
+        val c = controller(data)
+        c.open(film); runCurrent()
+        assertTrue(c.s.locked)
+        assertNull(c.s.trailer)
+        c.onKey(RemoteKey.RIGHT)
+        assertNull(c.onKey(RemoteKey.OK).trailer)
+        assertNull(c.tapButton(1).trailer)
+    }
 }

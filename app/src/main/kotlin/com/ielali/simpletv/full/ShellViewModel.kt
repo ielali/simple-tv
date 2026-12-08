@@ -30,6 +30,7 @@ import com.ielali.simpletv.tv.SearchController
 import com.ielali.simpletv.tv.SeriesController
 import com.ielali.simpletv.tv.SettingsController
 import com.ielali.simpletv.tv.ShellController
+import com.ielali.simpletv.tv.TrailerController
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -129,7 +130,9 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
     }
     /** The Guide (M6): My channels across time, from the guide the banner reads. */
     val guide = GuideController(viewModelScope, live, catalog, GuideCatalog(tv.guide), System::currentTimeMillis)
-    val shell = ShellController(live, pad, tv.reveal, search, films, series, details, film, show, guide = guide, form = tv.tvForm, settings = settings)
+    /** A film's trailer full screen over its details (M7b slice 5): YouTube's player, never the film's. */
+    val trailer = TrailerController(viewModelScope)
+    val shell = ShellController(live, pad, tv.reveal, search, films, series, details, film, show, guide = guide, form = tv.tvForm, settings = settings, trailer = trailer)
 
     /**
      * First run (M7 slice 5), built only on a TV that has not been through it. It lives here, not in
