@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -254,25 +255,23 @@ class PlaybackControllerTest {
         assertFalse(p.state.value!!.banner)
     }
 
-    @Test fun `a channel that is not a live stream says so`() = runTest {
+    @Test fun `a channel gone from its catalog says no signal and never waits`() = runTest {
         val p = player()
         p.openSport(1)
-        p.cannotPlay("item:harbour:1", elsewhere = true)
-        assertEquals(PlayerStage.ELSEWHERE, p.state.value?.stage)
-        advanceTimeBy(15_001); runCurrent()
-        assertEquals(PlayerStage.ELSEWHERE, p.state.value?.stage, "never turns into no signal")
-        p.cannotPlay("item:harbour:9", elsewhere = false)
-        assertEquals(PlayerStage.ELSEWHERE, p.state.value?.stage, "another channel's report is ignored")
+        p.cannotPlay("item:harbour:1")
+        assertEquals(PlayerStage.NO_SIGNAL, p.state.value?.stage)
+        p.cannotPlay("item:harbour:9")
+        assertEquals(PlayerStage.NO_SIGNAL, p.state.value?.stage, "another channel's report is ignored")
     }
 
     @Test fun `a channel found unplayable before it opened says so at once`() = runTest {
         val data = Data()
         val p = player(data)
-        p.cannotPlay("lineup:l5", elsewhere = true) // Home's window rested on it
+        p.cannotPlay("lineup:l5") // Home's window rested on it
         p.open(data.mine[1], Place.mine(1, 4))
-        assertEquals(PlayerStage.ELSEWHERE, p.state.value?.stage)
+        assertEquals(PlayerStage.NO_SIGNAL, p.state.value?.stage)
         p.digit(5); p.confirmDigits(); runCurrent()
-        assertEquals(PlayerStage.ELSEWHERE, p.state.value?.stage, "its own number again")
+        assertEquals(PlayerStage.NO_SIGNAL, p.state.value?.stage, "its own number again")
         p.close()
         p.canPlay("lineup:l5")
         p.open(data.mine[1], Place.mine(1, 4))
@@ -316,6 +315,17 @@ class PlaybackControllerTest {
         assertEquals(Place.mine(2, 4), p.state.value?.place)
         p.onKey(RemoteKey.UP); runCurrent()
         assertEquals("Mine 12", p.state.value?.channel?.name)
+    }
+
+    @Test fun `given up - its banner shows My channels' number - not the provider's`() = runTest {
+        val data = Data()
+        val p = player(data)
+        // Mine 7 browsed in its subscription: the provider's number, no number of its own.
+        val browsed = data.mine[2].copy(number = null, providerNumber = 101)
+        p.open(browsed, Place(sport, sportCat, "", 1, 5))
+        p.backToMine()
+        assertEquals(7, p.state.value?.channel?.number)
+        assertNull(p.state.value?.channel?.providerNumber)
     }
 
     @Test fun `a channel no longer among My channels leaves when its list is given up`() = runTest {
@@ -374,12 +384,17 @@ class PlaybackControllerTest {
         assertEquals(6, asked.size)
     }
 
-    @Test fun `a live channel keeps left right and ok as they were`() = runTest {
+    @Test fun `a live channel's arrows and OK never move a queue - LEFT opens its list and OK shows the banner`() = runTest {
         val p = player()
         var asked = 0
         p.queueKey = { asked++ }
         p.openSport(1)
-        p.onKey(RemoteKey.RIGHT); p.onKey(RemoteKey.LEFT); p.onKey(RemoteKey.OK)
+        p.onKey(RemoteKey.RIGHT)
+        assertNull(p.miniList.state.value, "the end side's arrow does nothing")
+        p.onKey(RemoteKey.LEFT)
+        assertNotNull(p.miniList.state.value, "the start side's arrow opens the channel list (M7b)")
+        p.onKey(RemoteKey.BACK)
+        p.onKey(RemoteKey.OK)
         assertEquals(0, asked)
         assertTrue(p.state.value!!.banner)
     }

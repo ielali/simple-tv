@@ -171,24 +171,7 @@ Screens follow the design handover in `docs/design/full-mode-handover` (ADR-036)
 lists each screen's board, landing focus and component. The milestone that builds a screen settles
 the handover's open questions for it (section 8) and records them in ADR-036.
 
-25. **M7b Handover boards left unbuilt (#61).** Designs in `design/` that no milestone builds,
-    some left for later by M3 to M5, gathered so they land before M8:
-    - Live TV's `Sources-offline`: the bar saying when the subscription last updated and a
-      **Try again** button that refreshes it from the remote. Today the card says "Cannot reach
-      server" and still opens its cached categories (#6, slice 4 review).
-    - `State-expired`: a subscription the provider has ended ("Your subscription ended on 12 March",
-      Try again, Subscriptions; other sources still play). Telly shows nothing for it today.
-    - `State-empty`: an empty category says when it may fill again ("after tonight's update at
-      21:00") and offers Back to categories; today it says only "No channels here".
-    - Full screen's `Mini-list` (left or OK over the video: the list it plays from) and `Options`
-      (MENU); the keys are kept for them (#6, slice 5). On a film or series channel Left, Right and
-      OK move within it (ADR-019, M5 Q9), so the Mini-list needs another key there.
-    - YouTube channels in Full mode's player: full screen shows "plays in Simple mode for now"
-      (#6, slice 5). With it, the **Trailer** button on a film's details (M5 Q7), which offers
-      Resume and Start over only until then.
-    - Provider numbering (F3, a product rule): keep Xtream's `num` (today used only to sort) and
-      show it on provider channels' rows and on the full-screen banner (#6, slice 5 review).
-26. **M8 Ready for Google Play (#11).** Trademark check on the name, store listing and screenshots, privacy
+25. **M8 Ready for Google Play (#11).** Trademark check on the name, store listing and screenshots, privacy
     policy (nothing leaves the house), content rating, the banner bitmap, target SDK as Play requires,
     a review of the `play` build for anything Play's policies reject, and a check on a second device
     (Chromecast with Google TV or Google TV Streamer) and the Android TV emulator. The design
@@ -199,12 +182,37 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Later
 
+- **The debug app's page in the background** (found in M7c's Kogan check): beside the release
+  app, Android freezes Telly debug as soon as another app is in front, and its page on 8081 stops
+  answering until Telly debug is brought forward. Checking a build on the household's TV then
+  takes over its screen. A foreground service while the page is in use, or a note in #20's install
+  steps, would do.
+- **A test harness for the setup page** (M7c plan Q2): `config/index.html` now has routes, a
+  resize repaint and a late second paint; M7c checked them with a scripted browser pass on the
+  emulator. A headless run of the page against a fake API in CI would keep them checked.
 - **"What is playing" on the page** (M7 Q9, ADR-036): the page shows what the TV plays now, in
   either mode, without a stream address.
 - **The TV's PIN checks under the PIN lock** (found in M7 slice 4's review): showing hidden
   categories (F4) and leaving Simple mode (S6) check the PIN outside `authLock`, so a check that
   read the old PIN just before the page changed it can still pass once. The PIN change on the TV
   already checks again under the lock; take the same lock for the other two.
+- **Settings → Subscriptions after a failed refresh** (found in M7b slice 2): the row says "updated
+  now" for a subscription that is offline or has ended, because it reads the last refresh, not the
+  last good one. Show the last good update and the problem, as Sources does.
+- **M7 polish, found on the emulator** (#20, 8 Dec 2026):
+  - First run's language: choosing the TV's own language saves nothing
+    (`FirstRunController.chooseLanguage`), so Settings shows "Same as the TV" and Telly follows a
+    later system change. Save the choice even when it matches.
+  - The PIN pad puts focus back on 5 at each step, so after typing with the number keys the remote's
+    OK adds a 5 instead of confirming. Move focus to OK once 4 digits are in.
+  - "Who is this TV for?": the two cards have different heights; make them match.
+  - Setup page copy puts "Forgot PIN?" mid-sentence ("…use Forgot PIN? until it is on again",
+    "…Forgot PIN? need it on"). Reword in English and Arabic.
+  - Settings → Subscriptions: beside the QR, a subscription's subtitle is cut off ("updated 1 minute
+    …"). Let it wrap to two lines.
+  - Simple mode's empty screen in Arabic wraps the page address after the colon; keep it on one line.
+- **Logo lookup matches generic names**: "Coast Channel 3" got a real station's "3" logo by name
+  (`LogoService`, ADR-027). Skip name lookups for names that are only a word and a number.
 
 - "Open in guide" from Search: Search's live results have no Channel options, so the Guide opens only
   from Live TV's (M6 Q7). Give live results the same options (Watch, Add, Open in guide) with MENU
@@ -376,6 +384,27 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 - Accessibility: optional spoken channel name on tune (TextToSpeech).
 
 ## Done
+
+- Switching between TV settings sections on the page: each switch rebuilt the whole page and left
+  the section blank until the TV answered, so it flickered. From one section to another the frame
+  now stays and the section paints from memory at once, then again with the TV's answer. Found on
+  the Kogan in M7c's check.
+- Typing the PIN on the page's sign-in and Set a PIN forms: each digit repaints the form, which
+  put the caret before the digits (1234 arrived as 4321) and, on a phone, dropped the keyboard
+  after the first digit, so Unlock stayed greyed. The form now keeps the keyboard and the caret
+  after the last digit. The on-screen keypad was not affected. Found on the Kogan in M7c's check.
+- M7c The setup page's TV settings in sections (#82, ADR-036): On the TV, Locks and remote,
+  Updates and backup, This page and Advanced, each at its own route with a one-line status from
+  the TV; a list beside the section on a laptop, tabs on a tablet, a list then one page per section
+  on a phone, laid out again from memory when the window crosses 820 or 1100 px. Mode, Categories,
+  Backup and the setup switch (now `#/settings/setup`) go back to their section. Page only, no API
+  change. Checked on the emulator; Safari, Firefox and the Kogan's page wait in #20.
+- M7b Handover boards left unbuilt (#61, ADR-036, ADR-038): provider numbers (F3) and empty
+  categories in the catalog's schema 4, with the cache refilled after the rebuild (#78); Live TV,
+  Films and Series say when a subscription is offline, has ended or has an empty category, with
+  Try again (#79); the channel list and Channel options over full screen from Live TV, the Guide
+  and Search (#80); YouTube channels in Full mode with their own player session (#81); the Trailer
+  on a film's details (#83).
 
 - M7 First run, typing on the TV, Settings (#10, ADR-033, ADR-036, ADR-037): the PIN is required,
   set at first run or on the page's Set a PIN, changed but never removed (#71); the setup page's

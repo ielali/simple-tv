@@ -116,6 +116,95 @@ class ProviderLoaderTest {
     }
 
     @Test
+    fun `a failure says whether the subscription ended - was refused - or did not answer`() = runTest {
+        accountBody = """{"user_info":{"auth":1,"status":"Expired","exp_date":"1000"}}"""
+        val expired = load(xtream()) as ProviderLoader.Result.Failed
+        assertEquals(RefreshFailure.ENDED, expired.kind)
+        assertEquals(1000L, expired.account?.expiresAt)
+        assertEquals("Expired", expired.account?.status)
+
+        accountBody = """{"user_info":{"auth":1,"status":"Active","exp_date":"1000"}}"""
+        assertEquals(RefreshFailure.ENDED, (load(xtream()) as ProviderLoader.Result.Failed).kind)
+        for (word in listOf("Banned", "disabled")) {
+            accountBody = """{"user_info":{"auth":1,"status":"$word"}}"""
+            val r = load(xtream()) as ProviderLoader.Result.Failed
+            assertEquals(RefreshFailure.ENDED, r.kind, word)
+            assertEquals(null, r.account?.expiresAt)
+        }
+        accountBody = """{"user_info":{"auth":0}}"""
+        assertEquals(RefreshFailure.REFUSED, (load(xtream()) as ProviderLoader.Result.Failed).kind)
+        // A status the TV does not know is not taken for an end.
+        accountBody = """{"user_info":{"auth":1,"status":"Pending"}}"""
+        assertEquals(RefreshFailure.REFUSED, (load(xtream()) as ProviderLoader.Result.Failed).kind)
+
+        refuseUserAgent = null
+        val gone = ProviderLoader(panel).load(xtream().copy(url = "http://unreachable.test"))
+        assertEquals(RefreshFailure.UNREACHABLE, (gone as ProviderLoader.Result.Failed).kind)
+    }
+
+    @Test
+    fun `a panel that answers 401 or 403 refuses - other errors do not answer`() = runTest {
+        apiEnabled = false
+        playlistEnabled = false
+        refuseUserAgent = null
+        val missing = load(xtream()) as ProviderLoader.Result.Failed
+        assertEquals(RefreshFailure.UNREACHABLE, missing.kind)
+        assertEquals(null, missing.account)
+        // Every User-Agent turned away with 403: the panel answered, and said no.
+        apiEnabled = true
+        playlistEnabled = true
+        val refusing = ProviderLoader { _, _ -> HttpResult(403, "no") }
+        assertEquals(RefreshFailure.REFUSED, (refusing.load(xtream()) as ProviderLoader.Result.Failed).kind)
+    }
+
+    @Test
+    fun `the provider's word that the account ended wins over a refusal or another status`() = runTest {
+        for (body in listOf(
+            """{"user_info":{"auth":0,"status":"Expired"}}""",
+            """{"user_info":{"auth":0,"status":"Active","exp_date":"1000"}}""",
+            """{"user_info":{"auth":1,"status":"Pending","exp_date":"1000"}}""",
+            """{"user_info":{"auth":0,"status":"Banned"}}""",
+        )) {
+            accountBody = body
+            assertEquals(RefreshFailure.ENDED, (load(xtream()) as ProviderLoader.Result.Failed).kind, body)
+        }
+        assertEquals(RefreshFailure.ENDED, ProviderLoader.failureOf(XtreamApi.Account(false, "Disabled", null, null, null, emptyList())))
+        assertEquals(RefreshFailure.REFUSED, ProviderLoader.failureOf(XtreamApi.Account(false, null, 9_999_999_999L, null, null, emptyList()), 1_000))
+    }
+
+    @Test
+    fun `the account read is kept when the channels and the playlist then fail`() = runTest {
+        // Renewed with no end date: the account answers, but neither channel list comes.
+        val loader = ProviderLoader { url, _ ->
+            when {
+                url.contains("action=") -> HttpResult(500, "busy")
+                url.contains("player_api.php") -> HttpResult(200, """{"user_info":{"auth":1,"status":"Active"}}""")
+                else -> HttpResult(404, "no")
+            }
+        }
+        val r = loader.load(xtream()) as ProviderLoader.Result.Failed
+        assertEquals(RefreshFailure.UNREACHABLE, r.kind)
+        assertEquals("Active", r.account?.status)
+        assertEquals(null, r.account?.expiresAt)
+        val c = loader.loadCatalog(xtream(), hasSaved = true) as ProviderLoader.CatalogResult.Failed
+        assertEquals("Active", c.account?.status)
+    }
+
+    @Test
+    fun `an account turned away with 401 and then a missing playlist is refused`() = runTest {
+        val loader = ProviderLoader { url, _ -> if (url.contains("player_api.php")) HttpResult(401, "no") else HttpResult(404, "no") }
+        assertEquals(RefreshFailure.REFUSED, (loader.load(xtream()) as ProviderLoader.Result.Failed).kind)
+    }
+
+    @Test
+    fun `the catalog's failure carries the kind and the account`() = runTest {
+        accountBody = """{"user_info":{"auth":1,"status":"Expired","exp_date":"1000"}}"""
+        val r = ProviderLoader(panel).loadCatalog(xtream(), hasSaved = true) as ProviderLoader.CatalogResult.Failed
+        assertEquals(RefreshFailure.ENDED, r.kind)
+        assertEquals(1000L, r.account?.expiresAt)
+    }
+
+    @Test
     fun `falls back to the playlist when the api is disabled`() = runTest {
         apiEnabled = false
         val r = load(xtream()) as ProviderLoader.Result.Loaded
@@ -289,4 +378,31 @@ class ProviderLoaderTest {
         val r = load(xtream()) as ProviderLoader.Result.Loaded
         assertEquals(listOf("Category 5", "Category 7", null), r.channels.map { it.group })
     }
+
+    @Test
+    fun `a catalog keeps provider numbers and the live categories that hold no channels`() = runTest {
+        liveCategories = 200 to """[{"category_id":"5","category_name":"UK | News"},{"category_id":"9","category_name":"Kids"},{"category_id":7,"category_name":"UK | Sport"},{"category_id":"11","category_name":"Empty Two"}]"""
+        val r = ProviderLoader(panel).loadCatalog(xtream(), hasSaved = false) as ProviderLoader.CatalogResult.Loaded
+        assertEquals(mapOf("News 24" to 1, "Sport 1" to 2, "Mystery" to 3), r.catalog.of(CatalogType.LIVE).associate { it.name to it.num })
+        assertEquals(listOf("Kids", "Empty Two"), r.catalog.emptyGroups)
+        assertEquals(listOf("UK | News", "Kids", "UK | Sport", "Empty Two"), r.catalog.groupOrder)
+    }
+
+    @Test
+    fun `a playlist catalog has no empty categories`() = runTest {
+        apiEnabled = false
+        val r = ProviderLoader(panel).loadCatalog(xtream(), hasSaved = false) as ProviderLoader.CatalogResult.Loaded
+        assertEquals(emptyList<String>(), r.catalog.emptyGroups)
+    }
+
+    @Test
+    fun `a film or series list that fails is reported as missing`() = runTest {
+        vodStreams = 503 to "busy"
+        val r = ProviderLoader(panel).loadCatalog(xtream(), hasSaved = false) as ProviderLoader.CatalogResult.Loaded
+        assertEquals(setOf(CatalogType.FILM), r.missing)
+        vodStreams = null
+        val ok = ProviderLoader(panel).loadCatalog(xtream(), hasSaved = false) as ProviderLoader.CatalogResult.Loaded
+        assertEquals(emptySet<CatalogType>(), ok.missing)
+    }
 }
+

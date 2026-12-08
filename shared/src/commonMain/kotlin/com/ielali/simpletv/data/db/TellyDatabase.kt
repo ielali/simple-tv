@@ -13,8 +13,9 @@ import kotlinx.coroutines.IO
  * a new schema version rebuilds it rather than migrating, and it is never in the backup.
  */
 @Database(
-    entities = [CatalogInfoRow::class, CatalogItemRow::class, ItemSourceRow::class, EpisodeRow::class, GuideChannelRow::class, ProgrammeRow::class],
-    version = 3,
+    entities = [CatalogInfoRow::class, CatalogItemRow::class, ItemSourceRow::class, EmptyCategoryRow::class, EpisodeRow::class, GuideChannelRow::class, ProgrammeRow::class],
+    // 4 (M7b): provider numbers and empty live categories.
+    version = 4,
     exportSchema = true,
 )
 @ConstructedBy(TellyDatabaseConstructor::class)

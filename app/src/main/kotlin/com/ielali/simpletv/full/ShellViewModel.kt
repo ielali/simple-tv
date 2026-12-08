@@ -9,6 +9,7 @@ import com.ielali.simpletv.SimpleTvApp
 import com.ielali.simpletv.data.CatalogType
 import com.ielali.simpletv.data.Channel
 import com.ielali.simpletv.data.ModeRules
+import com.ielali.simpletv.data.RefreshJoin
 import com.ielali.simpletv.data.NowNext
 import com.ielali.simpletv.data.TvLanguage
 import com.ielali.simpletv.data.TvMode
@@ -29,6 +30,8 @@ import com.ielali.simpletv.tv.SearchController
 import com.ielali.simpletv.tv.SeriesController
 import com.ielali.simpletv.tv.SettingsController
 import com.ielali.simpletv.tv.ShellController
+import com.ielali.simpletv.tv.TrailerController
+import com.ielali.simpletv.tv.StatusWatch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,8 +57,13 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         revealed = { tv.reveal.shown.value },
         places = { tv.watch.current() },
         adultLocked = { provider, type, id -> adultLocked() && tv.meta.cached(provider, type, id)?.adult == true },
+        refresh = ::refreshNow,
+        nextRefresh = { tv.catalog.nextRefresh() },
     )
     val live = LiveController(viewModelScope, catalog)
+
+    /** YouTube channels full screen (M7b slice 4): their own player, apart from Simple mode's channel. */
+    val youtube = FullYouTubeSession(viewModelScope, live.player) { tv.ytProgress }
 
     /** The PIN pad that shows hidden categories for the session (F4); tries count with the page's. */
     val pad = PinPad(
@@ -93,6 +101,7 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         details = { provider, type, id -> tv.meta.cached(provider, type, id) },
         places = { tv.watch.current() },
         adultLocked = ::adultLocked,
+        refresh = ::refreshNow,
     )
     /** The subscription each tab was last put on: this TV's own memory, in no backup. */
     private val memory = app.getSharedPreferences("full", Context.MODE_PRIVATE)
@@ -122,7 +131,14 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
     }
     /** The Guide (M6): My channels across time, from the guide the banner reads. */
     val guide = GuideController(viewModelScope, live, catalog, GuideCatalog(tv.guide), System::currentTimeMillis)
-    val shell = ShellController(live, pad, tv.reveal, search, films, series, details, film, show, guide = guide, form = tv.tvForm, settings = settings)
+    /** A film's trailer full screen over its details (M7b slice 5): YouTube's player, never the film's. */
+    val trailer = TrailerController(viewModelScope)
+    /** The trailer's pages: built and let go on the main thread, their reports heard there too. */
+    val trailerPages = TrailerPages(
+        shown = trailer::pageShown, gone = trailer::pageGone,
+        report = { token, state -> viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main) { trailer.report(token, state) } },
+    )
+    val shell = ShellController(live, pad, tv.reveal, search, films, series, details, film, show, guide = guide, form = tv.tvForm, settings = settings, trailer = trailer)
 
     /**
      * First run (M7 slice 5), built only on a TV that has not been through it. It lives here, not in
@@ -275,6 +291,11 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
+            // A refresh has ended, well or not, here or on the page (M7b): Sources' cards, the offline
+            // bar and State-expired say what is so now, and so do Films and Series.
+            StatusWatch.follow(tv.catalogs.statuses, live, films, series)
+        }
+        viewModelScope.launch {
             // A catalog has come, or a subscription has gone: Films and Series read their rows again.
             // The subscription on screen clears first: a refresh may have moved a title it shows
             // into a hidden category (F4).
@@ -313,6 +334,10 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun playable(film: LibraryItem): Channel? = filmCatalog.playable(film)
 
     private fun refreshLibrary() { films.refresh(); series.refresh() }
+
+    /** Try again on the TV (M7b): a refresh of [providerId] now, or the one already running, to its end. */
+    private suspend fun refreshNow(providerId: String) =
+        RefreshJoin.refreshOrJoin(running = { tv.catalog.isRunning(providerId) }, refresh = { tv.catalog.refresh(providerId) })
 
     private fun placesChanged() {
         placesWaiting = false

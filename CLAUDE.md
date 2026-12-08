@@ -140,6 +140,14 @@ shared/                   Kotlin Multiplatform core for Android, iOS and tvOS (A
                           tv/LibraryController, LibraryReader (Films' and Series' rows),
                           tv/FilmDetailsController, FilmPlayerController, FilmReader (a film's
                           details and the film player, M5).
+                          M7b: tv/LiveViews (how a channel is labelled: provider number, playlist
+                          and YouTube flags), tv/StatusWatch (refresh results to the open screens:
+                          offline, ended, empty), data/StartupRefill and RefreshJoin (refilling the
+                          cache after a rebuild; Try again joining a running refresh),
+                          tv/MiniListController (the channel list over full screen), tv/FullPlayKey,
+                          tv/YouTubeWatch and youtube/YouTubeReports (Full mode's YouTube session:
+                          page reports, deadlines, the official-app hand-off) and
+                          tv/TrailerController (a film's trailer).
                           data/db/ is the cache database (ADR-038, Room with the bundled SQLite):
                           TellyDatabase and its tables (schema in shared/schemas/, rebuilt not
                           migrated), CatalogDao, CatalogStore (the page's and film channels' catalog
@@ -218,7 +226,10 @@ app/src/main/kotlin/com/ielali/simpletv/
                           SearchView (Search: field, key grid, filters, results),
                           Library (Films and Series: hero, rows of posters), LibraryCatalog (their
                           data, read off the main thread), FilmDetailsView and FilmPlayerView (a
-                          film's details and its full-screen player), FilmCatalog (their data)
+                          film's details and its full-screen player), FilmCatalog (their data),
+                          FullYouTube (YouTube's player in full screen, its own WebView), PlayerCover
+                          (anything over full screen removes that player), MiniListView, StateViews
+                          (Sources-offline, State-expired, State-empty), TrailerView
   config/TvFormRoutes.kt  The phone's half of typing on the TV: read and fill the open form with its token
   config/PageRoutes.kt    This setup page on or off (Full mode only, M7)
   full/TypingForm.kt      A form typed on the TV (Add subscription) and the phone's QR panel

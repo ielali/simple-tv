@@ -30,10 +30,17 @@ class LibraryCatalog(
     private val places: () -> WatchFile,
     /** Titles TMDB marks adult are not played now (Q8): their places are not shown. */
     private val adultLocked: () -> Boolean,
+    /** Try again on State-expired (M7b): refreshes a subscription, or waits for the refresh already running. */
+    private val refresh: suspend (providerId: String) -> Unit = {},
 ) : LibraryData {
 
     private suspend fun reader() =
-        LibraryReader(catalogs.store(), { providers.current().providers.map { it.id to it.name } }, choices, revealed, details, places, adultLocked)
+        LibraryReader(
+            catalogs.store(), { providers.current().providers.map { it.id to it.name } }, choices, revealed, details, places, adultLocked,
+            problems = { catalogs.status(it).problem() },
+        )
+
+    override suspend fun retry(source: LibrarySource) = refresh(source.id)
 
     override suspend fun sources(type: CatalogType): List<LibrarySource> = withContext(Dispatchers.IO) { reader().sources(type) }
 

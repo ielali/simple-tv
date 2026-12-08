@@ -7,17 +7,14 @@ import com.ielali.simpletv.data.CategoryChoices
 import com.ielali.simpletv.data.CategoryVisibility
 import com.ielali.simpletv.data.Channel
 import com.ielali.simpletv.data.ChannelList
-import com.ielali.simpletv.data.ChannelName
 import com.ielali.simpletv.data.MyChannelsEdit
 import com.ielali.simpletv.data.ProviderImport
 import com.ielali.simpletv.data.M3uParser
 import com.ielali.simpletv.data.ProviderRepository
 import com.ielali.simpletv.data.SourceType
-import com.ielali.simpletv.data.playsOnSimpleTv
 import com.ielali.simpletv.data.db.CategoryCount
 import com.ielali.simpletv.data.db.HiddenGroups
 import com.ielali.simpletv.tv.SearchData
-import com.ielali.simpletv.tv.SearchHit
 import com.ielali.simpletv.tv.SearchPage
 import com.ielali.simpletv.tv.CategoryKind
 import com.ielali.simpletv.tv.LiveCategory
@@ -25,6 +22,7 @@ import com.ielali.simpletv.tv.LiveChannel
 import com.ielali.simpletv.tv.LiveData
 import com.ielali.simpletv.tv.LivePage
 import com.ielali.simpletv.tv.LiveSource
+import com.ielali.simpletv.tv.LiveViews
 import com.ielali.simpletv.tv.SourceKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -52,6 +50,10 @@ class LiveCatalog(
     private val places: () -> com.ielali.simpletv.data.WatchFile = { com.ielali.simpletv.data.WatchFile() },
     /** A title TMDB marks adult while such titles are not played (Q8): its result shows no percent. */
     private val adultLocked: (provider: String, type: CatalogType, id: String) -> Boolean = { _, _, _ -> false },
+    /** Try again (M7b): refreshes a subscription, or waits for the refresh already running. */
+    private val refresh: suspend (providerId: String) -> Unit = {},
+    /** When the next daily update runs, epoch millis (State-empty). */
+    private val nextRefresh: () -> Long? = { null },
 ) : LiveData, SearchData {
 
     private fun visible(provider: String, cats: List<CategoryCount>) =
@@ -69,7 +71,7 @@ class LiveCatalog(
                 add(
                     LiveSource(
                         p.id, SourceKind.SUBSCRIPTION, p.name, cats.sumOf { it.count }, cats.size,
-                        offline = !catalogs.status(p.id).ok, hidden = anyHidden,
+                        problem = catalogs.status(p.id).problem(), hidden = anyHidden,
                     ),
                 )
             }
@@ -78,6 +80,12 @@ class LiveCatalog(
             if (yt > 0) add(LiveSource(YOUTUBE, SourceKind.YOUTUBE, "", yt))
         }
     }
+
+    override suspend fun retry(source: LiveSource) {
+        if (source.kind == SourceKind.SUBSCRIPTION) refresh(source.id)
+    }
+
+    override suspend fun nextUpdate(): Long? = nextRefresh()
 
     override suspend fun categories(source: LiveSource): List<LiveCategory> = withContext(Dispatchers.IO) {
         val channels = lineup()
@@ -104,36 +112,20 @@ class LiveCatalog(
                 // Search's live results, as full screen's up and down read them.
                 CategoryKind.SEARCH -> {
                     val page = find(filter, CatalogType.LIVE, offset, limit)
-                    LivePage(page.total, offset, page.items.map { LiveChannel(it.key, it.name, it.chips, logo = it.logo, providerId = it.providerId, itemId = it.itemId) })
+                    LivePage(page.total, offset, page.items.map(LiveViews::hit))
                 }
                 CategoryKind.GROUP -> {
                     // A hidden category is never read, even asked for by name (F4).
                     if (!revealed() && CategoryVisibility.hidden(choices(), source.id, CatalogType.LIVE, category.id)) return@withContext LivePage(0, offset, emptyList())
                     val (total, items) = catalogs.store().livePage(source.id, category.id, filter, offset, limit)
                     val inLineup = lineup().filter { it.providerId == source.id && it.sourceId != null }.associateBy { it.sourceId!! }
-                    LivePage(total, offset, items.map { item -> inLineup[item.id]?.let { mineView(it, numbered = false) } ?: itemView(source.id, item) })
+                    LivePage(total, offset, items.map { item -> inLineup[item.id]?.let { mineView(it, numbered = false, providerNumber = item.num) } ?: LiveViews.item(source.id, item) })
                 }
             }
         }
 
-    private fun mineView(ch: Channel, numbered: Boolean): LiveChannel {
-        val parts = ChannelName.split(ch.name)
-        return LiveChannel(
-            key = lineupKey(ch.id), name = parts.name, chips = parts.chips, number = ch.number.takeIf { numbered },
-            logo = ch.logoUrl?.takeIf { it.isNotBlank() } ?: logo(ch), lineupId = ch.id, providerId = ch.providerId,
-            itemId = ch.sourceId, youtube = ch.type == SourceType.YOUTUBE,
-            queue = ch.playlist != null && ch.playsOnSimpleTv, rawName = ch.name, epgId = ch.epgId,
-        )
-    }
-
-    private fun itemView(provider: String, item: CatalogItem): LiveChannel {
-        val parts = ChannelName.split(item.name)
-        return LiveChannel(
-            key = "item:$provider:${item.id}", name = parts.name, chips = parts.chips,
-            logo = item.logo?.takeIf { it.isNotBlank() }, providerId = provider, itemId = item.id,
-            rawName = item.name, epgId = item.epgId,
-        )
-    }
+    private fun mineView(ch: Channel, numbered: Boolean, providerNumber: Int? = null): LiveChannel =
+        LiveViews.lineup(ch, numbered, logo(ch), providerNumber)
 
     /**
      * Adds a subscription's channel as the page's "add to lineup" does (ProviderImport): the next free
@@ -240,19 +232,12 @@ class LiveCatalog(
         SearchPage(
             total,
             found.map { (provider, item) ->
-                val parts = ChannelName.split(item.name)
-                SearchHit(
-                    key = "item:$provider:${item.id}", type = item.type, name = parts.name, chips = parts.chips,
-                    year = item.year?.takeIf { it.isNotBlank() }, logo = item.logo?.takeIf { it.isNotBlank() },
-                    providerId = provider, itemId = item.id,
-                    // A film's details show these at once, as they do opened from its poster.
-                    minutes = item.minutes?.takeIf { it > 0 }, score = item.score,
-                    percent = com.ielali.simpletv.data.WatchProgress.percent(
-                        com.ielali.simpletv.data.WatchProgress.place(watched, provider, item.type, item.id),
-                    )?.takeUnless { adultLocked(provider, item.type, item.id) }
-                        // A series' place is one episode's: "% watched" is a film's alone.
-                        ?.takeIf { item.type == CatalogType.FILM },
-                )
+                val percent = com.ielali.simpletv.data.WatchProgress.percent(
+                    com.ielali.simpletv.data.WatchProgress.place(watched, provider, item.type, item.id),
+                )?.takeUnless { adultLocked(provider, item.type, item.id) }
+                    // A series' place is one episode's: "% watched" is a film's alone.
+                    ?.takeIf { item.type == CatalogType.FILM }
+                LiveViews.searchHit(provider, item, percent)
             },
         )
     }
@@ -260,6 +245,6 @@ class LiveCatalog(
     companion object {
         const val MINE = "mine"
         const val YOUTUBE = "youtube"
-        fun lineupKey(id: String) = "lineup:$id"
+        fun lineupKey(id: String) = LiveViews.lineupKey(id)
     }
 }

@@ -272,11 +272,12 @@ class FirstRunController(
         _state.update { it.copy(pick = PickState()) }
         loading = scope.launch {
             // The subscription whose channels came: the first with categories to pick from. Only the
-            // provider's groups: My channels and Search are not Run-pick's.
+            // provider's groups: My channels and Search are not Run-pick's, nor a category with no
+            // channels (M7b): there is nothing to pick there.
             var source: LiveSource? = null
             var cats = emptyList<LiveCategory>()
             for (src in safe { data.sources() }.orEmpty().filter { it.kind == SourceKind.SUBSCRIPTION }) {
-                val groups = safe { data.categories(src) }.orEmpty().filter { it.kind == CategoryKind.GROUP }
+                val groups = safe { data.categories(src) }.orEmpty().filter { it.kind == CategoryKind.GROUP && it.count > 0 }
                 if (groups.isNotEmpty()) { source = src; cats = groups; break }
             }
             val mine = safe { data.mine() }.orEmpty()

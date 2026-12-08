@@ -1,7 +1,9 @@
 package com.ielali.simpletv.tv
 
 import com.ielali.simpletv.data.CatalogItem
+import com.ielali.simpletv.data.CatalogStatus
 import com.ielali.simpletv.data.CatalogType
+import com.ielali.simpletv.data.RefreshFailure
 import com.ielali.simpletv.data.CategoryChoices
 import com.ielali.simpletv.data.CategoryVisibility
 import com.ielali.simpletv.data.Episode
@@ -14,6 +16,7 @@ import com.ielali.simpletv.data.TextClean
 import com.ielali.simpletv.data.XtreamApi
 import com.ielali.simpletv.data.Years
 import com.ielali.simpletv.data.db.CatalogStore
+import com.ielali.simpletv.youtube.YouTubeEmbed
 
 /**
  * A film's address and the headers to ask for it with. Built when Play is pressed and handed to the
@@ -48,7 +51,14 @@ class FilmReader(
     private val cached: (provider: String, type: CatalogType, id: String) -> FilmMeta? = { _, _, _ -> null },
     private val details: suspend (provider: String, type: CatalogType, id: String, early: suspend (FilmMeta) -> Unit) -> FilmMeta? =
         { _, _, _, _ -> null },
+    /**
+     * Each subscription's refresh status (M7b, plan Q8): nothing of one its provider has ended plays,
+     * opened from Films, Series, Continue watching or Search alike.
+     */
+    private val status: (provider: String) -> CatalogStatus,
 ) : FilmDetailsData {
+
+    private fun ended(provider: String): Boolean = status(provider).problem()?.kind == RefreshFailure.ENDED
 
     /** Whether the TV hides category [group] of [provider]'s [type] now (F4): never once the PIN has shown hidden ones. */
     private fun concealed(provider: String, type: CatalogType, group: String): Boolean =
@@ -90,7 +100,7 @@ class FilmReader(
     suspend fun source(film: LibraryItem): FilmSource? {
         if (film.episode != null) return episodeSource(film)
         if (film.type != CatalogType.FILM) return null
-        val from = provider(film.providerId) ?: return null
+        val from = provider(film.providerId)?.takeIf { !ended(it.id) } ?: return null
         // The same listing the details showed, now with its address.
         val item = store.playableListings(from.id, CatalogType.FILM, film.itemId).firstOrNull { !concealed(from.id, CatalogType.FILM, it.group.orEmpty()) } ?: return null
         if (adultLocked() && cached(from.id, CatalogType.FILM, item.id)?.adult == true) return null
@@ -110,7 +120,7 @@ class FilmReader(
      */
     private suspend fun episodeSource(ep: LibraryItem): FilmSource? {
         val tag = ep.episode ?: return null
-        val from = provider(ep.providerId) ?: return null
+        val from = provider(ep.providerId)?.takeIf { !ended(it.id) } ?: return null
         if (ep.type != CatalogType.SERIES || from.kind != ProviderKind.XTREAM) return null
         if (listing(ep) == null) return null
         if (adultLocked() && cached(from.id, CatalogType.SERIES, ep.itemId)?.adult == true) return null
@@ -132,5 +142,7 @@ class FilmReader(
         poster = item.logo?.takeIf { it.isNotBlank() } ?: meta?.poster?.takeIf { it.isNotBlank() },
         backdrop = meta?.backdrop?.takeIf { it.isNotBlank() },
         adult = meta?.adult == true,
+        // A YouTube video id only: anything else never becomes a Trailer button (A4).
+        trailer = meta?.trailer?.let { (YouTubeEmbed.parse(it) as? YouTubeEmbed.Target.Video)?.id },
     )
 }

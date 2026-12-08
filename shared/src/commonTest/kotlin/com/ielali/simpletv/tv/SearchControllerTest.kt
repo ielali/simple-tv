@@ -519,4 +519,13 @@ class SearchControllerTest {
         s.onKey(RemoteKey.RIGHT, false, repeat = true)
         assertEquals(1, s.state.value.key)
     }
+
+    @Test fun `a live result plays with the provider's number`() = runTest {
+        val numbered = SearchHit("item:p:n", CatalogType.LIVE, "Lantern News", providerId = "p", itemId = "n", providerNumber = 101)
+        val (s, _) = searched("lantern", Data(listOf(numbered)))
+        s.toResults()
+        val r = s.onKey(RemoteKey.OK, false)
+        assertEquals(101, assertNotNull(r.play).first.providerNumber)
+    }
 }
+

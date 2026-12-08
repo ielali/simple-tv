@@ -221,6 +221,7 @@ private fun GuideRowView(state: GuideState, index: Int, row: GuideRow?, timeline
     Row(Modifier.fillMaxSize().semantics { isTraversalGroup = true }, verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.width(ChannelColumn).padding(end = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             row?.channel?.number?.let { Pill(it.toString(), TellyColors.Gold, TellyColors.Ground, ltr = true, small = true) }
+            if (row?.channel?.number == null) ProviderNumber(row?.channel?.providerNumber)
             row?.channel?.let { LogoTile(it, 32.dp) }
             Text(
                 row?.channel?.name.orEmpty(), color = if (focusedRow) TellyColors.Text else Color(0xFFD9DFEB),

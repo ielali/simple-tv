@@ -120,8 +120,12 @@
     <string name="player_loading_plain">Usually a few seconds</string>
     <string name="player_no_signal">This channel isn\'t answering</string>
     <string name="player_no_signal_body">Still trying. Wait, or change channel.</string>
-    <string name="player_elsewhere">This channel plays in Simple mode for now</string>
-    <string name="player_elsewhere_body">YouTube channels come to Full mode later. Change channel, or press BACK.</string>
+    <string name="player_in_app">Playing in the YouTube app</string>
+    <string name="player_in_app_body">BACK in YouTube comes back here. OK opens it again.</string>
+    <string name="player_no_app">The YouTube app is not on this TV</string>
+    <string name="player_no_app_body">OK plays the channel here instead. Change channel, or press BACK.</string>
+    <string name="hint_open_again">Open again</string>
+    <string name="hint_play_here">Play here</string>
     <string name="hint_next_back">Next or back</string>
     <string name="queue_empty_body">The TV looks again every minute. Change channel, or press BACK.</string>
     <string name="hint_up_down">UP DOWN</string>
@@ -360,4 +364,35 @@
         <item quantity="other">%1$d picked</item>
     </plurals>
     <string name="run_failed">Telly could not save that setup is finished. Press OK to try again.</string>
+    <!-- M7b: boards Sources-offline, State-expired, State-empty -->
+    <string name="source_ended">Subscription ended</string>
+    <string name="source_refused">Sign-in refused</string>
+    <string name="source_last_update">Last update %1$s</string>
+    <string name="source_never_updated">Never updated</string>
+    <string name="offline_tag">Offline</string>
+    <string name="offline_unreachable">%1$s is not answering. Its channels stay in My channels, but they may not play until it is back.</string>
+    <string name="offline_refused">%1$s did not accept the username and password. Change them on the setup page.</string>
+    <string name="state_try_again">Try again</string>
+    <string name="state_trying">Trying…</string>
+    <string name="ended_tag">Ended</string>
+    <string name="ended_on">Your subscription ended on %1$s</string>
+    <string name="ended_title">Your subscription has ended</string>
+    <string name="ended_body">%1$s has stopped sending channels. Renew it with your provider, then try again. Channels from your other sources still play.</string>
+    <string name="ended_subscriptions">Subscriptions</string>
+    <string name="empty_title">%1$s has no channels right now</string>
+    <string name="empty_body">It may fill again after the next update at %1$s.</string>
+    <string name="empty_back">Back to categories</string>
+    <string name="hint_sources">Sources</string>
+    <string name="hint_categories">Categories</string>
+    <!-- M7b slice 3: the channel list over full screen (board Mini-list) and Options there. -->
+    <string name="option_channel_list">Channel list</string>
+    <string name="mini_list_search">Results for “%1$s”</string>
+    <string name="hint_left">LEFT</string>
+    <string name="hint_right">RIGHT</string>
+    <string name="film_trailer">Trailer</string>
+    <string name="trailer_refused">This trailer can\'t play here</string>
+    <string name="trailer_refused_body">YouTube does not let it play outside YouTube, or it is no longer there. You can still try it in the YouTube app.</string>
+    <string name="trailer_no_app_body">So the trailer cannot be shown on this TV. Press BACK to return to the film.</string>
+    <string name="trailer_watch_on_youtube">Watch on YouTube</string>
+    <string name="trailer_back">Film details</string>
 </resources>

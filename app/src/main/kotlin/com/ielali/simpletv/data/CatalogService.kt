@@ -30,6 +30,9 @@ class CatalogService(
 ) {
     private val running = ConcurrentHashMap.newKeySet<String>()
 
+    /** Film or series kinds whose list failed at a subscription's last refresh (StartupRefill). */
+    private val missing = ConcurrentHashMap<String, Set<CatalogType>>()
+
     /** Channels that failed to play last time (memory only; cleared when they play). */
     private val _failed = MutableStateFlow<Set<String>>(emptySet())
     val failedChannels: StateFlow<Set<String>> = _failed.asStateFlow()
@@ -57,7 +60,7 @@ class CatalogService(
                     // Live channels that loaded without their categories still repair My channels' addresses (S8).
                     if (result.live.isNotEmpty()) repairLineup(provider, Catalog(providerId, clock(), ProviderLoader.SOURCE_API, result.live))
                     repo.updateStatus(providerId) {
-                        it.record(RefreshRun(clock(), ok = false, message = result.message), null, null)
+                        it.record(RefreshRun(clock(), ok = false, message = result.message), null, result.account, failure = result.kind)
                     }
                 }
                 is ProviderLoader.CatalogResult.Loaded -> {
@@ -65,6 +68,7 @@ class CatalogService(
                     // Deleted while it downloaded: nothing is kept for it.
                     if (!repo.save(result.catalog) { providers.find(providerId) != null }) return null
                     repairLineup(provider, result.catalog)
+                    missing[providerId] = result.missing
                     val kept = result.catalog.keep.associateWith { repo.count(providerId, it) }
                     repo.updateStatus(providerId) {
                         it.record(RefreshRun(clock(), ok = true, added = diff.added, removed = diff.removed), result.catalog, result.account, kept)
@@ -143,12 +147,33 @@ class CatalogService(
     fun recentlyFailed(channelId: String, now: Long = System.currentTimeMillis()): Boolean =
         failedAt[channelId]?.let { now - it < 10 * 60_000L } == true
 
-    /** Checks every minute whether the daily refresh is due; the first check waits for the TV to settle. */
-    fun startScheduler() = scope.launch {
+    /**
+     * Downloads [providerId] again and answers the film or series kinds it still has no titles of
+     * because their list failed, or null when the refresh failed (StartupRefill).
+     */
+    private suspend fun refill(providerId: String): Set<CatalogType>? {
+        val status = refresh(providerId) ?: return null
+        if (!status.ok || !repo.isLoaded(providerId)) return null
+        return missing[providerId].orEmpty().filterTo(HashSet()) { repo.count(providerId, it) == 0 }
+    }
+
+    /**
+     * Checks every minute whether the daily refresh is due; the first check waits for the TV to settle.
+     * [afterRefill] reads the guide once catalogs a new database version dropped are back.
+     */
+    fun startScheduler(afterRefill: suspend () -> Unit = {}) = scope.launch {
         delay(90_000)
         // A new database version starts empty (ADR-038): catalogs it dropped come back now, not at the
-        // next daily refresh, so Live TV and Search are not empty for a day.
-        for (p in providers.current().providers) runCatching { ensureCatalog(p.id) }
+        // next daily refresh, so Live TV and Search are not empty for a day; then the guide, which
+        // a playlist's catalog may name; films or series that failed are tried again for a while.
+        launch {
+            StartupRefill(
+                providers = { providers.current().providers.map { it.id } },
+                loaded = { repo.isLoaded(it) },
+                refresh = ::refill,
+                guide = afterRefill,
+            ).run()
+        }
         while (true) {
             val now = clock()
             if (providers.current().providers.isNotEmpty() &&

@@ -17,6 +17,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -34,6 +35,7 @@ import com.ielali.simpletv.full.SearchView
 import com.ielali.simpletv.tv.ShellFocus
 import com.ielali.simpletv.config.NetworkAddress
 import com.ielali.simpletv.data.SourceType
+import com.ielali.simpletv.youtube.YouTubeEmbed
 import com.ielali.simpletv.data.playsOnSimpleTv
 import com.ielali.simpletv.tv.QueueEmpty
 import com.ielali.simpletv.full.Digits
@@ -42,6 +44,12 @@ import com.ielali.simpletv.full.FilmPlayerView
 import com.ielali.simpletv.full.SeriesTaps
 import com.ielali.simpletv.full.SeriesView
 import com.ielali.simpletv.full.FullPlayer
+import com.ielali.simpletv.full.FullYouTubeSession
+import com.ielali.simpletv.full.FullYouTubeView
+import com.ielali.simpletv.full.TrailerView
+import com.ielali.simpletv.full.PlayerCover
+import com.ielali.simpletv.tv.FullPlayKey
+import com.ielali.simpletv.data.YouTubePlayback
 import com.ielali.simpletv.full.FullShell
 import com.ielali.simpletv.full.Library
 import com.ielali.simpletv.full.LibraryTaps
@@ -100,6 +108,9 @@ class MainActivity : ComponentActivity() {
             filter = live::setFilter,
             typing = live::typeFilter,
             hero = { shellVm.shell.focusLive(); live.chooseHero(it) },
+            retry = { shellVm.shell.focusLive(); live.chooseRetry() },
+            ended = { shellVm.shell.focusLive(); live.chooseEnded(it) },
+            emptyBack = { shellVm.shell.focusLive(); live.chooseEmptyBack() },
         )
     }
 
@@ -213,7 +224,11 @@ class MainActivity : ComponentActivity() {
                 val player by shellVm.live.player.state.collectAsStateWithLifecycle()
                 val guideState by shellVm.guide.state.collectAsStateWithLifecycle()
                 val digits by shellVm.live.player.digits.collectAsStateWithLifecycle()
+                val miniList by shellVm.live.player.miniList.state.collectAsStateWithLifecycle()
                 val editState by shellVm.live.editor.state.collectAsStateWithLifecycle()
+                val ytChannel by shellVm.youtube.channel.collectAsStateWithLifecycle()
+                // YouTube's player plays only while Telly is on screen: away, it is let go and its sound stops.
+                val lifeState by lifecycle.currentStateAsState()
                 val padState by shellVm.pad.state.collectAsStateWithLifecycle()
                 val searchState by shellVm.search.state.collectAsStateWithLifecycle()
                 val filmsState by shellVm.films.state.collectAsStateWithLifecycle()
@@ -224,6 +239,7 @@ class MainActivity : ComponentActivity() {
                 val hiddenShown by app.reveal.shown.collectAsStateWithLifecycle()
                 val filmState by shellVm.film.state.collectAsStateWithLifecycle()
                 val detailsState by shellVm.details.state.collectAsStateWithLifecycle()
+                val trailerState by shellVm.trailer.state.collectAsStateWithLifecycle()
                 val showTitle by shellVm.show.details.collectAsStateWithLifecycle()
                 val showState by shellVm.show.state.collectAsStateWithLifecycle()
                 val formState by app.tvForm.state.collectAsStateWithLifecycle()
@@ -251,11 +267,40 @@ class MainActivity : ComponentActivity() {
                 val details = detailsState
                 val showOpen = showTitle
                 val episodes = showState
+                // Anything over full screen: YouTube's player, a channel's or a trailer's, stops rather
+                // than be covered (ADR-024, ADR-036), and is built again, with its own deadline, after.
+                val cover = PlayerCover(
+                    options = editState.options != null, reorder = editState.reorder != null, signInCode = code != null,
+                    pinPad = padState != null, modeDialog = shellState.modeDialog != null,
+                    form = formState?.let { it.kind != FormKind.FILTER } == true,
+                )
                 // A film playing covers its details, which cover the tab they were opened from.
+                val trailer = trailerState
                 if (film != null) {
                     FilmPlayerView(film, stalled = playback == PlaybackState.REBUFFERING, tapTrack = shellVm.film::tapTrack, video = { WindowVideo(vm.engine.player, subtitles = true) })
+                } else if (trailer != null) {
+                    // A film's trailer over its details (M7b slice 5): YouTube's player, nothing over it.
+                    TrailerView(
+                        trailer, show = lifeState.isAtLeast(Lifecycle.State.STARTED) && !cover.covered,
+                        pages = shellVm.trailerPages, watch = shellVm.trailer::tapWatch,
+                    )
                 } else if (live != null) {
-                    FullPlayer(live, digits, nowNext = guideVersion.let { shellVm.nowNext(live.channel) }, video = { WindowVideo(vm.engine.player, subtitles = live.channel.queue) })
+                    FullPlayer(
+                        live, digits, nowNext = guideVersion.let { shellVm.nowNext(live.channel) },
+                        list = miniList, tapList = shellVm.live.player::tapList,
+                        youtube = { m ->
+                            val yt = ytChannel
+                            // A subscription's entry plays under its catalog key, one of My channels under its lineup id.
+                            val mine = yt != null && (yt.id == live.channel.lineupId || yt.id == live.channel.key)
+                            if (mine && lifeState.isAtLeast(Lifecycle.State.STARTED)) {
+                                FullYouTubeView(yt, live.attempt, shellVm.youtube, m)
+                            }
+                        },
+                        covered = cover.covered,
+                        video = { WindowVideo(vm.engine.player, subtitles = live.channel.queue) },
+                    )
+                    // Options over full screen (board Options, M7b), and Move's list from them.
+                    MineEditView(editState, choose = shellVm.live.editor::chooseAt)
                 } else if (details != null) {
                     FilmDetailsView(
                         details, back = if (shellState.tab == Tab.SEARCH) R.string.tab_search else R.string.tab_films,
@@ -368,6 +413,8 @@ class MainActivity : ComponentActivity() {
                 }
                 val ch = (play as? LivePlay)?.channel
                 shellVm.touchGuide(ch)
+                // Full screen's YouTube player is for full screen's YouTube channel only.
+                if (ch == null || !(play as LivePlay).full) shellVm.youtube.clear()
                 if (ch == null) {
                     shellVm.unplayable.value = null
                     vm.fullPlay(null)
@@ -382,11 +429,15 @@ class MainActivity : ComponentActivity() {
                         if ((play as LivePlay).full) vm.fullPlayQueue(playable) else vm.fullPlay(null)
                         return@startInFront
                     }
-                    if (playable == null || playable.type != SourceType.STREAM) {
-                        shellVm.live.player.cannotPlay(ch.key, elsewhere = playable != null)
-                    } else {
-                        shellVm.live.player.canPlay(ch.key)
+                    // A subscription's YouTube entry (lists carry no address): flagged from its address, so it
+                    // plays in YouTube's own player, and a playlist keeps its arrows (ADR-023).
+                    if (playable != null && playable.type == SourceType.YOUTUBE) {
+                        shellVm.live.player.youtube(ch.key, YouTubeEmbed.isPlaylist(playable.url))
                     }
+                    if (playable == null) shellVm.live.player.cannotPlay(ch.key) else shellVm.live.player.canPlay(ch.key)
+                    // A YouTube channel full screen plays in its own player (M7b slice 4); the engine stops.
+                    if (playable != null && playable.type == SourceType.YOUTUBE && (play as LivePlay).full) shellVm.youtube.show(playable)
+                    else shellVm.youtube.clear()
                     vm.fullPlay(playable, revealed)
                 }
             }
@@ -399,8 +450,23 @@ class MainActivity : ComponentActivity() {
             }
         }
         // A film or series channel full screen (Q9): its keys go to its queue, and what it plays comes back.
-        shellVm.live.player.queueKey = { vm.fullQueueAction(it) }
-        shellVm.live.player.position = { vm.engine.positionMs() }
+        // A YouTube playlist's go to its page (ADR-023).
+        shellVm.live.player.queueKey = { a ->
+            if (shellVm.live.player.state.value?.channel?.playlist == true) shellVm.youtube.move(a) else vm.fullQueueAction(a)
+        }
+        shellVm.live.player.position = {
+            if (shellVm.live.player.state.value?.channel?.playlist == true) shellVm.youtube.positionMs else vm.engine.positionMs()
+        }
+        // A trailer YouTube will not play here opens in the YouTube app, never a browser (ADR-031, A4).
+        shellVm.trailer.openApp = { id -> FullYouTubeSession.openInApp(this, YouTubeEmbed.Target.Video(id)) }
+        // YouTube channels go to the YouTube app when the household chose it (M7b slice 4), once per tune.
+        shellVm.live.player.youtubeApp = { app.settings.current().youtubePlayback == YouTubePlayback.YOUTUBE_APP }
+        lifecycleScope.launch {
+            combine(shellVm.live.player.handOff, shellVm.youtube.channel) { h, ch -> h to ch }.collect { (h, ch) ->
+                if (h == null || ch == null || (ch.id != h.channel.lineupId && ch.id != h.channel.key)) return@collect
+                shellVm.live.player.handedOff(h.token, FullYouTubeSession.openInApp(this@MainActivity, ch))
+            }
+        }
         lifecycleScope.launch {
             vm.fullQueueView.collect { q ->
                 if (q == null) return@collect
@@ -453,7 +519,7 @@ class MainActivity : ComponentActivity() {
     private sealed interface FullPlay { val key: String }
     /** [full]: full screen, where a film or series channel plays; Home's window shows its tile instead (Q9). */
     private class LivePlay(val channel: LiveChannel, val full: Boolean = false) : FullPlay {
-        override val key get() = (if (full && channel.queue) "queue:" else "") + channel.key
+        override val key get() = FullPlayKey.of(channel, full)
     }
     /** [session] tells the same film opened again from the one that was open. */
     private class FilmPlay(val film: LibraryItem, val session: Int, val startMs: Long) : FullPlay {
@@ -465,6 +531,7 @@ class MainActivity : ComponentActivity() {
         poster = { row, index -> shellVm.shell.touchLibrary(tab) { choose(row, index) } },
         source = { i -> shellVm.shell.touchLibrary(tab) { chooseSource(i) } },
         retry = { shellVm.shell.touchLibrary(tab) { retry() } },
+        ended = { button -> shellVm.shell.touchLibrary(tab) { chooseEnded(button) } },
     )
 
     /** Every remote key comes through here first so nothing in the view tree can steal focus. */

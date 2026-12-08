@@ -130,8 +130,12 @@
     <string name="player_loading_plain">عادةً بضع ثوانٍ</string>
     <string name="player_no_signal">هذه القناة لا تستجيب</string>
     <string name="player_no_signal_body">ما زلنا نحاول. انتظر أو غيّر القناة.</string>
-    <string name="player_elsewhere">تُعرض هذه القناة في الوضع البسيط حالياً</string>
-    <string name="player_elsewhere_body">تصل قنوات يوتيوب إلى الوضع الكامل لاحقاً. غيّر القناة أو اضغط رجوع.</string>
+    <string name="player_in_app">تُعرض في تطبيق يوتيوب</string>
+    <string name="player_in_app_body">زر الرجوع في يوتيوب يعيدك إلى هنا. موافق يفتحه مرة أخرى.</string>
+    <string name="player_no_app">تطبيق يوتيوب غير موجود على هذا التلفاز</string>
+    <string name="player_no_app_body">موافق يشغّل القناة هنا بدلاً منه. غيّر القناة أو اضغط رجوع.</string>
+    <string name="hint_open_again">افتح مرة أخرى</string>
+    <string name="hint_play_here">شغّل هنا</string>
     <string name="hint_next_back">التالي أو السابق</string>
     <string name="queue_empty_body">يبحث التلفاز مجدداً كل دقيقة. غيّر القناة أو اضغط رجوع.</string>
     <string name="hint_up_down">أعلى أسفل</string>
@@ -383,4 +387,35 @@
         <item quantity="other">اخترت %1$d قناة</item>
     </plurals>
     <string name="run_failed">تعذّر على Telly حفظ انتهاء الإعداد. اضغط OK للمحاولة مرة أخرى.</string>
+    <!-- M7b: boards Sources-offline, State-expired, State-empty -->
+    <string name="source_ended">انتهى الاشتراك</string>
+    <string name="source_refused">رُفض تسجيل الدخول</string>
+    <string name="source_last_update">آخر تحديث %1$s</string>
+    <string name="source_never_updated">لم يُحدَّث بعد</string>
+    <string name="offline_tag">غير متصل</string>
+    <string name="offline_unreachable">%1$s لا يستجيب. تبقى قنواته في قنواتي، لكنها قد لا تعمل حتى يعود.</string>
+    <string name="offline_refused">%1$s لم يقبل اسم المستخدم وكلمة المرور. غيّرهما من صفحة الإعداد.</string>
+    <string name="state_try_again">حاول مرة أخرى</string>
+    <string name="state_trying">جارٍ المحاولة…</string>
+    <string name="ended_tag">منتهٍ</string>
+    <string name="ended_on">انتهى اشتراكك في %1$s</string>
+    <string name="ended_title">انتهى اشتراكك</string>
+    <string name="ended_body">توقف %1$s عن إرسال القنوات. جدّده لدى مزوّدك ثم حاول مرة أخرى. ما زالت قنوات مصادرك الأخرى تعمل.</string>
+    <string name="ended_subscriptions">الاشتراكات</string>
+    <string name="empty_title">لا قنوات في %1$s الآن</string>
+    <string name="empty_body">قد تمتلئ بعد التحديث القادم الساعة %1$s.</string>
+    <string name="empty_back">العودة إلى الفئات</string>
+    <string name="hint_sources">المصادر</string>
+    <string name="hint_categories">الفئات</string>
+    <!-- M7b slice 3: the channel list over full screen (board Mini-list) and Options there. -->
+    <string name="option_channel_list">قائمة القنوات</string>
+    <string name="mini_list_search">نتائج «%1$s»</string>
+    <string name="hint_left">يسار</string>
+    <string name="hint_right">يمين</string>
+    <string name="film_trailer">الإعلان</string>
+    <string name="trailer_refused">لا يمكن تشغيل هذا الإعلان هنا</string>
+    <string name="trailer_refused_body">لا يسمح يوتيوب بتشغيله خارج يوتيوب، أو لم يعد موجودًا. ما زال بإمكانك تجربته في تطبيق يوتيوب.</string>
+    <string name="trailer_no_app_body">لذلك لا يمكن عرض الإعلان على هذا التلفاز. اضغط رجوع للعودة إلى الفيلم.</string>
+    <string name="trailer_watch_on_youtube">شاهد على يوتيوب</string>
+    <string name="trailer_back">تفاصيل الفيلم</string>
 </resources>

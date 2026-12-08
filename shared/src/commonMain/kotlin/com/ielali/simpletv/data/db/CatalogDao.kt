@@ -25,6 +25,12 @@ abstract class CatalogDao {
     @Transaction
     open suspend fun replace(catalog: Catalog) {
         val provider = catalog.providerId
+        if (CatalogType.LIVE !in catalog.keep) {
+            deleteEmptyCategories(provider)
+            // A name that has live channels after all is a category like the others.
+            val used = catalog.items.mapNotNullTo(HashSet()) { item -> item.group.takeIf { item.type == CatalogType.LIVE } }
+            insertEmptyCategories(CatalogRows.emptyCategories(provider, catalog.emptyGroups.filter { it !in used }, catalog.groupOrder))
+        }
         if (catalog.keep.isEmpty()) {
             deleteItems(provider)
             deleteSources(provider)
@@ -45,6 +51,7 @@ abstract class CatalogDao {
         deleteItems(provider)
         deleteSources(provider)
         deleteEpisodes(provider)
+        deleteEmptyCategories(provider)
         deleteInfo(provider)
     }
 
@@ -70,6 +77,10 @@ abstract class CatalogDao {
            WHERE provider = :provider AND type = :type GROUP BY IFNULL(grp, '') ORDER BY `first`""",
     )
     abstract suspend fun categories(provider: String, type: CatalogType): List<CategoryCount>
+
+    /** Categories of [type] the provider lists with nothing in them, in its order. */
+    @Query("SELECT * FROM empty_category WHERE provider = :provider AND type = :type ORDER BY position")
+    abstract suspend fun emptyCategories(provider: String, type: CatalogType): List<EmptyCategoryRow>
 
     /**
      * Items in the provider's order. [group] null is every category and "" is "No category";
@@ -205,6 +216,12 @@ abstract class CatalogDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     protected abstract suspend fun putInfo(row: CatalogInfoRow)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    protected abstract suspend fun insertEmptyCategories(rows: List<EmptyCategoryRow>)
+
+    @Query("DELETE FROM empty_category WHERE provider = :provider")
+    protected abstract suspend fun deleteEmptyCategories(provider: String)
 
     @Query("DELETE FROM catalog_info WHERE provider = :provider")
     protected abstract suspend fun deleteInfo(provider: String)

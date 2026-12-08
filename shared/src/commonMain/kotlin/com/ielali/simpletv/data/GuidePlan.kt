@@ -4,6 +4,17 @@ package com.ielali.simpletv.data
 object GuidePlan {
     const val HOUR = 3_600_000L
 
+    /** How a guide source's last read went, as its status keeps it. */
+    data class GuideRead(val ok: Boolean, val fetchedAt: Long, val channels: Int)
+
+    /**
+     * Whether a guide source is read again: when forced, never read, failed last time, read 12 hours ago
+     * or more, or when the database lost what it read ([stored] channels left of the [GuideRead.channels]
+     * it had): a new database version starts empty (ADR-038) while the status file stays.
+     */
+    fun guideDue(last: GuideRead?, stored: Int, now: Long, force: Boolean): Boolean =
+        force || last == null || !last.ok || now - last.fetchedAt >= 12 * HOUR || (last.channels > 0 && stored == 0)
+
     /** Programmes kept: from an hour ago (what is on now started then) to a day ahead. */
     fun window(now: Long): Pair<Long, Long> = (now - HOUR) to (now + 24 * HOUR)
 
