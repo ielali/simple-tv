@@ -1505,6 +1505,42 @@ Decided in M7 (#10):
   lock the page's PIN changes take; tries count against the page's lock.
 - **"What is playing" on the page** (Q9): not in M7; a backlog item.
 
+Decided in M7b (#61):
+- **Provider numbers** (F3): Xtream's `num` and an M3U file's `tvg-chno` (whole numbers only) are
+  kept in the catalog (schema 4) and shown in muted text on Categories rows, Search's live results,
+  Guide rows, Home's hero and the full-screen banner; gold stays for My channels. A channel in My
+  channels shows its own number there. Number keys tune My channels only.
+- **Schema 4** also keeps a category the provider lists with no channels, in the provider's order.
+  No extra refresh: the start-up refill (90 s after start) brings the catalogs back, then reads the
+  guide; a film or series list that fails then with none saved is tried again every 10 minutes,
+  3 times, so a Simple-mode film channel does not wait for the daily refresh (S8).
+- **Why a refresh failed** (Q3): *ended* only on the provider's word (Expired, Banned, Disabled)
+  or a past expiry date, which wins over `auth: 0`; it holds through outages until a refresh shows
+  the account in use. *Refused* (wrong password) and *unreachable* both show the Sources-offline
+  bar with their own sentence and Try again; refused points to the setup page, since the TV cannot
+  edit a subscription. A lone subscription shows the bar on its Categories screen.
+- **State-expired** sits behind Browse categories (Home and My channels still play) and on the
+  subscription's chip in Films and Series; films and episodes of an ended subscription do not play,
+  from Search either. **State-empty** (Q4) is drawn in the channels column, only for a category with
+  no channels, and names the next scheduled update (default 04:00); there is no "off" setting.
+- **Over full screen** (Q1, Q2): the arrow toward the start side (LEFT in English, RIGHT in Arabic)
+  opens the channel list on live and single-video YouTube channels; film, series and YouTube
+  playlist channels keep their arrows and OK (ADR-019, ADR-023) and reach it through Options →
+  Channel list. OK keeps the banner. MENU or a long OK opens Channel options without Watch: Add or
+  Move, Open in guide (from Live TV only), Channel list, Remove. The same route serves full screen
+  opened from Live TV, the Guide and Search. A hidden or emptied category closes the list unnamed.
+- **YouTube in Full mode** (Q7): its own player session (the official IFrame player), not Simple
+  mode's, so Simple mode is untouched. Every page has a deadline, then No signal and retries (A2).
+  Anything over full screen (Options, Move, PIN pad, sign-in code, TV mode, a typed form) removes
+  the player rather than covering it; the banner and digits get their own rows. With the YouTube
+  app setting, each tune hands off once to one of the two official apps, never a browser; OK opens
+  it again, BACK does not; with no app installed, OK plays it in Telly. Home's window keeps the tile.
+  Playlist arrows are not mirrored in Arabic (RIGHT is next), as on the film player.
+- **Trailer** (M5 Q7): from TMDB or the provider's `youtube_trailer`, after Resume or Play. It plays
+  full screen in the same kind of session and writes no progress; refused or not ready within 20 s
+  shows Watch on YouTube (the official app only). While adult titles are not played, Trailer waits
+  for TMDB's answer, and a title that locks closes the trailer before any hand-off.
+
 Sizes are drawn, not yet seen on a TV:
 each screen is checked at 1080p on the Kogan. The Arabic strings are a draft.
 

@@ -65,6 +65,8 @@ class ShellController(
     private val form: TvForm? = null,
     /** Settings' lists and the setup page (M7 slice 4); without them Settings has only the TV mode and hidden categories. */
     val settings: SettingsController? = null,
+    /** A film's trailer full screen over its details (M7b slice 5); without it the details offer none. */
+    private val trailer: TrailerController? = null,
 ) {
     /** Settings' sections, top to bottom: focus lands on the first. */
     val settingsItems: List<SettingsItem> = buildList {
@@ -101,8 +103,13 @@ class ShellController(
         search?.opens = { openTitle(it.toTitle()) }
         // The film playing turned out to be one that is not played now (Q8), or may no longer be
         // shown (F4): it stops. So does an episode, for its series.
-        details?.locked = { film?.close() }
-        details?.gone = { film?.close() }
+        details?.locked = { film?.close(); trailer?.close() }
+        // Watch on YouTube hands the trailer off only while its title may be played (F4).
+        trailer?.mayHandOff = {
+            val d = details?.state?.value
+            d != null && d.film == trailer?.state?.value?.film && !d.locked && !d.unsure
+        }
+        details?.gone = { film?.close(); trailer?.close() }
         seriesDetails?.locked = { film?.close() }
         seriesDetails?.gone = { film?.close() }
         // An episode ended: the next one of its series plays after "Next" (plan Q5).
@@ -114,7 +121,8 @@ class ShellController(
      * So it is while a film just asked for is still being checked (F4), before its details show.
      */
     private val covered: Boolean
-        get() = details?.state?.value != null || details?.opening == true || film?.state?.value != null || seriesOpen
+        get() = details?.state?.value != null || details?.opening == true || film?.state?.value != null || seriesOpen ||
+            trailer?.state?.value != null
 
     /** A series' screen is open, or a series asked for is still being checked. */
     private val seriesOpen: Boolean get() = seriesDetails != null && (seriesDetails.state.value != null || seriesDetails.details.value != null || seriesDetails.opening)
@@ -132,7 +140,17 @@ class ShellController(
         return true
     }
 
-    private fun closeTitles() { film?.close(); details?.close(); seriesDetails?.close() }
+    private fun closeTitles() { trailer?.close(); film?.close(); details?.close(); seriesDetails?.close() }
+
+    /** What OK (or a touch) on a details button asked for: the film, or its trailer. */
+    private fun play(r: FilmDetailsResult) {
+        r.play?.let { playFilm(it, r.fromMs) }
+        val id = r.trailer ?: return
+        val of = r.trailerOf ?: return
+        if (trailer == null || trailer.state.value != null || film?.state?.value != null) return
+        live?.player?.cancelDigits()
+        trailer.open(of, id)
+    }
 
     private fun playFilm(title: LibraryItem, fromMs: Long) {
         if (film == null || film.state.value != null) return
@@ -150,10 +168,11 @@ class ShellController(
             closeTitles()
             return tune(key, s)
         }
-        // BACK over the film closes it: its details are still open underneath.
+        // BACK over the film or its trailer closes it: its details are still open underneath.
         if (film != null && film.state.value != null) return ShellResult(film.onKey(key, repeat).handled)
+        if (trailer != null && trailer.state.value != null) return ShellResult(trailer.onKey(key, repeat).handled)
         val r = (if (seriesOpen) seriesDetails?.onKey(key, repeat, rtl) else details?.onKey(key, repeat, rtl)) ?: return NOT_HANDLED
-        r.play?.let { playFilm(it, r.fromMs) }
+        play(r)
         return ShellResult(r.handled)
     }
 
@@ -484,8 +503,9 @@ class ShellController(
 
     /** A touch on a button in a film's details: 0 Resume (or Play), 1 Start over. */
     fun tapPlay(button: Int = 0) {
+        if (trailer?.state?.value != null) return
         val r = details?.tapButton(button) ?: return
-        r.play?.let { playFilm(it, r.fromMs) }
+        play(r)
     }
 
     /** A touch on a series' button (Resume, Play or Try again), or [episode] of the chosen season. */

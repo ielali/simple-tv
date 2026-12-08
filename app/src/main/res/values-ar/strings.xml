@@ -412,4 +412,10 @@
     <string name="mini_list_search">نتائج «%1$s»</string>
     <string name="hint_left">يسار</string>
     <string name="hint_right">يمين</string>
+    <string name="film_trailer">الإعلان</string>
+    <string name="trailer_refused">لا يمكن تشغيل هذا الإعلان هنا</string>
+    <string name="trailer_refused_body">لا يسمح يوتيوب بتشغيله خارج يوتيوب، أو لم يعد موجودًا. ما زال بإمكانك تجربته في تطبيق يوتيوب.</string>
+    <string name="trailer_no_app_body">لذلك لا يمكن عرض الإعلان على هذا التلفاز. اضغط رجوع للعودة إلى الفيلم.</string>
+    <string name="trailer_watch_on_youtube">شاهد على يوتيوب</string>
+    <string name="trailer_back">تفاصيل الفيلم</string>
 </resources>

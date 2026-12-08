@@ -46,6 +46,7 @@ import com.ielali.simpletv.full.SeriesView
 import com.ielali.simpletv.full.FullPlayer
 import com.ielali.simpletv.full.FullYouTubeSession
 import com.ielali.simpletv.full.FullYouTubeView
+import com.ielali.simpletv.full.TrailerView
 import com.ielali.simpletv.full.PlayerCover
 import com.ielali.simpletv.tv.FullPlayKey
 import com.ielali.simpletv.data.YouTubePlayback
@@ -238,6 +239,7 @@ class MainActivity : ComponentActivity() {
                 val hiddenShown by app.reveal.shown.collectAsStateWithLifecycle()
                 val filmState by shellVm.film.state.collectAsStateWithLifecycle()
                 val detailsState by shellVm.details.state.collectAsStateWithLifecycle()
+                val trailerState by shellVm.trailer.state.collectAsStateWithLifecycle()
                 val showTitle by shellVm.show.details.collectAsStateWithLifecycle()
                 val showState by shellVm.show.state.collectAsStateWithLifecycle()
                 val formState by app.tvForm.state.collectAsStateWithLifecycle()
@@ -265,9 +267,23 @@ class MainActivity : ComponentActivity() {
                 val details = detailsState
                 val showOpen = showTitle
                 val episodes = showState
+                // Anything over full screen: YouTube's player, a channel's or a trailer's, stops rather
+                // than be covered (ADR-024, ADR-036), and is built again, with its own deadline, after.
+                val cover = PlayerCover(
+                    options = editState.options != null, reorder = editState.reorder != null, signInCode = code != null,
+                    pinPad = padState != null, modeDialog = shellState.modeDialog != null,
+                    form = formState?.let { it.kind != FormKind.FILTER } == true,
+                )
                 // A film playing covers its details, which cover the tab they were opened from.
+                val trailer = trailerState
                 if (film != null) {
                     FilmPlayerView(film, stalled = playback == PlaybackState.REBUFFERING, tapTrack = shellVm.film::tapTrack, video = { WindowVideo(vm.engine.player, subtitles = true) })
+                } else if (trailer != null) {
+                    // A film's trailer over its details (M7b slice 5): YouTube's player, nothing over it.
+                    TrailerView(
+                        trailer, show = lifeState.isAtLeast(Lifecycle.State.STARTED) && !cover.covered,
+                        pages = shellVm.trailerPages, watch = shellVm.trailer::tapWatch,
+                    )
                 } else if (live != null) {
                     FullPlayer(
                         live, digits, nowNext = guideVersion.let { shellVm.nowNext(live.channel) },
@@ -280,12 +296,7 @@ class MainActivity : ComponentActivity() {
                                 FullYouTubeView(yt, live.attempt, shellVm.youtube, m)
                             }
                         },
-                        // Anything over full screen: YouTube's player stops rather than be covered (ADR-024, ADR-036).
-                        covered = PlayerCover(
-                            options = editState.options != null, reorder = editState.reorder != null, signInCode = code != null,
-                            pinPad = padState != null, modeDialog = shellState.modeDialog != null,
-                            form = formState?.let { it.kind != FormKind.FILTER } == true,
-                        ).covered,
+                        covered = cover.covered,
                         video = { WindowVideo(vm.engine.player, subtitles = live.channel.queue) },
                     )
                     // Options over full screen (board Options, M7b), and Move's list from them.
@@ -446,6 +457,8 @@ class MainActivity : ComponentActivity() {
         shellVm.live.player.position = {
             if (shellVm.live.player.state.value?.channel?.playlist == true) shellVm.youtube.positionMs else vm.engine.positionMs()
         }
+        // A trailer YouTube will not play here opens in the YouTube app, never a browser (ADR-031, A4).
+        shellVm.trailer.openApp = { id -> FullYouTubeSession.openInApp(this, YouTubeEmbed.Target.Video(id)) }
         // YouTube channels go to the YouTube app when the household chose it (M7b slice 4), once per tune.
         shellVm.live.player.youtubeApp = { app.settings.current().youtubePlayback == YouTubePlayback.YOUTUBE_APP }
         lifecycleScope.launch {

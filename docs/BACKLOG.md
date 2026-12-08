@@ -171,24 +171,7 @@ Screens follow the design handover in `docs/design/full-mode-handover` (ADR-036)
 lists each screen's board, landing focus and component. The milestone that builds a screen settles
 the handover's open questions for it (section 8) and records them in ADR-036.
 
-25. **M7b Handover boards left unbuilt (#61).** Designs in `design/` that no milestone builds,
-    some left for later by M3 to M5, gathered so they land before M8:
-    - Live TV's `Sources-offline`: the bar saying when the subscription last updated and a
-      **Try again** button that refreshes it from the remote. Today the card says "Cannot reach
-      server" and still opens its cached categories (#6, slice 4 review).
-    - `State-expired`: a subscription the provider has ended ("Your subscription ended on 12 March",
-      Try again, Subscriptions; other sources still play). Telly shows nothing for it today.
-    - `State-empty`: an empty category says when it may fill again ("after tonight's update at
-      21:00") and offers Back to categories; today it says only "No channels here".
-    - Full screen's `Mini-list` (left or OK over the video: the list it plays from) and `Options`
-      (MENU); the keys are kept for them (#6, slice 5). On a film or series channel Left, Right and
-      OK move within it (ADR-019, M5 Q9), so the Mini-list needs another key there.
-    - YouTube channels in Full mode's player: full screen shows "plays in Simple mode for now"
-      (#6, slice 5). With it, the **Trailer** button on a film's details (M5 Q7), which offers
-      Resume and Start over only until then.
-    - Provider numbering (F3, a product rule): keep Xtream's `num` (today used only to sort) and
-      show it on provider channels' rows and on the full-screen banner (#6, slice 5 review).
-26. **M8 Ready for Google Play (#11).** Trademark check on the name, store listing and screenshots, privacy
+25. **M8 Ready for Google Play (#11).** Trademark check on the name, store listing and screenshots, privacy
     policy (nothing leaves the house), content rating, the banner bitmap, target SDK as Play requires,
     a review of the `play` build for anything Play's policies reject, and a check on a second device
     (Chromecast with Google TV or Google TV Streamer) and the Android TV emulator. The design
@@ -205,6 +188,9 @@ the handover's open questions for it (section 8) and records them in ADR-036.
   categories (F4) and leaving Simple mode (S6) check the PIN outside `authLock`, so a check that
   read the old PIN just before the page changed it can still pass once. The PIN change on the TV
   already checks again under the lock; take the same lock for the other two.
+- **Settings → Subscriptions after a failed refresh** (found in M7b slice 2): the row says "updated
+  now" for a subscription that is offline or has ended, because it reads the last refresh, not the
+  last good one. Show the last good update and the problem, as Sources does.
 - **M7 polish, found on the emulator** (#20, 8 Dec 2026):
   - First run's language: choosing the TV's own language saves nothing
     (`FirstRunController.chooseLanguage`), so Settings shows "Same as the TV" and Telly follows a
@@ -390,6 +376,13 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 - Accessibility: optional spoken channel name on tune (TextToSpeech).
 
 ## Done
+
+- M7b Handover boards left unbuilt (#61, ADR-036, ADR-038): provider numbers (F3) and empty
+  categories in the catalog's schema 4, with the cache refilled after the rebuild (#78); Live TV,
+  Films and Series say when a subscription is offline, has ended or has an empty category, with
+  Try again (#79); the channel list and Channel options over full screen from Live TV, the Guide
+  and Search (#80); YouTube channels in Full mode with their own player session (#81); the Trailer
+  on a film's details (#83).
 
 - M7 First run, typing on the TV, Settings (#10, ADR-033, ADR-036, ADR-037): the PIN is required,
   set at first run or on the page's Set a PIN, changed but never removed (#71); the setup page's

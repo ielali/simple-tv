@@ -389,4 +389,10 @@
     <string name="mini_list_search">Results for “%1$s”</string>
     <string name="hint_left">LEFT</string>
     <string name="hint_right">RIGHT</string>
+    <string name="film_trailer">Trailer</string>
+    <string name="trailer_refused">This trailer can\'t play here</string>
+    <string name="trailer_refused_body">YouTube does not let it play outside YouTube, or it is no longer there. You can still try it in the YouTube app.</string>
+    <string name="trailer_no_app_body">So the trailer cannot be shown on this TV. Press BACK to return to the film.</string>
+    <string name="trailer_watch_on_youtube">Watch on YouTube</string>
+    <string name="trailer_back">Film details</string>
 </resources>

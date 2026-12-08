@@ -95,8 +95,11 @@ class FullYouTubeSession(
          * Opens [ch] in the official YouTube app, and only there (A4): never a browser. False when
          * neither YouTube app is on this TV ([YouTubeReports.launch]).
          */
-        fun openInApp(context: Context, ch: Channel): Boolean {
-            val target = YouTubeEmbed.parse(ch.url) ?: return false
+        fun openInApp(context: Context, ch: Channel): Boolean =
+            YouTubeEmbed.parse(ch.url)?.let { openInApp(context, it) } ?: false
+
+        /** Opens [target] in the official YouTube app only (A4), as for a channel: a film's trailer too. */
+        fun openInApp(context: Context, target: YouTubeEmbed.Target): Boolean {
             val uri = Uri.parse(YouTubeEmbed.watchUrl(target))
             val launch = YouTubeReports.launch { pkg ->
                 try {
@@ -129,13 +132,32 @@ fun FullYouTubeView(ch: Channel, attempt: Int, session: FullYouTubeSession, modi
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable
 private fun YouTubePage(ch: Channel, target: YouTubeEmbed.Target, session: FullYouTubeSession, modifier: Modifier) {
     val html = remember { YouTubeEmbed.watchHtml(target, session.start(ch)) }
-    var web by remember { mutableStateOf<WebView?>(null) }
     // Each page built has its own deadline for the picture, whatever full screen said before (A2).
     LaunchedEffect(Unit) { session.page(ch.id) }
+    YouTubeWebPage(
+        html, modifier,
+        commands = session.commands.takeIf { target is YouTubeEmbed.Target.Playlist },
+        report = { r -> session.report(ch.id, r) },
+    )
+}
+
+/**
+ * A page of YouTube's official player (YouTubeEmbed), for full screen's channel and a film's trailer.
+ * What it reports comes to [report] on the WebView's thread; [commands] are a playlist's moves. Gone
+ * from the screen, the page is destroyed and its sound stops.
+ */
+@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+@Composable
+internal fun YouTubeWebPage(
+    html: String,
+    modifier: Modifier,
+    commands: SharedFlow<String>? = null,
+    report: (YouTubeReports.Report) -> Unit,
+) {
+    var web by remember { mutableStateOf<WebView?>(null) }
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
@@ -153,23 +175,24 @@ private fun YouTubePage(ch: Channel, target: YouTubeEmbed.Target, session: FullY
                 webViewClient = WebViewClient()
                 keepScreenOn = true
                 // The page reports what plays; the bridge only receives, it exposes nothing.
-                addJavascriptInterface(Bridge(session, ch.id), "SimpleTv")
+                addJavascriptInterface(Bridge(report), "SimpleTv")
                 loadDataWithBaseURL(YouTubeEmbed.ORIGIN, html, "text/html", "utf-8", null)
                 web = this
             }
         },
         onRelease = { it.stopLoading(); it.loadUrl("about:blank"); it.destroy() },
     )
-    if (target is YouTubeEmbed.Target.Playlist) {
+    if (commands != null) {
         LaunchedEffect(web) {
             val w = web ?: return@LaunchedEffect
-            session.commands.collect { c -> w.evaluateJavascript("stvCmd('$c')", null) }
+            commands.collect { c -> w.evaluateJavascript("stvCmd('$c')", null) }
         }
     }
 }
 
-private class Bridge(private val session: FullYouTubeSession, private val channelId: String) {
+private class Bridge(private val sink: (YouTubeReports.Report) -> Unit) {
     @android.webkit.JavascriptInterface
-    fun report(index: Int, videoId: String?, title: String?, seconds: Int, state: Int) =
-        session.report(channelId, YouTubeReports.Report.of(index, videoId, title, seconds, state))
+    fun report(index: Int, videoId: String?, title: String?, seconds: Int, state: Int) {
+        sink(YouTubeReports.Report.of(index, videoId, title, seconds, state))
+    }
 }

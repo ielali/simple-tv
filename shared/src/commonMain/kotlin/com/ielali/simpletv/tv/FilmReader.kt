@@ -16,6 +16,7 @@ import com.ielali.simpletv.data.TextClean
 import com.ielali.simpletv.data.XtreamApi
 import com.ielali.simpletv.data.Years
 import com.ielali.simpletv.data.db.CatalogStore
+import com.ielali.simpletv.youtube.YouTubeEmbed
 
 /**
  * A film's address and the headers to ask for it with. Built when Play is pressed and handed to the
@@ -141,5 +142,7 @@ class FilmReader(
         poster = item.logo?.takeIf { it.isNotBlank() } ?: meta?.poster?.takeIf { it.isNotBlank() },
         backdrop = meta?.backdrop?.takeIf { it.isNotBlank() },
         adult = meta?.adult == true,
+        // A YouTube video id only: anything else never becomes a Trailer button (A4).
+        trailer = meta?.trailer?.let { (YouTubeEmbed.parse(it) as? YouTubeEmbed.Target.Video)?.id },
     )
 }
