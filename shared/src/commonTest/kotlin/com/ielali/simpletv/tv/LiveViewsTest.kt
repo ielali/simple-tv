@@ -80,4 +80,26 @@ class SearchHitsTest {
         assertFalse(LiveViews.lineup(video, numbered = true, logo = null).playlist)
         assertFalse(LiveViews.lineup(list.copy(type = SourceType.STREAM, url = "http://h/9.ts"), numbered = true, logo = null).playlist)
     }
+
+    @Test
+    fun `a subscription's YouTube playlist is marked as one in its lists and in Search`() {
+        val item = CatalogItem("7", "Songs", CatalogType.LIVE, url = "https://www.youtube.com/playlist?list=PL0123456789abcdef")
+        assertTrue(LiveViews.item("p", item).playlist)
+        assertTrue(LiveViews.hit(LiveViews.searchHit("p", item, null)).playlist)
+        val stream = item.copy(url = "http://h/7.ts")
+        assertFalse(LiveViews.item("p", stream).playlist)
+        assertFalse(LiveViews.hit(LiveViews.searchHit("p", stream, null)).playlist)
+    }
+
+    @Test
+    fun `a subscription's YouTube entry is a YouTube channel in its lists and in Search`() {
+        val video = CatalogItem("8", "Talks", CatalogType.LIVE, url = "https://www.youtube.com/watch?v=abcdefghijk")
+        assertTrue(LiveViews.item("p", video).youtube)
+        assertTrue(LiveViews.hit(LiveViews.searchHit("p", video, null)).youtube)
+        val stream = video.copy(url = "http://h/8.ts")
+        assertFalse(LiveViews.item("p", stream).youtube)
+        assertFalse(LiveViews.hit(LiveViews.searchHit("p", stream, null)).youtube)
+        // A list read without addresses says nothing yet: full screen learns it from the address.
+        assertFalse(LiveViews.item("p", video.copy(url = null)).youtube)
+    }
 }

@@ -35,6 +35,7 @@ import com.ielali.simpletv.full.SearchView
 import com.ielali.simpletv.tv.ShellFocus
 import com.ielali.simpletv.config.NetworkAddress
 import com.ielali.simpletv.data.SourceType
+import com.ielali.simpletv.youtube.YouTubeEmbed
 import com.ielali.simpletv.data.playsOnSimpleTv
 import com.ielali.simpletv.tv.QueueEmpty
 import com.ielali.simpletv.full.Digits
@@ -47,6 +48,7 @@ import com.ielali.simpletv.full.FullYouTubeSession
 import com.ielali.simpletv.full.FullYouTubeView
 import com.ielali.simpletv.full.TrailerView
 import com.ielali.simpletv.youtube.YouTubeEmbed
+import com.ielali.simpletv.full.PlayerCover
 import com.ielali.simpletv.tv.FullPlayKey
 import com.ielali.simpletv.data.YouTubePlayback
 import com.ielali.simpletv.full.FullShell
@@ -283,12 +285,18 @@ class MainActivity : ComponentActivity() {
                         list = miniList, tapList = shellVm.live.player::tapList,
                         youtube = { m ->
                             val yt = ytChannel
-                            if (yt != null && yt.id == live.channel.lineupId && lifeState.isAtLeast(Lifecycle.State.STARTED)) {
+                            // A subscription's entry plays under its catalog key, one of My channels under its lineup id.
+                            val mine = yt != null && (yt.id == live.channel.lineupId || yt.id == live.channel.key)
+                            if (mine && lifeState.isAtLeast(Lifecycle.State.STARTED)) {
                                 FullYouTubeView(yt, live.attempt, shellVm.youtube, m)
                             }
                         },
-                        // Options over a YouTube channel: its player stops rather than be covered (ADR-024).
-                        covered = editState.options != null || editState.reorder != null,
+                        // Anything over full screen: YouTube's player stops rather than be covered (ADR-024, ADR-036).
+                        covered = PlayerCover(
+                            options = editState.options != null, reorder = editState.reorder != null, signInCode = code != null,
+                            pinPad = padState != null, modeDialog = shellState.modeDialog != null,
+                            form = formState?.let { it.kind != FormKind.FILTER } == true,
+                        ).covered,
                         video = { WindowVideo(vm.engine.player, subtitles = live.channel.queue) },
                     )
                     // Options over full screen (board Options, M7b), and Move's list from them.
@@ -406,7 +414,7 @@ class MainActivity : ComponentActivity() {
                 val ch = (play as? LivePlay)?.channel
                 shellVm.touchGuide(ch)
                 // Full screen's YouTube player is for full screen's YouTube channel only.
-                if (ch == null || !ch.youtube || !(play as LivePlay).full) shellVm.youtube.channel.value = null
+                if (ch == null || !(play as LivePlay).full) shellVm.youtube.clear()
                 if (ch == null) {
                     shellVm.unplayable.value = null
                     vm.fullPlay(null)
@@ -421,12 +429,15 @@ class MainActivity : ComponentActivity() {
                         if ((play as LivePlay).full) vm.fullPlayQueue(playable) else vm.fullPlay(null)
                         return@startInFront
                     }
+                    // A subscription's YouTube entry (lists carry no address): flagged from its address, so it
+                    // plays in YouTube's own player, and a playlist keeps its arrows (ADR-023).
+                    if (playable != null && playable.type == SourceType.YOUTUBE) {
+                        shellVm.live.player.youtube(ch.key, YouTubeEmbed.isPlaylist(playable.url))
+                    }
                     if (playable == null) shellVm.live.player.cannotPlay(ch.key) else shellVm.live.player.canPlay(ch.key)
                     // A YouTube channel full screen plays in its own player (M7b slice 4); the engine stops.
-                    if (playable != null && playable.type == SourceType.YOUTUBE && (play as LivePlay).full) {
-                        if (shellVm.youtube.channel.value?.id != playable.id) shellVm.youtube.reset()
-                        shellVm.youtube.channel.value = playable
-                    }
+                    if (playable != null && playable.type == SourceType.YOUTUBE && (play as LivePlay).full) shellVm.youtube.show(playable)
+                    else shellVm.youtube.clear()
                     vm.fullPlay(playable, revealed)
                 }
             }
@@ -452,7 +463,7 @@ class MainActivity : ComponentActivity() {
         shellVm.live.player.youtubeApp = { app.settings.current().youtubePlayback == YouTubePlayback.YOUTUBE_APP }
         lifecycleScope.launch {
             combine(shellVm.live.player.handOff, shellVm.youtube.channel) { h, ch -> h to ch }.collect { (h, ch) ->
-                if (h == null || ch == null || h.channel.lineupId != ch.id) return@collect
+                if (h == null || ch == null || (ch.id != h.channel.lineupId && ch.id != h.channel.key)) return@collect
                 shellVm.live.player.handedOff(h.token, FullYouTubeSession.openInApp(this@MainActivity, ch))
             }
         }

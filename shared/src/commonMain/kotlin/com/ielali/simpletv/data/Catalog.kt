@@ -109,6 +109,11 @@ data class CatalogStatus(
     val history: List<RefreshRun> = emptyList(),
     /** Why the last refresh failed; null after a good one (and in statuses written before M7b). */
     val failure: RefreshFailure? = null,
+    /**
+     * The provider's last word on the account was that it has ended (M7b): kept through refreshes
+     * that do not reach it, or are refused, until an account in use is read again.
+     */
+    val endedByProvider: Boolean = false,
 ) {
     /**
      * [kept]: how many titles of each kind in [Catalog.keep] the TV now holds (else the last count stays).
@@ -135,12 +140,31 @@ data class CatalogStatus(
         } ?: counts,
         history = (listOf(run) + history).take(MAX_HISTORY),
         failure = if (run.ok) null else failure ?: RefreshFailure.UNREACHABLE,
+        endedByProvider = endedAfter(run, account, failure),
     )
 
-    /** The last refresh's failure as the TV shows it; null when it went well or was never tried. */
+    /**
+     * Only the account itself ends or lifts an end: an Expired, Banned or Disabled status or a passed
+     * date ends it; one in use lifts it; no account read, or one refused, leaves it as it was.
+     */
+    private fun endedAfter(run: RefreshRun, account: XtreamApi.Account?, failure: RefreshFailure?): Boolean {
+        val was = endedByProvider || this.failure == RefreshFailure.ENDED
+        if (!run.ok && failure == RefreshFailure.ENDED) return true
+        if (account == null) return was
+        return when (ProviderLoader.failureOf(account, run.at / 1000)) {
+            null -> false
+            RefreshFailure.ENDED -> true
+            else -> was
+        }
+    }
+
+    /**
+     * The last refresh's failure as the TV shows it; null when it went well or was never tried. A
+     * subscription its provider has ended stays ended through a refresh that did not reach it.
+     */
     fun problem(): SourceProblem? {
         if (ok || lastRefresh == 0L) return null
-        val kind = failure ?: RefreshFailure.UNREACHABLE
+        val kind = if (endedByProvider) RefreshFailure.ENDED else failure ?: RefreshFailure.UNREACHABLE
         val endedOn = expiresAt?.takeIf { kind == RefreshFailure.ENDED && it * 1000 <= lastRefresh }?.let { it * 1000 }
         return SourceProblem(kind, lastGood, endedOn)
     }

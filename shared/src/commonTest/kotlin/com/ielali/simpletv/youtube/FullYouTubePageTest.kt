@@ -63,4 +63,29 @@ class FullYouTubePageTest {
         val apps = YouTubeReports.APPS
         assertEquals(listOf("com.google.android.youtube.tv", "com.google.android.youtube"), apps)
     }
+
+    @Test fun `the player's error reaches the tv as stuck`() {
+        val page = YouTubeEmbed.watchHtml(Target.Video("dQw4w9WgXcQ"))
+        assertTrue("onError:function(e){report(${YouTubeReports.STUCK});}" in page, "a player that gives up must say so")
+    }
+
+    @Test fun `a single video reports when its player is ready`() {
+        val page = YouTubeEmbed.watchHtml(Target.Video("dQw4w9WgXcQ"))
+        assertTrue("onReady:function(e){report(${YouTubeReports.READY});e.target.playVideo();}" in page)
+        assertEquals(PlaybackState.TUNING, YouTubeReports.playback(YouTubeReports.READY), "ready is not yet a picture")
+    }
+
+    @Test fun `the page sets its referrer policy`() {
+        val page = YouTubeEmbed.watchHtml(Target.Video("dQw4w9WgXcQ"))
+        assertTrue("<meta name=\"referrer\" content=\"strict-origin-when-cross-origin\">" in page)
+    }
+
+    @Test fun `the youtube app is the only place a channel is handed to`() {
+        val asked = mutableListOf<String>()
+        val missing = YouTubeReports.launch { asked += it; false }
+        assertEquals(YouTubeReports.Launch.Missing, missing, "no app: say so, never a browser")
+        assertEquals(YouTubeReports.APPS, asked)
+        assertEquals(YouTubeReports.Launch.Opened("com.google.android.youtube"), YouTubeReports.launch { it == "com.google.android.youtube" })
+        assertEquals(YouTubeReports.Launch.Opened("com.google.android.youtube.tv"), YouTubeReports.launch { true })
+    }
 }

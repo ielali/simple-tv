@@ -90,9 +90,9 @@ class LibraryEndedTest {
         c.onKey(RemoteKey.OK, rtl = true); runCurrent()
         c.onKey(RemoteKey.OK, rtl = true); runCurrent()
         assertEquals(listOf("harbour"), data.retried)
-        assertTrue(c.state.value.retrying)
+        assertTrue(c.state.value.endedRetrying)
         data.gate!!.complete(Unit); runCurrent()
-        assertFalse(c.state.value.retrying)
+        assertFalse(c.state.value.endedRetrying)
         assertEquals(LibraryStatus.READY, c.state.value.status)
     }
 
@@ -104,5 +104,29 @@ class LibraryEndedTest {
         c.statusChanged(); runCurrent()
         assertEquals(LibraryStatus.ENDED, c.state.value.status)
         assertTrue(c.onKey(RemoteKey.BACK, rtl = false).toTabs)
+    }
+
+    // Review fix 6: Try again runs per subscription, not per tab.
+
+    @Test fun `Try again on one ended subscription leaves another's free`() = runTest {
+        val data = Data(linkedMapOf("harbour" to (3 to ended), "dune" to (2 to ended)))
+        data.gate = CompletableDeferred()
+        data.afterRetry = ended
+        val c = films(data)
+        assertEquals("harbour", c.state.value.ended?.id)
+        c.onKey(RemoteKey.OK, rtl = false); runCurrent()
+        assertTrue(c.state.value.endedRetrying)
+        // To dune's chip: its Try again is not running, and OK runs it.
+        c.onKey(RemoteKey.UP, rtl = false)
+        c.onKey(RemoteKey.RIGHT, rtl = false)
+        c.onKey(RemoteKey.OK, rtl = false); runCurrent()
+        assertEquals("dune", c.state.value.ended?.id)
+        assertFalse(c.state.value.endedRetrying)
+        c.onKey(RemoteKey.DOWN, rtl = false)
+        c.onKey(RemoteKey.OK, rtl = false); runCurrent()
+        assertEquals(listOf("harbour", "dune"), data.retried)
+        assertEquals(setOf("harbour", "dune"), c.state.value.retrying)
+        data.gate!!.complete(Unit); runCurrent()
+        assertTrue(c.state.value.retrying.isEmpty())
     }
 }

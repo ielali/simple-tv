@@ -5,7 +5,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -13,7 +12,9 @@ import kotlinx.coroutines.launch
  * [place]: that list (a category and its filter, My channels, the Guide's list or Search's live
  * results); [rows]: the [MiniListController.VISIBLE] rows from [first], null while one is read;
  * [focus]: the focused row's place in the whole list, [total] its length; [playing]: the channel
- * playing, by key.
+ * playing, by key; [checking]: the list is being checked against what may show (F4), so the view
+ * draws neither its title nor its rows until it is (a category hidden meanwhile closes it); keys
+ * still move the focus meanwhile, and OK, with no row read, does nothing.
  */
 data class MiniList(
     val place: Place,
@@ -22,6 +23,7 @@ data class MiniList(
     val focus: Int,
     val total: Int,
     val playing: String?,
+    val checking: Boolean = false,
 )
 
 /** What a key did to the list: [chosen] is the channel OK picked and its place in the list. */
@@ -32,7 +34,10 @@ data class MiniListResult(val handled: Boolean, val chosen: Pair<LiveChannel, Pl
  * the list, wrapping as full screen's up and down do; channel and page up/down move a screenful; OK
  * picks; BACK, or the arrow toward the end side, closes. Rows are read [PAGE] at a time around the
  * focus, from the same [LiveData] as Live TV, so a hidden category is never in them (F4). [reload]
- * drops every row and every page still on its way (hiding changed what may show).
+ * drops every row and every page still on its way (hiding changed what may show, or My channels
+ * changed), reads the list again and keeps the focus on the channel it was on. A subscription's
+ * category is checked before its list shows, on opening and on every reload: one hidden, or left
+ * with no channels, closes the list, so its name never stays up.
  */
 class MiniListController(
     private val scope: CoroutineScope,
@@ -55,8 +60,9 @@ class MiniListController(
         drop()
         val total = place.total.coerceAtLeast(1)
         val focus = place.index.coerceIn(0, total - 1)
-        _state.value = MiniList(place, emptyList(), LiveController.window(focus, 0, total, VISIBLE), focus, total, playing.key)
-        fill()
+        val group = place.category.kind == CategoryKind.GROUP
+        _state.value = MiniList(place, emptyList(), LiveController.window(focus, 0, total, VISIBLE), focus, total, playing.key, checking = group)
+        if (group) check(playing.key) else fill()
     }
 
     fun close() {
@@ -64,21 +70,27 @@ class MiniListController(
         _state.value = null
     }
 
-    /** What may show has changed (F4): every row and page on its way goes, and the rows are read again. */
+    /**
+     * What may show has changed (F4), or My channels have: every row and page on its way goes, and the
+     * list is checked and read again, its focus kept on the channel it was on.
+     */
     fun reload() {
-        if (_state.value == null) return
+        val l = _state.value ?: return
+        val focused = row(l.focus)?.key
         drop()
-        _state.update { it?.copy(rows = List(it.rows.size) { null }) }
-        fill()
+        _state.value = l.copy(rows = List(l.rows.size) { null }, checking = true)
+        check(focused)
     }
 
     /** A key while the list is open: it takes every key but a number, which the player tunes. */
     fun onKey(key: RemoteKey, repeat: Boolean, rtl: Boolean): MiniListResult {
         val l = _state.value ?: return MiniListResult(false)
         val endSide = if (rtl) RemoteKey.LEFT else RemoteKey.RIGHT
+        // Held, up and down speed up as in Categories (1, then 3, then 10 rows) and stop at the ends.
+        val n = step(key, repeat)
         when (key) {
-            RemoteKey.UP -> move(l, l.focus - 1, wrap = true)
-            RemoteKey.DOWN -> move(l, l.focus + 1, wrap = true)
+            RemoteKey.UP -> move(l, l.focus - n, wrap = !repeat)
+            RemoteKey.DOWN -> move(l, l.focus + n, wrap = !repeat)
             RemoteKey.CHANNEL_UP, RemoteKey.PAGE_UP -> move(l, l.focus - VISIBLE, wrap = false)
             RemoteKey.CHANNEL_DOWN, RemoteKey.PAGE_DOWN -> move(l, l.focus + VISIBLE, wrap = false)
             RemoteKey.OK -> if (!repeat) return choose(l, l.focus)
@@ -92,6 +104,20 @@ class MiniListController(
     fun tap(i: Int): MiniListResult {
         val l = _state.value ?: return MiniListResult(false)
         return choose(l, i)
+    }
+
+    private var repeats = 0
+    private var repeatKey: RemoteKey? = null
+
+    /** Holding an arrow moves 1, then 3, then 10 rows at a time, as Live TV's lists do. */
+    private fun step(key: RemoteKey, repeat: Boolean): Int {
+        if (!repeat || key != repeatKey) { repeatKey = key; repeats = 0; return 1 }
+        repeats++
+        return when {
+            repeats < LiveController.ACCEL_AFTER -> 1
+            repeats < LiveController.FAST_AFTER -> 3
+            else -> 10
+        }
     }
 
     private fun choose(l: MiniList, i: Int): MiniListResult {
@@ -112,24 +138,64 @@ class MiniListController(
     /** The rows on screen from what is read; the pages they need are asked for. */
     private fun fill() {
         val l = _state.value ?: return
+        if (l.checking) return
         val last = (l.first + VISIBLE - 1).coerceAtMost(l.total - 1)
         (l.first / PAGE..last / PAGE).forEach(::load)
         _state.value = l.copy(rows = (l.first..last).map(::row))
     }
 
-    private fun load(page: Int) {
-        if (page in pages || page in loading) return
+    /**
+     * Checks the list may show and reads it around its focus, then shows it on [focused] (by key) where
+     * it still is, else on the row now in its place. A subscription's category gone from its
+     * categories (hidden, F4), or a list now empty, closes it.
+     */
+    private fun check(focused: String?) {
         val l = _state.value ?: return
         val place = l.place
         val g = gen
-        // My channels unfiltered are at hand, as full screen's up and down read them.
+        jobs += scope.launch {
+            val allowed = place.category.kind != CategoryKind.GROUP ||
+                runCatching { data.categories(place.source).any { it.id == place.category.id && it.kind == CategoryKind.GROUP } }.getOrDefault(false)
+            if (g != gen) return@launch
+            if (!allowed) { close(); return@launch }
+            // The focused channel moves back when channels before it go: the page before is read too.
+            val at = l.focus / PAGE
+            val read = listOf(at - 1, at).filter { it >= 0 }.map { it to read(place, it) }
+            if (g != gen) return@launch
+            val total = read.lastOrNull()?.second?.total
+            if (read.any { it.second == null } || total == null || total <= 0) { close(); return@launch }
+            read.forEach { (page, r) -> pages[page] = r!!.items }
+            val found = focused?.let { k -> read.firstNotNullOfOrNull { (page, r) -> r!!.items.indexOfFirst { it.key == k }.takeIf { it >= 0 }?.plus(page * PAGE) } }
+            val now = _state.value ?: return@launch
+            // Moved while it was checked: the focus stays where the viewer took it.
+            val focus = (if (now.focus != l.focus) now.focus else found ?: l.focus).coerceIn(0, total - 1)
+            _state.value = now.copy(total = total, focus = focus, first = LiveController.window(focus, now.first, total, VISIBLE), checking = false)
+            fill()
+        }
+    }
+
+    /** One page of the list; My channels unfiltered are at hand, as full screen's up and down read them. */
+    private suspend fun read(place: Place, page: Int): LivePage? {
+        if (place.mine && place.filter.isEmpty()) {
+            val all = mine()
+            return LivePage(all.size, page * PAGE, all.drop(page * PAGE).take(PAGE))
+        }
+        return runCatching { data.channels(place.source, place.category, place.filter, page * PAGE, PAGE) }.getOrNull()
+    }
+
+    private fun load(page: Int) {
+        if (page in pages || page in loading) return
+        val l = _state.value ?: return
+        if (l.checking) return
+        val place = l.place
+        val g = gen
         if (place.mine && place.filter.isEmpty()) {
             pages[page] = mine().drop(page * PAGE).take(PAGE)
             return
         }
         loading += page
         jobs += scope.launch {
-            val read = runCatching { data.channels(place.source, place.category, place.filter, page * PAGE, PAGE) }.getOrNull()
+            val read = read(place, page)
             if (g != gen) return@launch
             loading -= page
             if (read == null) return@launch

@@ -36,6 +36,8 @@ class FullScreenOverlaysTest {
         }
         val subs = (1..120).map { LiveChannel("item:p:$it", "Orbit $it", providerId = "p", itemId = "$it", providerNumber = 100 + it) }
         val hidden = mutableSetOf<String>()
+        /** Categories the page has hidden (F4): gone from Categories, and their reads come back empty. */
+        val hiddenCats = mutableSetOf<String>()
         /** Set: the next read of the subscription's category waits for it. */
         var gate: CompletableDeferred<Unit>? = null
         var reads = 0
@@ -45,16 +47,25 @@ class FullScreenOverlaysTest {
         override suspend fun mine() = mine
         override suspend fun sources() = listOf(LiveSource("mine", SourceKind.MINE, "My channels", mine.size), source)
         override suspend fun categories(source: LiveSource) =
-            if (source.kind == SourceKind.MINE) listOf(LiveCategory("mine", "", mine.size, CategoryKind.MINE)) else listOf(news)
+            if (source.kind == SourceKind.MINE) listOf(LiveCategory("mine", "", mine.size, CategoryKind.MINE)) else listOf(news).filter { it.id !in hiddenCats }
         override suspend fun shown(channel: LiveChannel) = channel.key !in hidden
         override suspend fun channels(source: LiveSource, category: LiveCategory, filter: String, offset: Int, limit: Int): LivePage {
             if (category.kind == CategoryKind.MINE) return LivePage(mine.size, offset, mine.drop(offset).take(limit))
             reads++
+            // The page is what the database held when asked: a read held at the gate lands stale.
+            val list = subs.filter {
+                category.id !in hiddenCats && it.key !in hidden && (category.kind != CategoryKind.SEARCH || filter.lowercase() in it.name.lowercase())
+            }
+            val page = LivePage(list.size, offset, list.drop(offset).take(limit))
             gate?.let { g -> gate = null; g.await() }
-            val list = subs.filter { it.key !in hidden && (category.kind != CategoryKind.SEARCH || filter.lowercase() in it.name.lowercase()) }
-            return LivePage(list.size, offset, list.drop(offset).take(limit))
+            return page
         }
-        override suspend fun add(channel: LiveChannel): Int? = null
+        override suspend fun add(channel: LiveChannel): Int? {
+            val n = (mine.mapNotNull { it.number }.maxOrNull() ?: 0) + 1
+            mine = mine + LiveChannel("m$n", channel.name, number = n, lineupId = "l$n", providerId = channel.providerId, itemId = channel.itemId)
+            return n
+        }
+        override suspend fun remove(channel: LiveChannel) { mine = mine.filter { it.lineupId != channel.lineupId } }
         override suspend fun counts(query: String) = mapOf(CatalogType.LIVE to subs.count { query.lowercase() in it.name.lowercase() })
         override suspend fun find(query: String, type: CatalogType?, offset: Int, limit: Int): SearchPage {
             val found = subs.filter { query.lowercase() in it.name.lowercase() }
@@ -227,22 +238,85 @@ class FullScreenOverlaysTest {
         assertEquals(Tab.SEARCH, r.shell.state.value.tab)
     }
 
-    @Test fun `a category hidden while the list is open drops its rows and pages still being read`() = runTest {
+    @Test fun `a channel hidden while the list is open drops its rows and pages still being read`() = runTest {
         val r = rig()
-        playFromSearch(r)
+        r.live.play(r.data.subs[110], Place(r.data.source, r.data.news, "", 110, 120)); runCurrent()
         press(r, RemoteKey.LEFT)
-        assertEquals("item:p:2", assertNotNull(r.list).rows[1]?.key)
-        // A page is on its way when the page hides channel 2: what it brings is not shown.
+        assertEquals(110, assertNotNull(r.list).focus)
+        // The first page is on its way, read before the page hides channel 2: what it brings is not shown.
         val late = CompletableDeferred<Unit>()
         r.data.gate = late
-        press(r, RemoteKey.CHANNEL_DOWN, RemoteKey.CHANNEL_DOWN, RemoteKey.CHANNEL_DOWN, RemoteKey.CHANNEL_DOWN, RemoteKey.CHANNEL_DOWN, RemoteKey.CHANNEL_DOWN, RemoteKey.CHANNEL_DOWN, RemoteKey.CHANNEL_DOWN, RemoteKey.CHANNEL_DOWN)
+        repeat(11) { press(r, RemoteKey.CHANNEL_UP) }
+        assertEquals(44, r.list?.focus)
         r.data.hidden += "item:p:2"
         r.live.refreshCategories(); runCurrent()
         late.complete(Unit); runCurrent()
-        press(r, RemoteKey.CHANNEL_UP, RemoteKey.CHANNEL_UP, RemoteKey.CHANNEL_UP, RemoteKey.CHANNEL_UP, RemoteKey.CHANNEL_UP, RemoteKey.CHANNEL_UP, RemoteKey.CHANNEL_UP, RemoteKey.CHANNEL_UP, RemoteKey.CHANNEL_UP, RemoteKey.CHANNEL_UP)
+        repeat(9) { press(r, RemoteKey.CHANNEL_UP) }
         val l = assertNotNull(r.list)
+        assertEquals(0, l.focus)
         assertEquals(119, l.total)
         assertFalse(l.rows.any { it?.key == "item:p:2" }, "the hidden channel is gone from the list")
+        assertEquals("item:p:3", l.rows[1]?.key)
+    }
+
+    @Test fun `a category hidden under the list closes it - its name is never left up`() = runTest {
+        val r = rig()
+        // One of My channels plays from the subscription's News: it plays on when News hides.
+        r.live.play(r.data.mine[0], Place(r.data.source, r.data.news, "", 0, 120)); runCurrent()
+        press(r, RemoteKey.LEFT)
+        assertEquals("News", assertNotNull(r.list).place.category.name)
+        r.data.hiddenCats += "news"
+        r.live.refreshCategories(); runCurrent()
+        assertNull(r.list, "the list of a hidden category closed")
+        assertEquals("m1", r.player.state.value?.channel?.key, "My channels' entry plays on")
+        // Nor does the arrow open it again.
+        press(r, RemoteKey.LEFT)
+        assertNull(r.list)
+    }
+
+    @Test fun `a list read again keeps its focus on the same channel`() = runTest {
+        val r = rig()
+        r.live.play(r.data.subs[10], Place(r.data.source, r.data.news, "", 10, 120)); runCurrent()
+        press(r, RemoteKey.LEFT, RemoteKey.DOWN)
+        assertEquals("item:p:12", r.list?.let { it.rows[it.focus - it.first] }?.key)
+        r.data.hidden += "item:p:3"
+        r.live.refreshCategories(); runCurrent()
+        val l = assertNotNull(r.list)
+        assertEquals(10, l.focus)
+        assertEquals("item:p:12", l.rows[l.focus - l.first]?.key, "the focus stayed on its channel")
+        // The focused channel hidden: the focus rests on the row that took its place.
+        r.data.hidden += "item:p:12"
+        r.live.refreshCategories(); runCurrent()
+        val l2 = assertNotNull(r.list)
+        assertEquals(10, l2.focus)
+        assertEquals("item:p:13", l2.rows[l2.focus - l2.first]?.key)
+    }
+
+    @Test fun `My channels edited on the page while their list is open read the list again`() = runTest {
+        val r = rig()
+        playFromHome(r, 3)
+        press(r, RemoteKey.LEFT)
+        assertEquals("m5", assertNotNull(r.list).rows[4]?.key)
+        r.data.mine = r.data.mine.filter { it.key != "m5" }
+        r.live.refreshMine(); runCurrent()
+        val l = assertNotNull(r.list)
+        assertEquals(8, l.total)
+        assertFalse(l.rows.any { it?.key == "m5" }, "the entry taken out is gone")
+        press(r, RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.OK)
+        assertEquals("m6", r.player.state.value?.channel?.key)
+    }
+
+    @Test fun `held arrows in the list speed up as in Categories`() = runTest {
+        val r = rig()
+        r.live.play(r.data.subs[0], Place(r.data.source, r.data.news, "", 0, 120)); runCurrent()
+        press(r, RemoteKey.LEFT)
+        r.shell.onKey(RemoteKey.DOWN, rtl = false); runCurrent()
+        repeat(LiveController.FAST_AFTER + 1) { r.shell.onKey(RemoteKey.DOWN, rtl = false, repeat = true); runCurrent() }
+        // 1, then 7 single steps, 16 of 3 and 2 of 10.
+        assertEquals(1 + (LiveController.ACCEL_AFTER - 1) + 3 * (LiveController.FAST_AFTER - LiveController.ACCEL_AFTER) + 10 * 2, r.list?.focus)
+        // A fresh press is one row again.
+        r.shell.onKey(RemoteKey.UP, rtl = false); runCurrent()
+        assertEquals(1 + 7 + 48 + 20 - 1, r.list?.focus)
     }
 
     @Test fun `the PIN's reveal ending closes a list of a subscription's channels`() = runTest {
@@ -395,5 +469,46 @@ class FullScreenOverlaysTest {
         r.data.mine = r.data.mine.toMutableList().apply { this[1] = this[1].copy(number = 42) }
         r.live.refreshMine(); runCurrent()
         assertEquals(42, r.player.state.value?.channel?.number)
+    }
+
+    @Test fun `Options for a channel already in My channels offer Move and Remove - not Add`() = runTest {
+        // Added from full screen's own Options.
+        val r = rig()
+        r.live.play(r.data.subs[0], Place(r.data.source, r.data.news, "", 0, 120)); runCurrent()
+        press(r, RemoteKey.MENU)
+        assertEquals(ChannelOption.ADD, r.options?.focused)
+        press(r, RemoteKey.OK)
+        assertEquals(10, r.data.mine.size)
+        press(r, RemoteKey.MENU)
+        val o = assertNotNull(r.options)
+        assertFalse(ChannelOption.ADD in o.items)
+        assertEquals(listOf(ChannelOption.MOVE, ChannelOption.GUIDE, ChannelOption.LIST, ChannelOption.REMOVE), o.items)
+        assertEquals("l10", o.channel.lineupId, "the options are the entry's")
+
+        // Played from Search's results, one of My channels already.
+        val s = rig()
+        s.data.mine = s.data.mine + LiveChannel("m10", "Orbit 1", number = 10, lineupId = "l10", providerId = "p", itemId = "1")
+        s.live.refreshMine(); runCurrent()
+        playFromSearch(s)
+        press(s, RemoteKey.MENU)
+        val so = assertNotNull(s.options)
+        assertEquals(listOf(ChannelOption.MOVE, ChannelOption.LIST, ChannelOption.REMOVE), so.items)
+        assertEquals("l10", so.channel.lineupId)
+    }
+
+    @Test fun `a subscription's YouTube playlist keeps its arrows once its address shows it is one`() = runTest {
+        val r = rig()
+        r.live.play(r.data.subs[0], Place(r.data.source, r.data.news, "", 0, 120)); runCurrent()
+        r.player.youtube("item:p:1", playlist = true); runCurrent()
+        assertTrue(assertNotNull(r.player.state.value).channel.playlist)
+        press(r, RemoteKey.LEFT)
+        assertNull(r.list)
+        press(r, RemoteKey.MENU)
+        assertTrue(ChannelOption.LIST in assertNotNull(r.options).items)
+        // Told about another channel: nothing changes.
+        val o = rig()
+        o.live.play(o.data.subs[0], Place(o.data.source, o.data.news, "", 0, 120)); runCurrent()
+        o.player.youtube("item:p:2", playlist = true)
+        assertFalse(assertNotNull(o.player.state.value).channel.playlist)
     }
 }

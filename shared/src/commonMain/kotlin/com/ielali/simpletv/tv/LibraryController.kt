@@ -124,10 +124,13 @@ data class LibraryState(
     val hidden: Boolean = false,
     /** OK on a poster before details and series screens exist: the screen says they come later. */
     val later: Boolean = false,
-    /** State-expired's button in focus, and whether its Try again is running. */
+    /** State-expired's button in focus, and the subscriptions whose Try again is running, by id. */
     val endedFocus: EndedButton = EndedButton.TRY_AGAIN,
-    val retrying: Boolean = false,
+    val retrying: Set<String> = emptySet(),
 ) {
+    /** State-expired's Try again is running for the subscription it is about. */
+    val endedRetrying: Boolean get() = ended?.id?.let { it in retrying } == true
+
     /** The subscription State-expired is about. */
     val ended: LibrarySource? get() = sources.getOrNull(source)?.takeIf { status == LibraryStatus.ENDED }
 
@@ -365,13 +368,13 @@ class LibraryController(
     private fun retryEnded() {
         val s = _state.value
         val source = s.ended ?: return
-        if (s.retrying) return
-        _state.value = s.copy(retrying = true)
+        if (source.id in s.retrying) return
+        _state.value = s.copy(retrying = s.retrying + source.id)
         scope.launch {
             try {
                 runCatching { data.retry(source) }
             } finally {
-                _state.update { it.copy(retrying = false) }
+                _state.update { it.copy(retrying = it.retrying - source.id) }
             }
             reload()
         }

@@ -16,17 +16,43 @@ object YouTubeReports {
     const val PAUSED = 2
     const val BUFFERING = 3
     const val STUCK = -2
+    /** The page's word for "the player is ready" (its onReady), before any picture. */
+    const val READY = -3
+
+    /** One report from the page's `SimpleTv.report(index, videoId, title, seconds, state)`. */
+    data class Report(val index: Int, val videoId: String, val title: String, val seconds: Int, val state: Int) {
+        companion object {
+            /** As the bridge hands it over: missing words are empty, a negative time is the start. */
+            fun of(index: Int, videoId: String?, title: String?, seconds: Int, state: Int) =
+                Report(index, videoId.orEmpty(), title.orEmpty(), seconds.coerceAtLeast(0), state)
+        }
+    }
+
+    /** What handing a channel to the YouTube app came to: opened in one of [APPS], or none is here. */
+    sealed interface Launch {
+        data class Opened(val app: String) : Launch
+        data object Missing : Launch
+    }
+
+    /**
+     * Hands a channel to the first official YouTube app that [open] manages to start. With none on
+     * the TV it is [Launch.Missing], and the TV says so: never a browser (A4).
+     */
+    fun launch(open: (String) -> Boolean): Launch =
+        APPS.firstOrNull(open)?.let { Launch.Opened(it) } ?: Launch.Missing
 
     /** The official YouTube apps, the only ones a channel is handed to (A4): never a browser. */
     val APPS = listOf("com.google.android.youtube.tv", "com.google.android.youtube")
 
     /**
      * The engine's word for a report, as full screen hears it: the picture, or a failure. Buffering
-     * comes before the first picture too, so it says nothing; nor do pauses and the rest.
+     * comes before the first picture too, so it says nothing; nor do pauses and the rest. Ready is
+     * the engine's tuning: the wait for the picture counts from it.
      */
     fun playback(state: Int): PlaybackState? = when (state) {
         PLAYING -> PlaybackState.PLAYING
         STUCK -> PlaybackState.ERROR
+        READY -> PlaybackState.TUNING
         else -> null
     }
 

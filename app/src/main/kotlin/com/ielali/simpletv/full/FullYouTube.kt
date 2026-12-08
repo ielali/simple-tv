@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -22,6 +23,7 @@ import com.ielali.simpletv.data.Channel
 import com.ielali.simpletv.data.YouTubeProgress
 import com.ielali.simpletv.player.QueueKeys
 import com.ielali.simpletv.tv.PlaybackController
+import com.ielali.simpletv.tv.YouTubeWatch
 import com.ielali.simpletv.youtube.YouTubeEmbed
 import com.ielali.simpletv.youtube.YouTubeReports
 import kotlinx.coroutines.CoroutineScope
@@ -34,11 +36,12 @@ import kotlinx.coroutines.launch
 /**
  * Full mode's own YouTube session (M7b slice 4), apart from Simple mode's channel and from Home's
  * tile: the YouTube channel full screen ([channel], set by the screen's player collector), what its
- * page reports, and a playlist's moves. Reports reach [player] as the engine's would.
+ * page reports ([YouTubeWatch], pure and tested), and a playlist's moves. Its own WebView too, rather
+ * than Simple mode's surface: Simple mode's player is left exactly as it was (S8).
  */
 class FullYouTubeSession(
     private val scope: CoroutineScope,
-    private val player: PlaybackController,
+    player: PlaybackController,
     private val progress: () -> YouTubeProgress,
 ) {
     /** The YouTube channel full screen plays here, with its link; null when there is none. */
@@ -46,11 +49,22 @@ class FullYouTubeSession(
     private val _commands = MutableSharedFlow<String>(extraBufferCapacity = 8)
     /** A playlist's moves for its page (`stvCmd`). */
     val commands: SharedFlow<String> = _commands
-    /** Where the video playing is, for LEFT on a playlist: its start, or the video before (QueueKeys). */
-    @Volatile var positionMs = 0L
-        private set
-    private var paused = false
-    private var title: String? = null
+    private val watch = YouTubeWatch(player) { SystemClock.elapsedRealtime() }
+
+    /** Where the video playing is, for LEFT on a playlist: run on from the page's last report. */
+    val positionMs: Long get() = watch.positionMs
+
+    /** Full screen's YouTube channel is now [ch]: a new one starts afresh, the same carries on. */
+    fun show(ch: Channel) {
+        if (channel.value?.id != ch.id) watch.start(ch.id, YouTubeEmbed.isPlaylist(ch.url))
+        channel.value = ch
+    }
+
+    /** No YouTube channel full screen. */
+    fun clear() {
+        channel.value = null
+        watch.start(null, false)
+    }
 
     /** Where a playlist channel stopped, in Simple mode or here: both carry on from it (ADR-023). */
     fun start(ch: Channel): YouTubeEmbed.Resume? =
@@ -58,32 +72,19 @@ class FullYouTubeSession(
 
     /** A playlist's move (RIGHT, LEFT, OK and the media keys), carried out by its page. */
     fun move(action: QueueKeys.Action) {
-        val cmd = YouTubeReports.command(action, paused)
-        if (cmd == "pause") paused = true else if (cmd == "play" || cmd == "next" || cmd == "prev" || cmd == "restart") paused = false
-        channel.value?.let { player.queueState(it.id, title, paused) }
-        _commands.tryEmit(cmd)
+        _commands.tryEmit(watch.move(action))
     }
 
-    /** A new channel full screen: nothing of the last one's video carries over. */
-    fun reset() {
-        positionMs = 0L; paused = false; title = null
+    /** A page built for [channelId] (first, a retry, or back from under a dialog): it has its own deadline. */
+    fun page(channelId: String) {
+        watch.page(channelId)
     }
 
     /** What the page reports (on the WebView's thread). */
-    fun report(channelId: String, index: Int, videoId: String, title: String, seconds: Int, state: Int) {
+    fun report(channelId: String, r: YouTubeReports.Report) {
         scope.launch(Dispatchers.Main) {
-            val ch = channel.value ?: return@launch
-            if (ch.id != channelId) return@launch
-            positionMs = seconds * 1000L
-            YouTubeReports.playback(state)?.let { player.onStream(channelId, it) }
-            YouTubeReports.paused(state)?.let { paused = it }
-            if (title.isNotBlank()) this@FullYouTubeSession.title = title
-            if (YouTubeEmbed.isPlaylist(ch.url)) {
-                player.queueState(channelId, this@FullYouTubeSession.title, paused)
-                if (videoId.isNotBlank() && index >= 0) {
-                    runCatching { progress().save(channelId, YouTubeProgress.Spot(index, videoId, seconds, System.currentTimeMillis())) }
-                }
-            }
+            val spot = watch.report(r, channelId) ?: return@launch
+            runCatching { progress().save(channelId, YouTubeProgress.Spot(spot.index, spot.videoId, spot.seconds, System.currentTimeMillis())) }
         }
     }
 
@@ -92,27 +93,26 @@ class FullYouTubeSession(
 
         /**
          * Opens [ch] in the official YouTube app, and only there (A4): never a browser. False when
-         * neither YouTube app is on this TV.
+         * neither YouTube app is on this TV ([YouTubeReports.launch]).
          */
-        fun openInApp(context: Context, ch: Channel): Boolean {
-            val target = YouTubeEmbed.parse(ch.url) ?: return false
-            return openInApp(context, target)
-        }
+        fun openInApp(context: Context, ch: Channel): Boolean =
+            YouTubeEmbed.parse(ch.url)?.let { openInApp(context, it) } ?: false
 
-        /** Opens [target] in the official YouTube app only (A4); false when neither app is on this TV. */
+        /** Opens [target] in the official YouTube app only (A4), as for a channel: a film's trailer too. */
         fun openInApp(context: Context, target: YouTubeEmbed.Target): Boolean {
             val uri = Uri.parse(YouTubeEmbed.watchUrl(target))
-            for (pkg in YouTubeReports.APPS) {
+            val launch = YouTubeReports.launch { pkg ->
                 try {
                     context.startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    return true
+                    true
                 } catch (_: ActivityNotFoundException) {
-                    // the next one
+                    false
                 } catch (e: RuntimeException) {
                     Log.w(TAG, "Could not open YouTube", e)
+                    false
                 }
             }
-            return false
+            return launch is YouTubeReports.Launch.Opened
         }
     }
 }
@@ -127,7 +127,7 @@ fun FullYouTubeView(ch: Channel, attempt: Int, session: FullYouTubeSession, modi
     key(ch.id, ch.url, attempt) {
         val target = remember { YouTubeEmbed.parse(ch.url) }
         // A link that is not YouTube's: No signal, as for any channel that cannot play (A2).
-        if (target == null) LaunchedEffect(Unit) { session.report(ch.id, -1, "", "", 0, YouTubeReports.STUCK) }
+        if (target == null) LaunchedEffect(Unit) { session.report(ch.id, YouTubeReports.Report.of(-1, null, null, 0, YouTubeReports.STUCK)) }
         else YouTubePage(ch, target, session, modifier)
     }
 }
@@ -135,17 +135,19 @@ fun FullYouTubeView(ch: Channel, attempt: Int, session: FullYouTubeSession, modi
 @Composable
 private fun YouTubePage(ch: Channel, target: YouTubeEmbed.Target, session: FullYouTubeSession, modifier: Modifier) {
     val html = remember { YouTubeEmbed.watchHtml(target, session.start(ch)) }
+    // Each page built has its own deadline for the picture, whatever full screen said before (A2).
+    LaunchedEffect(Unit) { session.page(ch.id) }
     YouTubeWebPage(
         html, modifier,
-        commands = if (target is YouTubeEmbed.Target.Playlist) session.commands else null,
-        report = { index, videoId, title, seconds, state -> session.report(ch.id, index, videoId, title, seconds, state) },
+        commands = session.commands.takeIf { target is YouTubeEmbed.Target.Playlist },
+        report = { r -> session.report(ch.id, r) },
     )
 }
 
 /**
- * YouTube's official player page [html] in a WebView that never takes focus; what it reports goes to
- * [report] (on the WebView's thread), and [commands] reach a playlist's page. Gone from the screen,
- * the page is destroyed and its sound stops.
+ * A page of YouTube's official player (YouTubeEmbed), for full screen's channel and a film's trailer.
+ * What it reports comes to [report] on the WebView's thread; [commands] are a playlist's moves. Gone
+ * from the screen, the page is destroyed and its sound stops.
  */
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable
@@ -153,7 +155,7 @@ internal fun YouTubeWebPage(
     html: String,
     modifier: Modifier,
     commands: SharedFlow<String>? = null,
-    report: (index: Int, videoId: String, title: String, seconds: Int, state: Int) -> Unit,
+    report: (YouTubeReports.Report) -> Unit,
 ) {
     var web by remember { mutableStateOf<WebView?>(null) }
     AndroidView(
@@ -188,9 +190,9 @@ internal fun YouTubeWebPage(
     }
 }
 
-private class Bridge(private val sink: (Int, String, String, Int, Int) -> Unit) {
+private class Bridge(private val sink: (YouTubeReports.Report) -> Unit) {
     @android.webkit.JavascriptInterface
     fun report(index: Int, videoId: String?, title: String?, seconds: Int, state: Int) {
-        sink(index, videoId.orEmpty(), title.orEmpty(), seconds, state)
+        sink(YouTubeReports.Report.of(index, videoId, title, seconds, state))
     }
 }
