@@ -394,7 +394,7 @@ private fun SourceCard(s: LiveSource, mine: List<LiveChannel>, focused: Boolean,
     val ink = if (focused) TellyColors.TextOnFocus else TellyColors.Text
     val muted = if (focused) TellyColors.TextOnFocusMuted else TellyColors.Muted
     Column(
-        Modifier.padding(6.dp).width(204.dp).heightIn(min = 210.dp).scale(if (focused) TellyDimens.FocusScale else 1f)
+        Modifier.padding(6.dp).width(204.dp).height(216.dp).scale(if (focused) TellyDimens.FocusScale else 1f)
             .background(if (focused) TellyColors.Text else TellyColors.Card, shape)
             .then(
                 when {
@@ -407,7 +407,7 @@ private fun SourceCard(s: LiveSource, mine: List<LiveChannel>, focused: Boolean,
             .padding(16.dp),
     ) {
         Box(Modifier.size(56.dp).background(sourceColour(s.kind), RoundedCornerShape(10.dp)))
-        Spacer(Modifier.weight(1f).heightIn(min = 24.dp))
+        Spacer(Modifier.weight(1f).heightIn(min = 12.dp))
         Text(
             sourceName(s),
             color = ink, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
