@@ -87,6 +87,12 @@ data class Channel(
     val playlist: PlaylistSpec? = null,
     /** The provider's TV guide id for this channel (Xtream `epg_channel_id`, M3U `tvg-id`). */
     val epgId: String? = null,
+    /**
+     * The provider's own number for the channel (Xtream `num`, M3U `tvg-chno`), carried from a download
+     * into the catalog (F3: shown, never tuned). Never written to the lineup.
+     */
+    @kotlinx.serialization.Transient
+    val providerNumber: Int? = null,
 )
 
 /** Streams, films and series play on Simple TV's own player (YouTube uses the WebView or the YouTube app). */

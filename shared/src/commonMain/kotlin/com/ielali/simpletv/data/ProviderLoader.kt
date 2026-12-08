@@ -23,6 +23,8 @@ class ProviderLoader(private val fetcher: TextFetcher) {
             val guideUrl: String? = null,
             /** The live category list could not be read, so the channels' groups are made up ("Category 5"). */
             val categoriesFailed: Boolean = false,
+            /** Every live category the provider lists, in its order, with channels or not (Xtream API only). */
+            val categoryNames: List<String> = emptyList(),
         ) : Result
 
         data class Failed(val message: String) : Result
@@ -35,7 +37,8 @@ class ProviderLoader(private val fetcher: TextFetcher) {
     }
 
     sealed interface CatalogResult {
-        data class Loaded(val catalog: Catalog, val account: XtreamApi.Account?) : CatalogResult
+        /** [missing]: film or series kinds whose list could not be downloaded this time. */
+        data class Loaded(val catalog: Catalog, val account: XtreamApi.Account?, val missing: Set<CatalogType> = emptySet()) : CatalogResult
         /**
          * [live]: the live channels that did load, when only their category list failed. Their names are
          * made up, so they are not saved, but My channels' addresses are repaired from them.
@@ -68,22 +71,30 @@ class ProviderLoader(private val fetcher: TextFetcher) {
                 url = ch.url,
                 headers = ch.headers,
                 epgId = ch.epgId,
+                num = ch.providerNumber,
             )
         }
+        val used = live.channels.mapNotNullTo(HashSet()) { it.group }
+        val emptyGroups = live.categoryNames.filter { it !in used }.distinct()
         if (live.categoriesFailed && hasSaved) return CatalogResult.Failed(CATEGORIES_FAILED, liveItems)
+        val missing = mutableSetOf<CatalogType>()
         val (extra, failed) = if (provider.kind == ProviderKind.XTREAM && live.source == SOURCE_API) {
             val ua = live.channels.firstOrNull()?.headers?.get("User-Agent") ?: agentsFor(provider).first()
-            loadVodAndSeries(provider, ua)
+            loadVodAndSeries(provider, ua, missing)
         } else emptyList<CatalogItem>() to emptySet()
         val keep = if (hasSaved) failed else emptySet()
         return CatalogResult.Loaded(
-            Catalog(provider.id, now, live.source, liveItems + extra.filter { it.type !in keep }, live.guideUrl, keep),
+            Catalog(
+                provider.id, now, live.source, liveItems + extra.filter { it.type !in keep }, live.guideUrl, emptyGroups,
+                groupOrder = live.categoryNames.distinct(), keep = keep,
+            ),
             live.account,
+            missing,
         )
     }
 
     /** Films and series, and the kinds whose titles loaded while their category list could not be read. */
-    private suspend fun loadVodAndSeries(provider: Provider, ua: String): Pair<List<CatalogItem>, Set<CatalogType>> {
+    private suspend fun loadVodAndSeries(provider: Provider, ua: String, missing: MutableSet<CatalogType>): Pair<List<CatalogItem>, Set<CatalogType>> {
         val server = provider.url
         val user = provider.username.orEmpty()
         val pass = provider.password.orEmpty()
@@ -92,11 +103,11 @@ class ProviderLoader(private val fetcher: TextFetcher) {
             fetcher.get(url, headers).takeIf { it.ok }?.body
         } catch (e: IOException) { null }
         val failed = mutableSetOf<CatalogType>()
-        val films = get(XtreamApi.vodStreamsUrl(server, user, pass))?.let { body ->
+        val films = get(XtreamApi.vodStreamsUrl(server, user, pass)).also { if (it == null) missing += CatalogType.FILM }?.let { body ->
             val cats = get(XtreamApi.vodCategoriesUrl(server, user, pass))?.let(XtreamApi::parseCategoriesOrNull)
             XtreamApi.parseVodStreams(body, cats.orEmpty()).also { if (cats == null) failed += CatalogType.FILM }
         }.orEmpty()
-        val series = get(XtreamApi.seriesListUrl(server, user, pass))?.let { body ->
+        val series = get(XtreamApi.seriesListUrl(server, user, pass)).also { if (it == null) missing += CatalogType.SERIES }?.let { body ->
             val cats = get(XtreamApi.seriesCategoriesUrl(server, user, pass))?.let(XtreamApi::parseCategoriesOrNull)
             XtreamApi.parseSeriesList(body, cats.orEmpty()).also { if (cats == null) failed += CatalogType.SERIES }
         }.orEmpty()
@@ -203,7 +214,10 @@ class ProviderLoader(private val fetcher: TextFetcher) {
             } catch (e: IOException) { null }
             val channels = XtreamApi.parseLiveStreams(streams.body, server, user, pass, categories.orEmpty(), account.formats)
             if (channels.isEmpty()) null
-            else Result.Loaded(withUserAgent(channels, ua), SOURCE_API, account, categoriesFailed = categories == null)
+            else Result.Loaded(
+                withUserAgent(channels, ua), SOURCE_API, account, categoriesFailed = categories == null,
+                categoryNames = categories?.values?.toList().orEmpty(),
+            )
         } catch (e: IOException) {
             null
         }

@@ -48,7 +48,7 @@ class FirstRunControllerTest {
     private class Data(val source: LiveSource) : LiveData {
         val mine = mutableListOf<LiveChannel>()
         // As LiveCatalog answers: My channels' row first, unnamed, then the provider's groups.
-        val cats = listOf(LiveCategory("mine", "", 0, CategoryKind.MINE), LiveCategory("news", "News", 60), LiveCategory("kids", "Kids", 3))
+        var cats = listOf(LiveCategory("mine", "", 0, CategoryKind.MINE), LiveCategory("news", "News", 60), LiveCategory("kids", "Kids", 3))
         override suspend fun mine() = mine.toList()
         override suspend fun sources() = listOf(LiveSource("mine", SourceKind.MINE, "", mine.size), source)
         override suspend fun categories(source: LiveSource) = cats
@@ -142,6 +142,16 @@ class FirstRunControllerTest {
         // OK goes on with the subscription there is.
         r.c.press(RemoteKey.OK); runCurrent()
         assertEquals(RunStep.DOWNLOAD, r.c.state.value.step)
+    }
+
+    @Test fun `categories with no channels are left out of Run-pick`() = runTest {
+        val host = Host().apply { subs = 1; down = true }
+        val data = Data(source).apply {
+            cats = listOf(LiveCategory("mine", "", 0, CategoryKind.MINE), LiveCategory("empty", "Empty", 0), LiveCategory("news", "News", 60))
+        }
+        val c = FirstRunController(backgroundScope, host, data, RunStep.PICK, null)
+        c.start(); runCurrent()
+        assertEquals(listOf("News"), c.state.value.pick?.categories?.map { it.name })
     }
 
     @Test fun `picking numbers channels in pick order and OK again takes one out`() = runTest {

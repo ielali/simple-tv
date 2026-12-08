@@ -255,7 +255,7 @@ private fun ResultRow(hit: SearchHit, focused: Boolean, onTap: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         when (hit.type) {
-            CatalogType.LIVE -> LogoTile(LiveChannel(hit.key, hit.name, logo = hit.logo), 36.dp)
+            CatalogType.LIVE -> { ProviderNumber(hit.providerNumber, focused); LogoTile(LiveChannel(hit.key, hit.name, logo = hit.logo), 36.dp) }
             // The boards' marks: a square on gold for a film, a diamond on violet for a series.
             else -> Box(Modifier.size(36.dp).background(if (hit.type == CatalogType.FILM) TellyColors.Gold else TellyColors.Violet, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
                 Box(

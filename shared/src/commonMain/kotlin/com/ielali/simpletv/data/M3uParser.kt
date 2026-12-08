@@ -27,6 +27,7 @@ object M3uParser {
         var pendingLogo: String? = null
         var pendingGroup: String? = null
         var pendingEpg: String? = null
+        var pendingNumber: Int? = null
         var pendingHeaders = mutableMapOf<String, String>()
 
         for (raw in text.lineSequence()) {
@@ -39,6 +40,7 @@ object M3uParser {
                     pendingLogo = attrs["tvg-logo"]?.takeIf { it.isNotBlank() }
                     pendingGroup = attrs["group-title"]?.takeIf { it.isNotBlank() }
                     pendingEpg = attrs["tvg-id"]?.trim()?.takeIf { it.isNotBlank() }
+                    pendingNumber = attrs["tvg-chno"]?.trim()?.toIntOrNull()?.takeIf { it > 0 }
                     pendingHeaders = mutableMapOf()
                 }
                 line.startsWith("#EXTVLCOPT:http-user-agent=", ignoreCase = true) ->
@@ -60,8 +62,9 @@ object M3uParser {
                         headers = pendingHeaders.toMap(),
                         sourceId = sourceIdFor(line),
                         epgId = pendingEpg,
+                        providerNumber = pendingNumber,
                     )
-                    pendingName = null; pendingLogo = null; pendingGroup = null; pendingEpg = null
+                    pendingName = null; pendingLogo = null; pendingGroup = null; pendingEpg = null; pendingNumber = null
                     pendingHeaders = mutableMapOf()
                 }
             }

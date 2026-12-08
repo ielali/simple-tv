@@ -125,6 +125,10 @@ abstract class GuideDao {
     )
     protected abstract suspend fun nextRow(channel: String, at: Long): ProgrammeRow?
 
+    /** How many channels of [source] the database holds: none after a rebuild (ADR-038). */
+    @Query("SELECT COUNT(*) FROM guide_channel WHERE source = :source")
+    abstract suspend fun channelCount(source: String): Int
+
     @Query("SELECT * FROM guide_channel")
     protected abstract suspend fun channelRows(): List<GuideChannelRow>
 

@@ -150,6 +150,7 @@ private fun Hero(ch: LiveChannel?, guide: NowNext?, modifier: Modifier) {
         val now = guide?.now
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ch.number?.let { Pill(it.toString(), TellyColors.Gold, TellyColors.Ground, ltr = true) }
+            if (ch.number == null) ProviderNumber(ch.providerNumber, small = false)
             if (now != null) Pill(stringResource(R.string.live_badge), TellyColors.Mint, TellyColors.MintInk)
             if (now != null) Text(ch.name, color = Color(0xFFD9DFEB), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -511,6 +512,7 @@ private fun ChannelRow(ch: LiveChannel?, focused: Boolean, onClick: () -> Unit) 
             return@Row
         }
         ch.number?.let { Pill(it.toString(), TellyColors.Gold, TellyColors.Ground, ltr = true, small = true) }
+        if (ch.number == null) ProviderNumber(ch.providerNumber, focused)
         LogoTile(ch, 36.dp)
         Text(
             ch.name, color = if (focused) TellyColors.TextOnFocus else TellyColors.Text, fontSize = TellyType.Body, fontWeight = FontWeight.SemiBold,
@@ -609,6 +611,22 @@ internal fun Chip(text: String, focused: Boolean) {
         style = TextStyle(textDirection = TextDirection.Ltr),
         modifier = Modifier.background(if (focused) Color(0xFFD3DAE8) else TellyColors.Line, RoundedCornerShape(999.dp)).padding(horizontal = 8.dp),
     )
+}
+
+/**
+ * A subscription's own number for a channel (F3, M7b): shown, never tuned, so it is secondary text,
+ * not a gold pill as My channels' numbers are. Nothing when the provider gives none. [focused]: on a
+ * focused (white) row.
+ */
+@Composable
+internal fun ProviderNumber(n: Int?, focused: Boolean = false, small: Boolean = true) {
+    n?.let {
+        Text(
+            it.toString(), color = if (focused) TellyColors.TextOnFocusMuted else TellyColors.Muted,
+            fontSize = if (small) captionSize() else 18.sp, fontWeight = FontWeight.Normal, maxLines = 1,
+            style = TextStyle(textDirection = TextDirection.Ltr),
+        )
+    }
 }
 
 /** Numbers and tags read left to right in every language (handover section 6). */

@@ -127,6 +127,7 @@ private fun ChannelLine(ch: LiveChannel, live: Boolean, name: Boolean = true, en
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         LogoTile(ch, 40.dp)
         ch.number?.let { Pill(it.toString(), TellyColors.Gold, TellyColors.Ground, ltr = true) }
+        if (ch.number == null) ProviderNumber(ch.providerNumber, small = false)
         if (live) Pill(stringResource(R.string.live_badge), TellyColors.Mint, TellyColors.MintInk)
         ch.chips.forEach { Chip(it, focused = false) }
         if (name) {

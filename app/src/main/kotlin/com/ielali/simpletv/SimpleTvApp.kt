@@ -477,7 +477,7 @@ class SimpleTvApp : Application() {
         ytSuggestions = YouTubeSuggestions(this, appScope, secrets, com.ielali.simpletv.youtube.YouTubeAccount(http, http))
         logos = com.ielali.simpletv.data.LogoService(this, appScope, channels, guide, secrets, ytSuggestions, HttpFetcher(readTimeoutMs = 15_000))
         logos.start()
-        catalog.startScheduler()
+        catalog.startScheduler(afterRefill = { guide.refresh() })
         // Simple mode always runs the page; Full mode as the household chose (M7), and so does its name.
         if (com.ielali.simpletv.data.ModeRules.pageRuns(settings.current())) ensurePageServer() else localName.paused = true
         // Without the lock some Wi-Fi drivers drop multicast, and questions never arrive.
