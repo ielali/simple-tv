@@ -6,6 +6,7 @@ import com.ielali.simpletv.data.CategoryChoices
 import com.ielali.simpletv.data.CategoryVisibility
 import com.ielali.simpletv.data.ChannelName
 import com.ielali.simpletv.data.FilmMeta
+import com.ielali.simpletv.data.SourceProblem
 import com.ielali.simpletv.data.WatchFile
 import com.ielali.simpletv.data.WatchProgress
 import com.ielali.simpletv.data.Years
@@ -29,11 +30,13 @@ class LibraryReader(
     private val details: (provider: String, type: CatalogType, id: String) -> FilmMeta? = { _, _, _ -> null },
     private val places: () -> WatchFile = { WatchFile() },
     private val adultLocked: () -> Boolean = { false },
+    /** How each subscription's last refresh went (M7b): an ended one shows State-expired. */
+    private val problems: (String) -> SourceProblem? = { null },
 ) : LibraryData {
 
     override suspend fun sources(type: CatalogType): List<LibrarySource> = subscriptions().map { (id, name) ->
         val (shown, anyHidden) = CategoryVisibility.visible(store.categoryCounts(id, type), { it.grp }, choices(), id, type, revealed())
-        LibrarySource(id, name, shown.sumOf { it.count }, loaded = store.isLoaded(id), hidden = anyHidden)
+        LibrarySource(id, name, shown.sumOf { it.count }, loaded = store.isLoaded(id), hidden = anyHidden, problem = problems(id))
     }
 
     override suspend fun rows(source: LibrarySource, type: CatalogType): LibraryRows {

@@ -86,6 +86,10 @@ class ShellController(
     init {
         // Live TV's channel options offer "Open in guide" when Full mode has the Guide (M6, Q7).
         if (live != null && guide != null) live.openInGuide = ::openGuide
+        // State-expired's Subscriptions (M7b): Settings, on its Subscriptions section.
+        live?.openSubscriptions = ::openSubscriptions
+        films?.openSubscriptions = ::openSubscriptions
+        series?.openSubscriptions = ::openSubscriptions
         // Films or Series lost everything it could focus (its categories hidden from the page while
         // focus was in its rows): the tab row has focus again.
         films?.lost = { contentLost(Tab.FILMS) }
@@ -522,6 +526,14 @@ class ShellController(
         if (s.tab != Tab.LIVE || s.focus != ShellFocus.CONTENT) live.enter()
         leaveLibraries()
         _state.value = s.copy(tab = Tab.LIVE, focus = ShellFocus.CONTENT)
+    }
+
+    /** Settings with focus in Subscriptions' list (State-expired's button), else on its first section. */
+    private fun openSubscriptions() {
+        if (SettingsItem.SUBSCRIPTIONS in settingsItems) return openSettingsItem(SettingsItem.SUBSCRIPTIONS)
+        if (_state.value.modeDialog != null || pad?.isOpen == true || covered) return
+        leaveLibraries()
+        _state.value = ShellState(tab = Tab.SETTINGS, focus = ShellFocus.CONTENT, settingsItem = settingsItems.first())
     }
 
     /** Opens a Settings section (a tap): as OK on it does. */

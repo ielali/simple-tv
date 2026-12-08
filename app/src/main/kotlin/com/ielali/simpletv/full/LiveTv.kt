@@ -78,6 +78,7 @@ import com.ielali.simpletv.tv.LiveScreen
 import com.ielali.simpletv.tv.LiveSource
 import com.ielali.simpletv.tv.LiveState
 import com.ielali.simpletv.tv.SourceKind
+import com.ielali.simpletv.tv.EndedButton
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -94,6 +95,12 @@ class LiveActions(
     val typing: (String) -> Unit = {},
     /** The hero's button at this index (Watch, Add). */
     val hero: (Int) -> Unit = {},
+    /** The offline bar's Try again (board Sources-offline). */
+    val retry: () -> Unit = {},
+    /** State-expired's buttons. */
+    val ended: (EndedButton) -> Unit = {},
+    /** State-empty's Back to categories. */
+    val emptyBack: () -> Unit = {},
 )
 
 /**
@@ -117,7 +124,8 @@ fun LiveTv(
         LiveScreen.HOME -> if (state.mine.isEmpty() && state.playing == null) EmptyMine(state, actions)
             else Home(state, if (noSignal) PlaybackState.ERROR else playback, nowNext, actions, video)
         LiveScreen.SOURCES -> Sources(state, actions)
-        LiveScreen.CATEGORIES -> state.browse?.let { Categories(it, state.active, actions, filterPhone) }
+        LiveScreen.CATEGORIES -> state.browse?.let { Categories(it, state, actions, filterPhone) }
+        LiveScreen.ENDED -> state.ended?.let { EndedSource(state, it, actions) }
     }
 }
 
@@ -349,15 +357,35 @@ private fun Sources(state: LiveState, actions: LiveActions) {
         LaunchedEffect(state.sourceFocus) { if (state.sourceFocus > 2) row.scrollToItem(state.sourceFocus - 2) else row.scrollToItem(0) }
         LazyRow(state = row, horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(top = 22.dp)) {
             itemsIndexed(state.sources, key = { _, s -> s.id }) { i, s ->
-                SourceCard(s, state.mine, focused = state.active && state.sourceFocus == i) { actions.source(i) }
+                SourceCard(s, state.mine, focused = state.active && state.focusedCard == i) { actions.source(i) }
             }
+        }
+        state.offlineBar?.let { s ->
+            OfflineBar(
+                sourceName(s), s.problem!!, focused = state.active && state.sourceRetry, retrying = s.id in state.retrying,
+                onTry = actions.retry,
+            )
         }
         Spacer(Modifier.weight(1f))
         Row(verticalAlignment = Alignment.CenterVertically) {
             // Hints fill what is left, ending at the far side.
             if (state.sources.any { it.hidden }) HiddenNote()
-            Hints(R.string.hint_open, back = R.string.hint_home)
+            // On Try again, BACK returns to the card above it: only OK is hinted.
+            if (state.sourceRetry && state.offlineBar != null) Hints(R.string.hint_choose) else Hints(R.string.hint_open, back = R.string.hint_home)
         }
+    }
+}
+
+/** Board State-expired: a subscription its provider has ended, opened from Sources or the Browse card. */
+@Composable
+private fun EndedSource(state: LiveState, source: LiveSource, actions: LiveActions) {
+    Column(Modifier.fillMaxSize()) {
+        Ended(
+            sourceName(source), source.problem, focus = state.endedFocus.takeIf { state.active }, retrying = source.id in state.retrying,
+            onTry = { actions.ended(EndedButton.TRY_AGAIN) }, onSubscriptions = { actions.ended(EndedButton.SUBSCRIPTIONS) },
+        )
+        Spacer(Modifier.weight(1f))
+        Hints(R.string.hint_choose, back = if (state.endedViaSources) R.string.hint_sources else R.string.hint_home)
     }
 }
 
@@ -367,7 +395,7 @@ private fun SourceCard(s: LiveSource, mine: List<LiveChannel>, focused: Boolean,
     val ink = if (focused) TellyColors.TextOnFocus else TellyColors.Text
     val muted = if (focused) TellyColors.TextOnFocusMuted else TellyColors.Muted
     Column(
-        Modifier.padding(6.dp).width(204.dp).heightIn(min = 210.dp).scale(if (focused) TellyDimens.FocusScale else 1f)
+        Modifier.padding(6.dp).width(204.dp).height(216.dp).scale(if (focused) TellyDimens.FocusScale else 1f)
             .background(if (focused) TellyColors.Text else TellyColors.Card, shape)
             .then(
                 when {
@@ -380,13 +408,16 @@ private fun SourceCard(s: LiveSource, mine: List<LiveChannel>, focused: Boolean,
             .padding(16.dp),
     ) {
         Box(Modifier.size(56.dp).background(sourceColour(s.kind), RoundedCornerShape(10.dp)))
-        Spacer(Modifier.weight(1f).heightIn(min = 24.dp))
+        Spacer(Modifier.weight(1f).heightIn(min = 12.dp))
         Text(
             sourceName(s),
             color = ink, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
-        if (s.offline) {
-            Text(stringResource(R.string.source_offline), color = if (focused) TellyColors.TextOnFocusMuted else TellyColors.Alert, fontSize = 18.sp)
+        // A subscription in trouble says what and when it last updated, in place of its counts (board Sources-offline).
+        s.problem?.let { p ->
+            Text(problemLine(p), color = if (focused) TellyColors.TextOnFocusMuted else TellyColors.Alert, fontSize = 18.sp)
+            Text(lastUpdate(p), color = muted, fontSize = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            return@Column
         }
         Text(pluralStringResource(R.plurals.live_channels, s.channels, s.channels), color = muted, fontSize = 18.sp)
         Text(
@@ -413,7 +444,17 @@ private fun sourceColour(kind: SourceKind) = when (kind) {
 // Categories and channels
 
 @Composable
-private fun Categories(b: Browse, active: Boolean, actions: LiveActions, filterPhone: PhoneLink?) {
+private fun Categories(b: Browse, state: LiveState, actions: LiveActions, filterPhone: PhoneLink?) {
+    // A subscription offline (as a lone one, opened from Home) has the offline bar under its lists, and
+    // the lists draw fewer rows to make room for it. Focus on its Try again leaves the lists unfocused.
+    val bar = state.categoriesBar
+    val onBar = state.active && state.categoryRetry && bar != null
+    val active = state.active && !onBar
+    val fewer = if (bar != null) BAR_ROWS else 0
+    val catVisible = LiveController.VISIBLE_CATEGORIES - fewer
+    val catFirst = if (bar != null) LiveController.window(b.category, b.firstCategory, b.categories.size, catVisible) else b.firstCategory
+    val chVisible = LiveController.VISIBLE_CHANNELS - fewer
+    val chFirst = if (bar != null) LiveController.window(b.channel, b.firstChannel, b.total, chVisible) else b.firstChannel
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Pill(sourceName(b.source), sourceColour(b.source.kind), TellyColors.Ground)
@@ -433,22 +474,32 @@ private fun Categories(b: Browse, active: Boolean, actions: LiveActions, filterP
         }
         Row(Modifier.padding(top = 12.dp).weight(1f), horizontalArrangement = Arrangement.spacedBy(TellyDimens.GapL)) {
             Column(Modifier.width(260.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                val last = (b.firstCategory + LiveController.VISIBLE_CATEGORIES).coerceAtMost(b.categories.size)
-                for (i in b.firstCategory until last) {
+                val last = (catFirst + catVisible).coerceAtMost(b.categories.size)
+                for (i in catFirst until last) {
                     CategoryRow(b.categories[i], focused = active && b.column == LiveColumn.CATEGORIES && b.category == i, selected = b.category == i) {
                         actions.category(i)
                     }
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (b.total == 0 && b.rows.isEmpty()) {
+                if (b.empty) {
+                    EmptyCategory(b.open?.let { categoryName(it) }.orEmpty(), b.nextUpdate, focused = active && b.column == LiveColumn.CHANNELS, onBack = actions.emptyBack)
+                } else if (b.listed && b.total == 0 && b.rows.isEmpty()) {
                     Text(stringResource(R.string.live_nothing), color = TellyColors.Muted, fontSize = TellyType.Body, modifier = Modifier.padding(14.dp))
                 }
                 b.rows.forEachIndexed { r, ch ->
                     val i = b.firstChannel + r
-                    ChannelRow(ch, focused = active && b.column == LiveColumn.CHANNELS && b.channel == i) { actions.channel(i) }
+                    if (i >= chFirst && i < chFirst + chVisible) {
+                        ChannelRow(ch, focused = active && b.column == LiveColumn.CHANNELS && b.channel == i) { actions.channel(i) }
+                    }
                 }
             }
+        }
+        bar?.problem?.let { p ->
+            OfflineBar(
+                sourceName(bar), p, focused = onBar, retrying = bar.id in state.retrying, onTry = actions.retry,
+                modifier = Modifier.padding(top = 8.dp, bottom = 6.dp), withLastUpdate = true,
+            )
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (b.source.hidden) HiddenNote()
@@ -461,14 +512,24 @@ private fun Categories(b: Browse, active: Boolean, actions: LiveActions, filterP
                     modifier = Modifier.padding(end = 20.dp),
                 )
             }
-            KeyHint(stringResource(R.string.hint_ok), stringResource(if (b.column == LiveColumn.CHANNELS) R.string.hint_watch else R.string.hint_open))
-            if (b.column == LiveColumn.CHANNELS) {
+            val onEmpty = b.empty && b.column == LiveColumn.CHANNELS
+            KeyHint(
+                stringResource(R.string.hint_ok),
+                stringResource(if (onEmpty || onBar) R.string.hint_choose else if (b.column == LiveColumn.CHANNELS) R.string.hint_watch else R.string.hint_open),
+            )
+            if (onEmpty || onBar) {
+                Spacer(Modifier.width(20.dp))
+                KeyHint(stringResource(R.string.hint_back), stringResource(R.string.hint_categories))
+            } else if (b.column == LiveColumn.CHANNELS) {
                 Spacer(Modifier.width(20.dp))
                 KeyHint(stringResource(R.string.hint_menu), stringResource(R.string.options_title))
             }
         }
     }
 }
+
+/** Rows each list gives up while the offline bar shows under them. */
+private const val BAR_ROWS = 2
 
 @Composable
 private fun categoryName(c: LiveCategory): String = when {

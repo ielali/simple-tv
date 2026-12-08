@@ -50,6 +50,10 @@ class LiveCatalog(
     private val places: () -> com.ielali.simpletv.data.WatchFile = { com.ielali.simpletv.data.WatchFile() },
     /** A title TMDB marks adult while such titles are not played (Q8): its result shows no percent. */
     private val adultLocked: (provider: String, type: CatalogType, id: String) -> Boolean = { _, _, _ -> false },
+    /** Try again (M7b): refreshes a subscription, or waits for the refresh already running. */
+    private val refresh: suspend (providerId: String) -> Unit = {},
+    /** When the next daily update runs, epoch millis (State-empty). */
+    private val nextRefresh: () -> Long? = { null },
 ) : LiveData, SearchData {
 
     private fun visible(provider: String, cats: List<CategoryCount>) =
@@ -67,7 +71,7 @@ class LiveCatalog(
                 add(
                     LiveSource(
                         p.id, SourceKind.SUBSCRIPTION, p.name, cats.sumOf { it.count }, cats.size,
-                        offline = !catalogs.status(p.id).ok, hidden = anyHidden,
+                        problem = catalogs.status(p.id).problem(), hidden = anyHidden,
                     ),
                 )
             }
@@ -76,6 +80,12 @@ class LiveCatalog(
             if (yt > 0) add(LiveSource(YOUTUBE, SourceKind.YOUTUBE, "", yt))
         }
     }
+
+    override suspend fun retry(source: LiveSource) {
+        if (source.kind == SourceKind.SUBSCRIPTION) refresh(source.id)
+    }
+
+    override suspend fun nextUpdate(): Long? = nextRefresh()
 
     override suspend fun categories(source: LiveSource): List<LiveCategory> = withContext(Dispatchers.IO) {
         val channels = lineup()

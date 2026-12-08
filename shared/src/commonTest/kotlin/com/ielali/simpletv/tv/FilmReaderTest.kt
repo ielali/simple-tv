@@ -2,6 +2,9 @@ package com.ielali.simpletv.tv
 
 import com.ielali.simpletv.data.Catalog
 import com.ielali.simpletv.data.CatalogItem
+import com.ielali.simpletv.data.CatalogStatus
+import com.ielali.simpletv.data.RefreshFailure
+import com.ielali.simpletv.data.RefreshRun
 import com.ielali.simpletv.data.CatalogType
 import com.ielali.simpletv.data.CategoryChoices
 import com.ielali.simpletv.data.FilmMeta
@@ -40,10 +43,18 @@ class FilmReaderTest {
         Provider("p1", "Harbour", ProviderKind.XTREAM, "http://harbour.example:8080", "user name", "p@ss/word"),
         Provider("p2", "Coast", ProviderKind.M3U, "http://coast.example/list.m3u", "viewer", "secret"),
     )
+    /** Subscriptions their provider has ended (M7b), as their refresh status says. */
+    private var endedSubs = emptySet<String>()
+    private val endedStatus = CatalogStatus().record(
+        RefreshRun(5_000_000, ok = false), null, XtreamApi.Account(true, "Expired", 1_000L, null, null, emptyList()), failure = RefreshFailure.ENDED,
+    )
+    /** Statuses set by a test, by subscription; else [endedSubs] decides. */
+    private val statuses = HashMap<String, CatalogStatus>()
     private val reader = FilmReader(
         store, { id -> providers.firstOrNull { it.id == id } }, { CategoryChoices() }, { revealed }, { hideAdult }, { country },
         cached = { _, type, id -> meta[FilmMeta.key(type, id)] },
         details = { _, _, _, early -> fetches++; part?.let { early(it) }; fetched },
+        status = { statuses[it] ?: if (it in endedSubs) endedStatus else CatalogStatus() },
     )
 
     private val harbour = Catalog(
@@ -339,5 +350,29 @@ class FilmReaderTest {
         revealed = true
         assertNotNull(reader.source(show("s1").ep("101")))
         assertNotNull(reader.source(show("s2").ep("101")))
+    }
+
+    @Test fun `nothing from a subscription its provider has ended plays - its details still show`() = runTest {
+        load()
+        endedSubs = setOf("p1")
+        assertNull(reader.source(film("f1")))
+        assertTrue(reader.shown(film("f1")))
+        assertNotNull(reader.source(film("m1", "p2")))
+        endedSubs = emptySet()
+        assertNotNull(reader.source(film("f1")))
+        loadShows()
+        assertNotNull(reader.source(show("s1").ep("101")))
+        endedSubs = setOf("p1")
+        assertNull(reader.source(show("s1").ep("101")))
+    }
+
+    @Test fun `an outage after the end still plays nothing of it`() = runTest {
+        load()
+        statuses["p1"] = endedStatus.record(RefreshRun(6_000_000, ok = false), null, null, failure = RefreshFailure.UNREACHABLE)
+        assertNull(reader.source(film("f1")))
+        // Renewed: the account answered as in use, though the channels did not come.
+        val renewed = XtreamApi.Account(true, "Active", null, null, null, emptyList())
+        statuses["p1"] = statuses.getValue("p1").record(RefreshRun(7_000_000, ok = false), null, renewed, failure = RefreshFailure.UNREACHABLE)
+        assertNotNull(reader.source(film("f1")))
     }
 }
