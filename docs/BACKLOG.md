@@ -182,6 +182,9 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Later
 
+- **A test harness for the setup page** (M7c plan Q2): `config/index.html` now has routes, a
+  resize repaint and a late second paint; M7c checked them with a scripted browser pass on the
+  emulator. A headless run of the page against a fake API in CI would keep them checked.
 - **"What is playing" on the page** (M7 Q9, ADR-036): the page shows what the TV plays now, in
   either mode, without a stream address.
 - **The TV's PIN checks under the PIN lock** (found in M7 slice 4's review): showing hidden
@@ -377,6 +380,12 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Done
 
+- M7c The setup page's TV settings in sections (#82, ADR-036): On the TV, Locks and remote,
+  Updates and backup, This page and Advanced, each at its own route with a one-line status from
+  the TV; a list beside the section on a laptop, tabs on a tablet, a list then one page per section
+  on a phone, laid out again from memory when the window crosses 820 or 1100 px. Mode, Categories,
+  Backup and the setup switch (now `#/settings/setup`) go back to their section. Page only, no API
+  change. Checked on the emulator; Safari, Firefox and the Kogan's page wait in #20.
 - M7b Handover boards left unbuilt (#61, ADR-036, ADR-038): provider numbers (F3) and empty
   categories in the catalog's schema 4, with the cache refilled after the rebuild (#78); Live TV,
   Films and Series say when a subscription is offline, has ended or has an empty category, with

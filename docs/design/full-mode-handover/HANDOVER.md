@@ -96,7 +96,7 @@ Decided: a channel that fails shows the `No-signal` banner, which keeps retrying
 
 ## 5e. Setup web page (November 2026 update)
 
-`design-web/` holds the updated web page design: `Main.dc.html` is one component and the small files beside it choose a screen. New screens: `Mode-*`, `Backup-*`, `Cats-*`, `Page-*`, `SetPin-phone`, `Forgot-phone`. Changed: the lineup is called My channels, the PIN is required and never shown on the TV, and Forgot PIN asks the TV for a one-time code. Canvas: https://claude.ai/artifact/2Bxh6MVfneqBeoCFdjvta3
+`design-web/` holds the updated web page design: `Main.dc.html` is one component and the small files beside it choose a screen. New screens: `Mode-*`, `Backup-*`, `Cats-*`, `Page-*`, `SetPin-phone`, `Forgot-phone`. Changed: the lineup is called My channels, the PIN is required and never shown on the TV, and Forgot PIN asks the TV for a one-time code. December 2026: TV settings in four sections, `Settings-*` (built in M7c with a fifth, Advanced; ADR-036). Canvas: https://claude.ai/artifact/2Bxh6MVfneqBeoCFdjvta3
 
 ## 5b. Simple-mode screens that change (brief Step 3)
 
