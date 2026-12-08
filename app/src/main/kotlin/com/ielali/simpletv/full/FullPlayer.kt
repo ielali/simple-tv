@@ -20,7 +20,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
@@ -34,6 +36,7 @@ import com.ielali.simpletv.full.theme.TellyDimens
 import com.ielali.simpletv.full.theme.TellyType
 import com.ielali.simpletv.tv.CategoryKind
 import com.ielali.simpletv.tv.LiveChannel
+import com.ielali.simpletv.tv.MiniList
 import com.ielali.simpletv.tv.PlayOrigin
 import com.ielali.simpletv.tv.Player
 import com.ielali.simpletv.tv.PlayerStage
@@ -44,12 +47,20 @@ import com.ielali.simpletv.tv.PlayerStage
  * [digits] are number keys typed and not yet tuned.
  */
 @Composable
-fun FullPlayer(p: Player, digits: String, nowNext: NowNext?, video: @Composable () -> Unit) {
+fun FullPlayer(
+    p: Player,
+    digits: String,
+    nowNext: NowNext?,
+    list: MiniList? = null,
+    tapList: (Int) -> Unit = {},
+    video: @Composable () -> Unit,
+) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (p.stage != PlayerStage.ELSEWHERE) video()
         when (p.stage) {
             PlayerStage.LOADING -> Loading(p.channel)
-            PlayerStage.PLAYING -> if (p.banner) Banner {
+            // The channel list takes the start side: no banner beside it.
+            PlayerStage.PLAYING -> if (p.banner && list == null) Banner {
                 if (p.channel.queue) QueueBanner(p, backTo(p, digits)) else PlayingBanner(p.channel, nowNext, backTo(p, digits))
             }
             PlayerStage.NO_SIGNAL -> {
@@ -69,9 +80,16 @@ fun FullPlayer(p: Player, digits: String, nowNext: NowNext?, video: @Composable 
                 Banner { Notice(p.channel, R.string.player_elsewhere, R.string.player_elsewhere_body, spinner = false, backTo(p, digits)) }
             }
         }
+        // Board Mini-list: solid, on the start side, the picture playing on beside it.
+        list?.let { MiniListView(it, tapList) }
         if (digits.isNotEmpty()) Digits(digits, Modifier.align(Alignment.TopEnd))
     }
 }
+
+/** The arrow toward the start side, which opens the channel list: LEFT, or RIGHT in Arabic. */
+@Composable
+private fun listKey(): String =
+    stringResource(if (LocalLayoutDirection.current == LayoutDirection.Rtl) R.string.hint_right else R.string.hint_left)
 
 /** Where BACK goes: Search for a channel played from its results, Live TV otherwise. */
 /** What BACK does on the banner: cancels typed digits first (Q6), then returns where playback came from. */
@@ -163,6 +181,7 @@ private fun QueueBanner(p: Player, back: Int) {
         KeyHint(stringResource(R.string.hint_left_right), stringResource(R.string.hint_next_back))
         KeyHint(stringResource(R.string.hint_ok), stringResource(if (p.paused) R.string.hint_carry_on else R.string.hint_pause))
         KeyHint(stringResource(R.string.hint_up_down), stringResource(R.string.hint_channel))
+        KeyHint(stringResource(R.string.hint_menu), stringResource(R.string.options_title))
         KeyHint(stringResource(R.string.hint_back), stringResource(back))
     }
 }
@@ -203,8 +222,11 @@ private fun PlayingBanner(ch: LiveChannel, guide: NowNext?, back: Int) {
         } else {
             Spacer(Modifier.weight(1f))
         }
+        // The board's "OK My channels" became the start-side arrow (M7b Q1): OK shows this banner.
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             KeyHint(stringResource(R.string.hint_up_down), stringResource(R.string.hint_channel))
+            if (!ch.playlist) KeyHint(listKey(), stringResource(R.string.option_channel_list))
+            KeyHint(stringResource(R.string.hint_menu), stringResource(R.string.options_title))
             KeyHint(stringResource(R.string.hint_back), stringResource(back))
         }
     }

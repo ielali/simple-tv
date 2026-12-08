@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -385,12 +386,17 @@ class PlaybackControllerTest {
         assertEquals(6, asked.size)
     }
 
-    @Test fun `a live channel keeps left right and ok as they were`() = runTest {
+    @Test fun `a live channel's arrows and OK never move a queue - LEFT opens its list and OK shows the banner`() = runTest {
         val p = player()
         var asked = 0
         p.queueKey = { asked++ }
         p.openSport(1)
-        p.onKey(RemoteKey.RIGHT); p.onKey(RemoteKey.LEFT); p.onKey(RemoteKey.OK)
+        p.onKey(RemoteKey.RIGHT)
+        assertNull(p.miniList.state.value, "the end side's arrow does nothing")
+        p.onKey(RemoteKey.LEFT)
+        assertNotNull(p.miniList.state.value, "the start side's arrow opens the channel list (M7b)")
+        p.onKey(RemoteKey.BACK)
+        p.onKey(RemoteKey.OK)
         assertEquals(0, asked)
         assertTrue(p.state.value!!.banner)
     }

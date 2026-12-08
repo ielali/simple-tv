@@ -216,6 +216,7 @@ class MainActivity : ComponentActivity() {
                 val player by shellVm.live.player.state.collectAsStateWithLifecycle()
                 val guideState by shellVm.guide.state.collectAsStateWithLifecycle()
                 val digits by shellVm.live.player.digits.collectAsStateWithLifecycle()
+                val miniList by shellVm.live.player.miniList.state.collectAsStateWithLifecycle()
                 val editState by shellVm.live.editor.state.collectAsStateWithLifecycle()
                 val padState by shellVm.pad.state.collectAsStateWithLifecycle()
                 val searchState by shellVm.search.state.collectAsStateWithLifecycle()
@@ -258,7 +259,13 @@ class MainActivity : ComponentActivity() {
                 if (film != null) {
                     FilmPlayerView(film, stalled = playback == PlaybackState.REBUFFERING, tapTrack = shellVm.film::tapTrack, video = { WindowVideo(vm.engine.player, subtitles = true) })
                 } else if (live != null) {
-                    FullPlayer(live, digits, nowNext = guideVersion.let { shellVm.nowNext(live.channel) }, video = { WindowVideo(vm.engine.player, subtitles = live.channel.queue) })
+                    FullPlayer(
+                        live, digits, nowNext = guideVersion.let { shellVm.nowNext(live.channel) },
+                        list = miniList, tapList = shellVm.live.player::tapList,
+                        video = { WindowVideo(vm.engine.player, subtitles = live.channel.queue) },
+                    )
+                    // Options over full screen (board Options, M7b), and Move's list from them.
+                    MineEditView(editState, choose = shellVm.live.editor::chooseAt)
                 } else if (details != null) {
                     FilmDetailsView(
                         details, back = if (shellState.tab == Tab.SEARCH) R.string.tab_search else R.string.tab_films,

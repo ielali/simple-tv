@@ -6,6 +6,7 @@ import com.ielali.simpletv.data.Channel
 import com.ielali.simpletv.data.ChannelName
 import com.ielali.simpletv.data.SourceType
 import com.ielali.simpletv.data.playsOnSimpleTv
+import com.ielali.simpletv.youtube.YouTubeEmbed
 
 /**
  * How a channel shows in Live TV, Search and full screen: its name without tags, its chips, and a
@@ -26,6 +27,7 @@ object LiveViews {
             logo = ch.logoUrl?.takeIf { it.isNotBlank() } ?: logo, lineupId = ch.id, providerId = ch.providerId,
             itemId = ch.sourceId, youtube = ch.type == SourceType.YOUTUBE,
             queue = ch.playlist != null && ch.playsOnSimpleTv, rawName = ch.name, epgId = ch.epgId,
+            playlist = ch.type == SourceType.YOUTUBE && YouTubeEmbed.isPlaylist(ch.url),
             providerNumber = providerNumber.takeIf { !numbered },
         )
     }
