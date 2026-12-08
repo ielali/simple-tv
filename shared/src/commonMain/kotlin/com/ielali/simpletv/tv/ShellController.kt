@@ -104,6 +104,11 @@ class ShellController(
         // The film playing turned out to be one that is not played now (Q8), or may no longer be
         // shown (F4): it stops. So does an episode, for its series.
         details?.locked = { film?.close(); trailer?.close() }
+        // Watch on YouTube hands the trailer off only while its title may be played (F4).
+        trailer?.mayHandOff = {
+            val d = details?.state?.value
+            d != null && d.film == trailer?.state?.value?.film && !d.locked && !d.unsure
+        }
         details?.gone = { film?.close(); trailer?.close() }
         seriesDetails?.locked = { film?.close() }
         seriesDetails?.gone = { film?.close() }

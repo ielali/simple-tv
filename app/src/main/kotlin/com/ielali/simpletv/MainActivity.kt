@@ -47,7 +47,6 @@ import com.ielali.simpletv.full.FullPlayer
 import com.ielali.simpletv.full.FullYouTubeSession
 import com.ielali.simpletv.full.FullYouTubeView
 import com.ielali.simpletv.full.TrailerView
-import com.ielali.simpletv.youtube.YouTubeEmbed
 import com.ielali.simpletv.full.PlayerCover
 import com.ielali.simpletv.tv.FullPlayKey
 import com.ielali.simpletv.data.YouTubePlayback
@@ -268,6 +267,13 @@ class MainActivity : ComponentActivity() {
                 val details = detailsState
                 val showOpen = showTitle
                 val episodes = showState
+                // Anything over full screen: YouTube's player, a channel's or a trailer's, stops rather
+                // than be covered (ADR-024, ADR-036), and is built again, with its own deadline, after.
+                val cover = PlayerCover(
+                    options = editState.options != null, reorder = editState.reorder != null, signInCode = code != null,
+                    pinPad = padState != null, modeDialog = shellState.modeDialog != null,
+                    form = formState?.let { it.kind != FormKind.FILTER } == true,
+                )
                 // A film playing covers its details, which cover the tab they were opened from.
                 val trailer = trailerState
                 if (film != null) {
@@ -275,9 +281,8 @@ class MainActivity : ComponentActivity() {
                 } else if (trailer != null) {
                     // A film's trailer over its details (M7b slice 5): YouTube's player, nothing over it.
                     TrailerView(
-                        trailer, inFront = lifeState.isAtLeast(Lifecycle.State.STARTED),
-                        report = { st -> lifecycleScope.launch { shellVm.trailer.report(st) } },
-                        watch = shellVm.trailer::tapWatch,
+                        trailer, show = lifeState.isAtLeast(Lifecycle.State.STARTED) && !cover.covered,
+                        pages = shellVm.trailerPages, watch = shellVm.trailer::tapWatch,
                     )
                 } else if (live != null) {
                     FullPlayer(
@@ -291,12 +296,7 @@ class MainActivity : ComponentActivity() {
                                 FullYouTubeView(yt, live.attempt, shellVm.youtube, m)
                             }
                         },
-                        // Anything over full screen: YouTube's player stops rather than be covered (ADR-024, ADR-036).
-                        covered = PlayerCover(
-                            options = editState.options != null, reorder = editState.reorder != null, signInCode = code != null,
-                            pinPad = padState != null, modeDialog = shellState.modeDialog != null,
-                            form = formState?.let { it.kind != FormKind.FILTER } == true,
-                        ).covered,
+                        covered = cover.covered,
                         video = { WindowVideo(vm.engine.player, subtitles = live.channel.queue) },
                     )
                     // Options over full screen (board Options, M7b), and Move's list from them.

@@ -67,7 +67,9 @@ class ShellFilmTest {
             return shown
         }
         override fun hiddenShown() = hiddenShown
-        override suspend fun held(film: LibraryItem): FilmInfo? = null
+        /** What the TV holds about the film: what a recheck reads. */
+        var held: FilmInfo? = null
+        override suspend fun held(film: LibraryItem): FilmInfo? = held
         override suspend fun fetch(film: LibraryItem, early: suspend (FilmInfo) -> Unit): FilmInfo? {
             this.early?.let { early(it) }
             // Not cancellable, as a network call that has left is not.
@@ -654,18 +656,49 @@ class ShellFilmTest {
         assertEquals("m2", r.live.player.state.value?.channel?.key)
     }
 
-    @Test fun `a trailer whose film turns out adult closes and the details lock`() = runTest {
+    @Test fun `no Trailer is offered before TMDB has said whether the film is adult`() = runTest {
         val r = onPoster()
         // The provider's details come with the trailer; TMDB's adult mark comes after.
         r.data.early = FilmInfo(trailer = "dQw4w9WgXcQ")
         r.data.hold = true
         r.data.fetched = FilmInfo(trailer = "dQw4w9WgXcQ", adult = true)
         r.shell.press(RemoteKey.OK); runCurrent()
-        r.shell.press(RemoteKey.RIGHT, RemoteKey.OK)
-        assertNotNull(r.trailer.state.value)
+        r.shell.press(RemoteKey.RIGHT)
+        assertEquals(1, r.open?.buttons)
+        r.shell.tapPlay(1)
+        assertNull(r.trailer.state.value)
         r.data.waiting.toList().forEach { it.resume(Unit) }; runCurrent()
+        assertEquals(true, r.open?.locked)
+        assertNull(r.open?.trailer)
+    }
+
+    @Test fun `a trailer whose film turns out adult closes and never hands off to YouTube`() = runTest {
+        val r = onTrailerButton()
+        val asked = mutableListOf<String>()
+        r.trailer.openApp = { asked += it; true }
+        r.shell.press(RemoteKey.OK)
+        r.trailer.report(r.trailer.pageShown(), com.ielali.simpletv.youtube.YouTubeReports.STUCK)
+        assertEquals(TrailerStage.REFUSED, r.trailer.state.value?.stage)
+        // The TV learns the title is adult: the trailer goes with Play, and OK opens nothing.
+        r.data.held = FilmInfo(trailer = "dQw4w9WgXcQ", adult = true)
+        r.details.recheck(); runCurrent()
         assertNull(r.trailer.state.value)
         assertEquals(true, r.open?.locked)
+        r.shell.press(RemoteKey.OK)
+        r.trailer.tapWatch()
+        assertTrue(asked.isEmpty())
+    }
+
+    @Test fun `a touch on Trailer from Play opens it and BACK lands on Trailer`() = runTest {
+        val r = onPoster()
+        r.data.fetched = FilmInfo(trailer = "dQw4w9WgXcQ")
+        r.shell.press(RemoteKey.OK); runCurrent()
+        assertEquals(0, r.open?.button)
+        r.shell.tapPlay(1)
+        assertNotNull(r.trailer.state.value)
+        r.shell.press(RemoteKey.BACK)
+        assertNull(r.trailer.state.value)
+        assertEquals(1, r.open?.button)
     }
 
     @Test fun `a trailer whose film is hidden meanwhile closes with its details`() = runTest {

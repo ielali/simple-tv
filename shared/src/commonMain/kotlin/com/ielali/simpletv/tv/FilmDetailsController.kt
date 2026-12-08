@@ -76,12 +76,25 @@ data class FilmDetails(
     val percent: Int? = null,
     /** The button in focus: 0 is Resume (or Play), 1 Start over, then Trailer. */
     val button: Int = 0,
+    /**
+     * Trailer was the button chosen: focus goes back to it when details read again drop the trailer
+     * for a moment and bring it back. Moving off it with the arrows forgets it.
+     */
+    val onTrailer: Boolean = false,
+    /** TMDB's adult mark is still to come while adult titles are not played: no trailer until it is (F4). */
+    val unsure: Boolean = false,
 ) {
     /** Resume and Start over, or Play: the buttons that play the film. */
     val playButtons: Int get() = if (resumeMs != null) 2 else 1
 
-    /** The trailer's YouTube id, when there is one and the film may be played now (a locked title offers none). */
-    val trailer: String? get() = if (locked) null else info?.trailer
+    /**
+     * The trailer's YouTube id, when there is one and the film may be played now: a locked title
+     * offers none, nor one whose adult mark is still to come (F4).
+     */
+    val trailer: String? get() = if (locked || unsure) null else info?.trailer
+
+    /** Focus on button [i], remembered by what it is. */
+    fun focus(i: Int): FilmDetails = copy(button = i, onTrailer = isTrailer(i))
 
     /** The buttons drawn: Resume and Start over, or Play; then Trailer when there is one (M7b slice 5). */
     val buttons: Int get() = playButtons + if (trailer != null) 1 else 0
@@ -134,7 +147,9 @@ data class FilmDetailsResult(
  *   opened from.
  * - A title TMDB marks adult has no Play while such titles are not played (Q8).
  * - Trailer (M7b slice 5) comes after them when the details name one. It arrives with the details,
- *   after the buttons before it: focus stays where it was. A locked title offers none.
+ *   after the buttons before it: focus stays where it was. A locked title offers none, nor one whose
+ *   adult mark is still to come while adult titles are not played (F4). Focus on Trailer is kept by
+ *   name, so details read again that drop it for a moment give it back.
  */
 class FilmDetailsController(
     private val scope: CoroutineScope,
@@ -196,7 +211,7 @@ class FilmDetailsController(
                 return@launch
             }
             val lock = held.value?.adult == true && data.adultLocked()
-            _state.value = withPlace(FilmDetails(film, held.value, loading = true, locked = lock))
+            _state.value = withPlace(FilmDetails(film, held.value, loading = true, locked = lock, unsure = data.adultLocked()))
             opened(film)
             if (lock) locked()
             // A call that fails leaves what is on screen, and Play.
@@ -301,9 +316,12 @@ class FilmDetailsController(
     private fun land(info: FilmInfo?, loading: Boolean) {
         val s = _state.value ?: return
         val lock = info?.adult == true && data.adultLocked()
-        val next = s.copy(info = info, loading = loading, locked = lock)
-        // Trailer may go (the title locked): focus stays on a button that is there.
-        _state.value = next.copy(button = s.button.coerceIn(0, next.buttons - 1))
+        // Until TMDB has answered, the provider's trailer may be an adult title's (F4).
+        val next = s.copy(info = info, loading = loading, locked = lock, unsure = loading && data.adultLocked())
+        // Trailer may go (the title locked, details read again): focus stays on a button that is
+        // there, and goes back to Trailer when it returns.
+        val button = if (s.onTrailer && next.trailer != null) next.playButtons else s.button.coerceIn(0, next.buttons - 1)
+        _state.value = next.copy(button = button)
         if (lock && !s.locked) locked()
     }
 
@@ -321,7 +339,7 @@ class FilmDetailsController(
 
     private fun withPlace(s: FilmDetails): FilmDetails {
         val p = data.place(s.film)
-        return s.copy(resumeMs = WatchProgress.resumeAt(p), percent = WatchProgress.percent(p), button = 0)
+        return s.copy(resumeMs = WatchProgress.resumeAt(p), percent = WatchProgress.percent(p), button = 0, onTrailer = false)
     }
 
     /** What OK on button [i] plays, from where: the film, or its trailer. */
@@ -347,7 +365,7 @@ class FilmDetailsController(
             RemoteKey.LEFT, RemoteKey.RIGHT -> {
                 if (s != null) {
                     val dir = if ((key == RemoteKey.RIGHT) != rtl) 1 else -1
-                    _state.value = s.copy(button = (s.button + dir).coerceIn(0, s.buttons - 1))
+                    _state.value = s.focus((s.button + dir).coerceIn(0, s.buttons - 1))
                 }
                 HANDLED
             }
@@ -359,8 +377,17 @@ class FilmDetailsController(
     /** A touch on Resume (or Play): the film to play, or null when there is none to play. */
     fun tapPlay(): LibraryItem? = tapButton(0).play
 
-    /** A touch on button [i]: 0 Resume or Play, 1 Start over, then Trailer. */
-    fun tapButton(i: Int): FilmDetailsResult = _state.value?.let { start(it, i) } ?: HANDLED
+    /**
+     * A touch on button [i] (or TalkBack's): 0 Resume or Play, 1 Start over, then Trailer. Focus moves
+     * to it first, as the arrows would, so BACK from the trailer lands on Trailer.
+     */
+    fun tapButton(i: Int): FilmDetailsResult {
+        val s = _state.value ?: return HANDLED
+        if (i !in 0 until s.buttons) return HANDLED
+        val chosen = s.focus(i)
+        _state.value = chosen
+        return start(chosen, i)
+    }
 
     private companion object {
         val HANDLED = FilmDetailsResult(true)

@@ -133,6 +133,11 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
     val guide = GuideController(viewModelScope, live, catalog, GuideCatalog(tv.guide), System::currentTimeMillis)
     /** A film's trailer full screen over its details (M7b slice 5): YouTube's player, never the film's. */
     val trailer = TrailerController(viewModelScope)
+    /** The trailer's pages: built and let go on the main thread, their reports heard there too. */
+    val trailerPages = TrailerPages(
+        shown = trailer::pageShown, gone = trailer::pageGone,
+        report = { token, state -> viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main) { trailer.report(token, state) } },
+    )
     val shell = ShellController(live, pad, tv.reveal, search, films, series, details, film, show, guide = guide, form = tv.tvForm, settings = settings, trailer = trailer)
 
     /**

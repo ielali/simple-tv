@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,19 +38,32 @@ import com.ielali.simpletv.tv.TrailerStage
 import com.ielali.simpletv.youtube.YouTubeEmbed
 
 /**
+ * The trailer's pages, as TrailerController counts them: [shown] when one is built (its token), [gone]
+ * when it is let go, and what it reports, on the WebView's thread, with its token.
+ */
+class TrailerPages(val shown: () -> Int, val gone: (Int) -> Unit, val report: (token: Int, state: Int) -> Unit)
+
+/**
  * A film's trailer full screen (M7b slice 5): YouTube's official player edge to edge, with nothing
  * drawn over it (YouTube's rules, ADR-036). Refused, it gives way to a sentence and Watch on YouTube
- * (ADR-031). [inFront]: Telly is on screen; away, the player is let go and its sound stops.
+ * (ADR-031). [show]: Telly is on screen and nothing covers it (PlayerCover); otherwise the player is
+ * let go and its sound stops, and the page built when it shows again waits for its own picture (A2).
  */
 @Composable
-fun TrailerView(t: Trailer, inFront: Boolean, report: (Int) -> Unit, watch: () -> Unit) {
+fun TrailerView(t: Trailer, show: Boolean, pages: TrailerPages, watch: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (t.stage == TrailerStage.REFUSED) {
             Refused(t, watch)
-        } else if (inFront) {
+        } else if (show) {
             key(t.videoId, t.attempt) {
                 val html = remember { YouTubeEmbed.watchHtml(YouTubeEmbed.Target.Video(t.videoId)) }
-                YouTubeWebPage(html, Modifier.fillMaxSize(), report = { _, _, _, _, state -> report(state) })
+                // This page's token: its reports name it, so an earlier page's are not heard.
+                val token = remember { mutableIntStateOf(0) }
+                DisposableEffect(Unit) {
+                    token.intValue = pages.shown()
+                    onDispose { pages.gone(token.intValue) }
+                }
+                YouTubeWebPage(html, Modifier.fillMaxSize(), report = { r -> pages.report(token.intValue, r.state) })
             }
         }
     }

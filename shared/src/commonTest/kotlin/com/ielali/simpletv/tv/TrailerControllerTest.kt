@@ -28,12 +28,13 @@ class TrailerControllerTest {
     @Test fun `a trailer opens loading and plays when YouTube says so`() = runTest {
         val c = controller()
         c.open(film, id)
+        val p = c.pageShown()
         assertEquals(TrailerStage.LOADING, c.s.stage)
         assertEquals(id, c.s.videoId)
         assertEquals(film, c.s.film)
-        c.report(YouTubeReports.BUFFERING)
+        c.report(p, YouTubeReports.BUFFERING)
         assertEquals(TrailerStage.LOADING, c.s.stage)
-        c.report(YouTubeReports.PLAYING)
+        c.report(p, YouTubeReports.PLAYING)
         assertEquals(TrailerStage.PLAYING, c.s.stage)
         // Once playing, the wait for a picture is over: no refusal later.
         advanceTimeBy(TrailerController.LOAD_TIMEOUT_MS * 2); runCurrent()
@@ -43,13 +44,14 @@ class TrailerControllerTest {
     @Test fun `YouTube refusing the trailer offers Watch on YouTube`() = runTest {
         val c = controller()
         c.open(film, id)
-        c.report(YouTubeReports.STUCK)
+        c.report(c.pageShown(), YouTubeReports.STUCK)
         assertEquals(TrailerStage.REFUSED, c.s.stage)
     }
 
     @Test fun `a trailer with no picture in time counts as refused rather than a black screen`() = runTest {
         val c = controller()
         c.open(film, id)
+        c.pageShown()
         advanceTimeBy(TrailerController.LOAD_TIMEOUT_MS - 1); runCurrent()
         assertEquals(TrailerStage.LOADING, c.s.stage)
         advanceTimeBy(2); runCurrent()
@@ -61,11 +63,12 @@ class TrailerControllerTest {
         val asked = mutableListOf<String>()
         c.openApp = { asked += it; true }
         c.open(film, id)
+        val p = c.pageShown()
         // Not before it is refused: OK over a playing trailer does nothing.
-        c.report(YouTubeReports.PLAYING)
+        c.report(p, YouTubeReports.PLAYING)
         assertTrue(c.onKey(RemoteKey.OK).handled)
         assertTrue(asked.isEmpty())
-        c.report(YouTubeReports.STUCK)
+        c.report(p, YouTubeReports.STUCK)
         assertTrue(c.onKey(RemoteKey.OK).handled)
         assertEquals(listOf(id), asked)
         assertFalse(c.s.noApp)
@@ -78,7 +81,7 @@ class TrailerControllerTest {
         val c = controller()
         c.openApp = { false }
         c.open(film, id)
-        c.report(YouTubeReports.STUCK)
+        c.report(c.pageShown(), YouTubeReports.STUCK)
         c.onKey(RemoteKey.OK)
         assertTrue(c.s.noApp)
         assertEquals(TrailerStage.REFUSED, c.s.stage)
@@ -101,8 +104,9 @@ class TrailerControllerTest {
     @Test fun `the trailer ending returns to the details`() = runTest {
         val c = controller()
         c.open(film, id)
-        c.report(YouTubeReports.PLAYING)
-        c.report(YouTubeReports.ENDED)
+        val p = c.pageShown()
+        c.report(p, YouTubeReports.PLAYING)
+        c.report(p, YouTubeReports.ENDED)
         assertNull(c.state.value)
         // Its wait for a picture is gone with it.
         advanceTimeBy(TrailerController.LOAD_TIMEOUT_MS * 2); runCurrent()
@@ -126,8 +130,9 @@ class TrailerControllerTest {
     @Test fun `reports after the trailer closed or for a closed one change nothing`() = runTest {
         val c = controller()
         c.open(film, id)
+        val p = c.pageShown()
         c.close()
-        c.report(YouTubeReports.PLAYING)
+        c.report(p, YouTubeReports.PLAYING)
         assertNull(c.state.value)
         // A new opening starts loading again, with a new attempt for its page.
         c.open(film, id)
@@ -136,5 +141,70 @@ class TrailerControllerTest {
         c.open(film, id)
         assertTrue(c.s.attempt != first)
         assertEquals(TrailerStage.LOADING, c.s.stage)
+    }
+
+    // Review fixes: every page its own wait (A2), old pages' reports, the hand-off's check (F4).
+
+    @Test fun `every new page of the trailer waits for its own picture and never stays black`() = runTest {
+        val c = controller()
+        c.open(film, id)
+        val first = c.pageShown()
+        c.report(first, YouTubeReports.PLAYING)
+        assertEquals(TrailerStage.PLAYING, c.s.stage)
+        // HOME: the page is let go. Nothing is refused while Telly is away.
+        c.pageGone(first)
+        advanceTimeBy(TrailerController.LOAD_TIMEOUT_MS * 2); runCurrent()
+        assertEquals(TrailerStage.PLAYING, c.s.stage)
+        // Back in front, a new page loads the trailer again, with a wait of its own.
+        c.pageShown()
+        assertEquals(TrailerStage.LOADING, c.s.stage)
+        advanceTimeBy(TrailerController.LOAD_TIMEOUT_MS - 1); runCurrent()
+        assertEquals(TrailerStage.LOADING, c.s.stage)
+        advanceTimeBy(2); runCurrent()
+        assertEquals(TrailerStage.REFUSED, c.s.stage)
+    }
+
+    @Test fun `a refused trailer stays refused when its screen comes back`() = runTest {
+        val c = controller()
+        c.open(film, id)
+        c.report(c.pageShown(), YouTubeReports.STUCK)
+        c.pageShown()
+        assertEquals(TrailerStage.REFUSED, c.s.stage)
+    }
+
+    @Test fun `reports from an earlier page change nothing for the trailer on screen`() = runTest {
+        val c = controller()
+        c.open(film, id)
+        val old = c.pageShown()
+        c.close()
+        c.open(film, id)
+        val now = c.pageShown()
+        c.report(old, YouTubeReports.STUCK)
+        c.report(old, YouTubeReports.PLAYING)
+        assertEquals(TrailerStage.LOADING, c.s.stage)
+        c.report(now, YouTubeReports.PLAYING)
+        c.report(old, YouTubeReports.ENDED)
+        assertEquals(TrailerStage.PLAYING, c.s.stage)
+        // A page let go says nothing more either, even before the next one comes.
+        c.pageGone(now)
+        c.report(now, YouTubeReports.ENDED)
+        assertNotNull(c.state.value)
+    }
+
+    @Test fun `Watch on YouTube hands nothing off while the title may not be played`() = runTest {
+        val c = controller()
+        val asked = mutableListOf<String>()
+        var may = false
+        c.openApp = { asked += it; true }
+        c.mayHandOff = { may }
+        c.open(film, id)
+        c.report(c.pageShown(), YouTubeReports.STUCK)
+        c.onKey(RemoteKey.OK)
+        c.tapWatch()
+        assertTrue(asked.isEmpty())
+        assertFalse(c.s.noApp)
+        may = true
+        c.onKey(RemoteKey.OK)
+        assertEquals(listOf(id), asked)
     }
 }
