@@ -382,7 +382,7 @@ the handover's open questions for it (section 8) and records them in ADR-036.
   Films and Series say when a subscription is offline, has ended or has an empty category, with
   Try again (#79); the channel list and Channel options over full screen from Live TV, the Guide
   and Search (#80); YouTube channels in Full mode with their own player session (#81); the Trailer
-  on a film's details (#82).
+  on a film's details (#83).
 
 - M7 First run, typing on the TV, Settings (#10, ADR-033, ADR-036, ADR-037): the PIN is required,
   set at first run or on the page's Set a PIN, changed but never removed (#71); the setup page's
