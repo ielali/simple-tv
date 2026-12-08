@@ -38,6 +38,9 @@ import com.ielali.simpletv.tv.LiveCategory
 import com.ielali.simpletv.tv.LiveChannel
 import com.ielali.simpletv.tv.MiniList
 
+/** The channel list's width: YouTube's player shrinks by it rather than be covered (M7b slice 4). */
+internal val MiniListWidth = 380.dp
+
 /**
  * Board Mini-list (M7b slice 3): the list the channel plays from, a solid panel on the start side
  * over the video, which plays on beside it (ADR-036: nothing see-through over video). It mirrors in
@@ -47,7 +50,7 @@ import com.ielali.simpletv.tv.MiniList
 fun MiniListView(l: MiniList, tap: (Int) -> Unit) {
     val title = listTitle(l.place.category)
     Box(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxHeight().width(380.dp).align(Alignment.CenterStart).background(TellyColors.Ground)) {
+        Row(Modifier.fillMaxHeight().width(MiniListWidth).align(Alignment.CenterStart).background(TellyColors.Ground)) {
             Column(
                 Modifier.weight(1f).fillMaxHeight().semantics { paneTitle = title }
                     .padding(start = TellyDimens.SafeSideH, end = 20.dp, top = TellyDimens.SafeSideV, bottom = TellyDimens.SafeSideV),

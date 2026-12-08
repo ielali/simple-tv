@@ -60,6 +60,9 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
     )
     val live = LiveController(viewModelScope, catalog)
 
+    /** YouTube channels full screen (M7b slice 4): their own player, apart from Simple mode's channel. */
+    val youtube = FullYouTubeSession(viewModelScope, live.player) { tv.ytProgress }
+
     /** The PIN pad that shows hidden categories for the session (F4); tries count with the page's. */
     val pad = PinPad(
         viewModelScope,
