@@ -205,6 +205,20 @@ the handover's open questions for it (section 8) and records them in ADR-036.
   categories (F4) and leaving Simple mode (S6) check the PIN outside `authLock`, so a check that
   read the old PIN just before the page changed it can still pass once. The PIN change on the TV
   already checks again under the lock; take the same lock for the other two.
+- **M7 polish, found on the emulator** (#20, 8 Dec 2026):
+  - First run's language: choosing the TV's own language saves nothing
+    (`FirstRunController.chooseLanguage`), so Settings shows "Same as the TV" and Telly follows a
+    later system change. Save the choice even when it matches.
+  - The PIN pad puts focus back on 5 at each step, so after typing with the number keys the remote's
+    OK adds a 5 instead of confirming. Move focus to OK once 4 digits are in.
+  - "Who is this TV for?": the two cards have different heights; make them match.
+  - Setup page copy puts "Forgot PIN?" mid-sentence ("…use Forgot PIN? until it is on again",
+    "…Forgot PIN? need it on"). Reword in English and Arabic.
+  - Settings → Subscriptions: beside the QR, a subscription's subtitle is cut off ("updated 1 minute
+    …"). Let it wrap to two lines.
+  - Simple mode's empty screen in Arabic wraps the page address after the colon; keep it on one line.
+- **Logo lookup matches generic names**: "Coast Channel 3" got a real station's "3" logo by name
+  (`LogoService`, ADR-027). Skip name lookups for names that are only a word and a number.
 
 - "Open in guide" from Search: Search's live results have no Channel options, so the Guide opens only
   from Live TV's (M6 Q7). Give live results the same options (Watch, Add, Open in guide) with MENU
