@@ -58,4 +58,21 @@ class GuidePlanTest {
         assertNotEquals(GuidePlan.shortFrom("http://a", "Aa", "1234"), GuidePlan.shortFrom("http://a", "BB", "1234"))
         assertTrue(GuidePlan.shortKey("ch", a).startsWith(GuidePlan.shortPrefix("ch")))
     }
+
+    @Test
+    fun `a guide source is read again when due - failed - forced - or gone from the database`() {
+        val h = GuidePlan.HOUR
+        val now = 100 * h
+        // Fresh, good and still stored: skipped.
+        assertFalse(GuidePlan.guideDue(GuidePlan.GuideRead(ok = true, fetchedAt = now - h, channels = 40), stored = 40, now = now, force = false))
+        assertTrue(GuidePlan.guideDue(null, stored = 0, now = now, force = false))
+        assertTrue(GuidePlan.guideDue(GuidePlan.GuideRead(ok = false, fetchedAt = now - h, channels = 0), stored = 0, now = now, force = false))
+        assertTrue(GuidePlan.guideDue(GuidePlan.GuideRead(ok = true, fetchedAt = now - 13 * h, channels = 40), stored = 40, now = now, force = false))
+        assertTrue(GuidePlan.guideDue(GuidePlan.GuideRead(ok = true, fetchedAt = now - h, channels = 40), stored = 40, now = now, force = true))
+        // A rebuilt database (ADR-038, version 4) emptied the tables while the status stayed fresh.
+        assertTrue(GuidePlan.guideDue(GuidePlan.GuideRead(ok = true, fetchedAt = now - h, channels = 40), stored = 0, now = now, force = false))
+        // A guide that had no channels last time is not read again for that alone.
+        assertFalse(GuidePlan.guideDue(GuidePlan.GuideRead(ok = true, fetchedAt = now - h, channels = 0), stored = 0, now = now, force = false))
+    }
 }
+

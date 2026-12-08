@@ -28,6 +28,8 @@ data class CatalogItem(
     val score: Double? = null,
     /** When the provider added it (epoch millis), for "Recently added". */
     val added: Long? = null,
+    /** Live channels: the provider's own channel number (F3: shown, never tuned). */
+    val num: Int? = null,
 )
 
 @Serializable
@@ -49,6 +51,11 @@ data class Catalog(
     val items: List<CatalogItem> = emptyList(),
     /** An M3U playlist's own XMLTV guide link (`x-tvg-url` / `url-tvg`), when it names one. */
     val guideUrl: String? = null,
+    /**
+     * Live categories the provider lists with no channels in them, in its order (Xtream only): Live TV
+     * shows them, and says when they may fill (board State-empty).
+     */
+    val emptyGroups: List<String> = emptyList(),
     /**
      * Kinds this refresh did not load because their category list could not be read: the ones saved
      * last time stay, under their last good names (M5 slice 6, F4). Never written to a file.

@@ -52,6 +52,20 @@ data class CatalogItemRow(
     @ColumnInfo(name = "epg_id") val epgId: String?,
     val score: Double?,
     val added: Long?,
+    /** Live channels: the provider's own number (F3: shown, never tuned). */
+    val num: Int?,
+)
+
+/**
+ * A live category the provider lists with no channels in it (Live TV's State-empty board), in the
+ * provider's order by [position]. Categories with channels come from [CatalogItemRow.grp].
+ */
+@Entity(tableName = "empty_category", primaryKeys = ["provider", "type", "position"])
+data class EmptyCategoryRow(
+    val provider: String,
+    val type: CatalogType,
+    val position: Int,
+    val name: String,
 )
 
 /** Where an item plays from, by the item's [CatalogItemRow.position]. Only playback reads this table. */

@@ -54,6 +54,8 @@ data class LiveChannel(
     val rawName: String? = null,
     /** The provider's guide id (`epg_channel_id` / `tvg-id`), for the Guide (M6). */
     val epgId: String? = null,
+    /** A subscription's channel: the provider's own number, shown but never tuned (F3, M7b). */
+    val providerNumber: Int? = null,
 )
 
 /** One page of a category: the [total] it comes from and the items from [offset]. */

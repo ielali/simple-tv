@@ -27,6 +27,8 @@ data class SearchHit(
     val score: Double? = null,
     /** How much of a film was watched, 1 to 99 (slice 3; M4's Q8). */
     val percent: Int? = null,
+    /** A live channel: the provider's own number (F3, M7b). */
+    val providerNumber: Int? = null,
 )
 
 data class SearchPage(val total: Int, val items: List<SearchHit>)
@@ -463,7 +465,7 @@ class SearchController(
         }
     }
 
-    private fun SearchHit.toChannel() = LiveChannel(key = key, name = name, chips = chips, logo = logo, providerId = providerId, itemId = itemId)
+    private fun SearchHit.toChannel() = LiveViews.hit(this)
 
     companion object {
         /** The filters' order: All, then Live, Films, Series. */

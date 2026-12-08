@@ -111,8 +111,15 @@ class CatalogStore(private val dao: CatalogDao) {
     /** As [listings], each with its address: for playback only (ADR-038). */
     suspend fun playableListings(provider: String, type: CatalogType, id: String): List<CatalogItem> = dao.playable(provider, type, id)
 
-    /** Live TV's categories in the provider's own order (not by size, as the page lists them); "" is "No category". */
-    suspend fun liveCategories(provider: String): List<CategoryCount> = dao.categories(provider, CatalogType.LIVE)
+    /**
+     * Live TV's categories in the provider's own order (not by size, as the page lists them); "" is "No
+     * category". Then the ones the provider lists with no channels, with a count of 0 (State-empty).
+     */
+    suspend fun liveCategories(provider: String): List<CategoryCount> {
+        val counted = dao.categories(provider, CatalogType.LIVE)
+        val names = counted.mapTo(HashSet()) { it.grp }
+        return counted + dao.emptyCategories(provider, CatalogType.LIVE).filter { names.add(it) }.map { CategoryCount(it, 0, Int.MAX_VALUE) }
+    }
 
     /** One page of a live category ([group] "" is "No category") whose names hold every word of [q], without addresses. */
     suspend fun livePage(provider: String, group: String, q: String, offset: Int, limit: Int): Pair<Int, List<CatalogItem>> {

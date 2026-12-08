@@ -289,4 +289,20 @@ class ProviderLoaderTest {
         val r = load(xtream()) as ProviderLoader.Result.Loaded
         assertEquals(listOf("Category 5", "Category 7", null), r.channels.map { it.group })
     }
+
+    @Test
+    fun `a catalog keeps provider numbers and the live categories that hold no channels`() = runTest {
+        liveCategories = 200 to """[{"category_id":"5","category_name":"UK | News"},{"category_id":"9","category_name":"Kids"},{"category_id":7,"category_name":"UK | Sport"},{"category_id":"11","category_name":"Empty Two"}]"""
+        val r = ProviderLoader(panel).loadCatalog(xtream(), hasSaved = false) as ProviderLoader.CatalogResult.Loaded
+        assertEquals(mapOf("News 24" to 1, "Sport 1" to 2, "Mystery" to 3), r.catalog.of(CatalogType.LIVE).associate { it.name to it.num })
+        assertEquals(listOf("Kids", "Empty Two"), r.catalog.emptyGroups)
+    }
+
+    @Test
+    fun `a playlist catalog has no empty categories`() = runTest {
+        apiEnabled = false
+        val r = ProviderLoader(panel).loadCatalog(xtream(), hasSaved = false) as ProviderLoader.CatalogResult.Loaded
+        assertEquals(emptyList<String>(), r.catalog.emptyGroups)
+    }
 }
+

@@ -23,6 +23,8 @@ class ProviderLoader(private val fetcher: TextFetcher) {
             val guideUrl: String? = null,
             /** The live category list could not be read, so the channels' groups are made up ("Category 5"). */
             val categoriesFailed: Boolean = false,
+            /** Every live category the provider lists, in its order, with channels or not (Xtream API only). */
+            val categoryNames: List<String> = emptyList(),
         ) : Result
 
         data class Failed(val message: String) : Result
@@ -68,8 +70,11 @@ class ProviderLoader(private val fetcher: TextFetcher) {
                 url = ch.url,
                 headers = ch.headers,
                 epgId = ch.epgId,
+                num = ch.providerNumber,
             )
         }
+        val used = live.channels.mapNotNullTo(HashSet()) { it.group }
+        val emptyGroups = live.categoryNames.filter { it !in used }.distinct()
         if (live.categoriesFailed && hasSaved) return CatalogResult.Failed(CATEGORIES_FAILED, liveItems)
         val (extra, failed) = if (provider.kind == ProviderKind.XTREAM && live.source == SOURCE_API) {
             val ua = live.channels.firstOrNull()?.headers?.get("User-Agent") ?: agentsFor(provider).first()
@@ -77,7 +82,7 @@ class ProviderLoader(private val fetcher: TextFetcher) {
         } else emptyList<CatalogItem>() to emptySet()
         val keep = if (hasSaved) failed else emptySet()
         return CatalogResult.Loaded(
-            Catalog(provider.id, now, live.source, liveItems + extra.filter { it.type !in keep }, live.guideUrl, keep),
+            Catalog(provider.id, now, live.source, liveItems + extra.filter { it.type !in keep }, live.guideUrl, emptyGroups, keep),
             live.account,
         )
     }
@@ -203,7 +208,10 @@ class ProviderLoader(private val fetcher: TextFetcher) {
             } catch (e: IOException) { null }
             val channels = XtreamApi.parseLiveStreams(streams.body, server, user, pass, categories.orEmpty(), account.formats)
             if (channels.isEmpty()) null
-            else Result.Loaded(withUserAgent(channels, ua), SOURCE_API, account, categoriesFailed = categories == null)
+            else Result.Loaded(
+                withUserAgent(channels, ua), SOURCE_API, account, categoriesFailed = categories == null,
+                categoryNames = categories?.values?.toList().orEmpty(),
+            )
         } catch (e: IOException) {
             null
         }

@@ -205,7 +205,8 @@ class GuideService(
             }
             for (s in srcs) {
                 val old = status(s.id)
-                if (!force && old != null && old.ok && clock() - old.fetchedAt < 12 * HOUR) continue
+                val last = old?.let { GuidePlan.GuideRead(it.ok, it.fetchedAt, it.channels) }
+                if (!GuidePlan.guideDue(last, runCatching { dao.channelCount(s.id) }.getOrDefault(0), clock(), force)) continue
                 val st = withContext(Dispatchers.IO) { download(s, old) }
                 saveStatuses { it + (s.id to st) }
                 if (st.ok) runCatching { rebuildScoped() }

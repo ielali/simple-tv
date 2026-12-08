@@ -105,6 +105,7 @@ object XtreamApi {
                 group = categoryId?.let { categories[it] ?: "Category $it" },
                 sourceId = id,
                 epgId = o["epg_channel_id"].asString()?.trim(),
+                providerNumber = o["num"].asString()?.trim()?.toIntOrNull()?.takeIf { it > 0 },
             )
         }.sortedBy { it.first }.map { it.second }
     }
