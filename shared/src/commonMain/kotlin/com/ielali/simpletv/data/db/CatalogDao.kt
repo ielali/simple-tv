@@ -27,7 +27,9 @@ abstract class CatalogDao {
         val provider = catalog.providerId
         if (CatalogType.LIVE !in catalog.keep) {
             deleteEmptyCategories(provider)
-            insertEmptyCategories(catalog.emptyGroups.mapIndexed { i, name -> EmptyCategoryRow(provider, CatalogType.LIVE, i, name) })
+            // A name that has live channels after all is a category like the others.
+            val used = catalog.items.mapNotNullTo(HashSet()) { item -> item.group.takeIf { item.type == CatalogType.LIVE } }
+            insertEmptyCategories(CatalogRows.emptyCategories(provider, catalog.emptyGroups.filter { it !in used }, catalog.groupOrder))
         }
         if (catalog.keep.isEmpty()) {
             deleteItems(provider)
@@ -77,8 +79,8 @@ abstract class CatalogDao {
     abstract suspend fun categories(provider: String, type: CatalogType): List<CategoryCount>
 
     /** Categories of [type] the provider lists with nothing in them, in its order. */
-    @Query("SELECT name FROM empty_category WHERE provider = :provider AND type = :type ORDER BY position")
-    abstract suspend fun emptyCategories(provider: String, type: CatalogType): List<String>
+    @Query("SELECT * FROM empty_category WHERE provider = :provider AND type = :type ORDER BY position")
+    abstract suspend fun emptyCategories(provider: String, type: CatalogType): List<EmptyCategoryRow>
 
     /**
      * Items in the provider's order. [group] null is every category and "" is "No category";

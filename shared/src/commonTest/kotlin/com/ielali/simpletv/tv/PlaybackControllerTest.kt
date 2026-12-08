@@ -318,6 +318,17 @@ class PlaybackControllerTest {
         assertEquals("Mine 12", p.state.value?.channel?.name)
     }
 
+    @Test fun `given up - its banner shows My channels' number - not the provider's`() = runTest {
+        val data = Data()
+        val p = player(data)
+        // Mine 7 browsed in its subscription: the provider's number, no number of its own.
+        val browsed = data.mine[2].copy(number = null, providerNumber = 101)
+        p.open(browsed, Place(sport, sportCat, "", 1, 5))
+        p.backToMine()
+        assertEquals(7, p.state.value?.channel?.number)
+        assertNull(p.state.value?.channel?.providerNumber)
+    }
+
     @Test fun `a channel no longer among My channels leaves when its list is given up`() = runTest {
         val p = player()
         // Chosen from Sport as one of My channels; its entry has been taken out since.

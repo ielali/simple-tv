@@ -296,6 +296,7 @@ class ProviderLoaderTest {
         val r = ProviderLoader(panel).loadCatalog(xtream(), hasSaved = false) as ProviderLoader.CatalogResult.Loaded
         assertEquals(mapOf("News 24" to 1, "Sport 1" to 2, "Mystery" to 3), r.catalog.of(CatalogType.LIVE).associate { it.name to it.num })
         assertEquals(listOf("Kids", "Empty Two"), r.catalog.emptyGroups)
+        assertEquals(listOf("UK | News", "Kids", "UK | Sport", "Empty Two"), r.catalog.groupOrder)
     }
 
     @Test
@@ -303,6 +304,16 @@ class ProviderLoaderTest {
         apiEnabled = false
         val r = ProviderLoader(panel).loadCatalog(xtream(), hasSaved = false) as ProviderLoader.CatalogResult.Loaded
         assertEquals(emptyList<String>(), r.catalog.emptyGroups)
+    }
+
+    @Test
+    fun `a film or series list that fails is reported as missing`() = runTest {
+        vodStreams = 503 to "busy"
+        val r = ProviderLoader(panel).loadCatalog(xtream(), hasSaved = false) as ProviderLoader.CatalogResult.Loaded
+        assertEquals(setOf(CatalogType.FILM), r.missing)
+        vodStreams = null
+        val ok = ProviderLoader(panel).loadCatalog(xtream(), hasSaved = false) as ProviderLoader.CatalogResult.Loaded
+        assertEquals(emptySet<CatalogType>(), ok.missing)
     }
 }
 

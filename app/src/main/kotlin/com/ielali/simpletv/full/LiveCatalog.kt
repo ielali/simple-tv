@@ -7,7 +7,6 @@ import com.ielali.simpletv.data.CategoryChoices
 import com.ielali.simpletv.data.CategoryVisibility
 import com.ielali.simpletv.data.Channel
 import com.ielali.simpletv.data.ChannelList
-import com.ielali.simpletv.data.ChannelName
 import com.ielali.simpletv.data.MyChannelsEdit
 import com.ielali.simpletv.data.ProviderImport
 import com.ielali.simpletv.data.M3uParser
@@ -16,7 +15,6 @@ import com.ielali.simpletv.data.SourceType
 import com.ielali.simpletv.data.db.CategoryCount
 import com.ielali.simpletv.data.db.HiddenGroups
 import com.ielali.simpletv.tv.SearchData
-import com.ielali.simpletv.tv.SearchHit
 import com.ielali.simpletv.tv.SearchPage
 import com.ielali.simpletv.tv.CategoryKind
 import com.ielali.simpletv.tv.LiveCategory
@@ -224,20 +222,12 @@ class LiveCatalog(
         SearchPage(
             total,
             found.map { (provider, item) ->
-                val parts = ChannelName.split(item.name)
-                SearchHit(
-                    key = "item:$provider:${item.id}", type = item.type, name = parts.name, chips = parts.chips,
-                    year = item.year?.takeIf { it.isNotBlank() }, logo = item.logo?.takeIf { it.isNotBlank() },
-                    providerId = provider, itemId = item.id,
-                    // A film's details show these at once, as they do opened from its poster.
-                    minutes = item.minutes?.takeIf { it > 0 }, score = item.score,
-                    providerNumber = item.num.takeIf { item.type == CatalogType.LIVE },
-                    percent = com.ielali.simpletv.data.WatchProgress.percent(
-                        com.ielali.simpletv.data.WatchProgress.place(watched, provider, item.type, item.id),
-                    )?.takeUnless { adultLocked(provider, item.type, item.id) }
-                        // A series' place is one episode's: "% watched" is a film's alone.
-                        ?.takeIf { item.type == CatalogType.FILM },
-                )
+                val percent = com.ielali.simpletv.data.WatchProgress.percent(
+                    com.ielali.simpletv.data.WatchProgress.place(watched, provider, item.type, item.id),
+                )?.takeUnless { adultLocked(provider, item.type, item.id) }
+                    // A series' place is one episode's: "% watched" is a film's alone.
+                    ?.takeIf { item.type == CatalogType.FILM }
+                LiveViews.searchHit(provider, item, percent)
             },
         )
     }

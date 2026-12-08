@@ -56,6 +56,9 @@ data class Catalog(
      * shows them, and says when they may fill (board State-empty).
      */
     val emptyGroups: List<String> = emptyList(),
+    /** Every live category the provider lists, in its order (Xtream only): where [emptyGroups] go. */
+    @kotlinx.serialization.Transient
+    val groupOrder: List<String> = emptyList(),
     /**
      * Kinds this refresh did not load because their category list could not be read: the ones saved
      * last time stay, under their last good names (M5 slice 6, F4). Never written to a file.

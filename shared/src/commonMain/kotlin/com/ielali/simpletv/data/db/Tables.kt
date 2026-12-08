@@ -66,6 +66,8 @@ data class EmptyCategoryRow(
     val type: CatalogType,
     val position: Int,
     val name: String,
+    /** The category with channels it follows in the provider's list; null when none comes before it. */
+    val after: String?,
 )
 
 /** Where an item plays from, by the item's [CatalogItemRow.position]. Only playback reads this table. */

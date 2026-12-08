@@ -512,7 +512,7 @@ private fun ChannelRow(ch: LiveChannel?, focused: Boolean, onClick: () -> Unit) 
             return@Row
         }
         ch.number?.let { Pill(it.toString(), TellyColors.Gold, TellyColors.Ground, ltr = true, small = true) }
-        if (ch.number == null) ProviderNumber(ch.providerNumber)
+        if (ch.number == null) ProviderNumber(ch.providerNumber, focused)
         LogoTile(ch, 36.dp)
         Text(
             ch.name, color = if (focused) TellyColors.TextOnFocus else TellyColors.Text, fontSize = TellyType.Body, fontWeight = FontWeight.SemiBold,
@@ -614,12 +614,19 @@ internal fun Chip(text: String, focused: Boolean) {
 }
 
 /**
- * A subscription's own number for a channel (F3, M7b): shown, never tuned, so it is not gold, which
- * marks My channels' numbers. Nothing when the provider gives none.
+ * A subscription's own number for a channel (F3, M7b): shown, never tuned, so it is secondary text,
+ * not a gold pill as My channels' numbers are. Nothing when the provider gives none. [focused]: on a
+ * focused (white) row.
  */
 @Composable
-internal fun ProviderNumber(n: Int?, small: Boolean = true) {
-    n?.let { Pill(it.toString(), TellyColors.Line, TellyColors.Text, ltr = true, small = small) }
+internal fun ProviderNumber(n: Int?, focused: Boolean = false, small: Boolean = true) {
+    n?.let {
+        Text(
+            it.toString(), color = if (focused) TellyColors.TextOnFocusMuted else TellyColors.Muted,
+            fontSize = if (small) captionSize() else 18.sp, fontWeight = FontWeight.Normal, maxLines = 1,
+            style = TextStyle(textDirection = TextDirection.Ltr),
+        )
+    }
 }
 
 /** Numbers and tags read left to right in every language (handover section 6). */

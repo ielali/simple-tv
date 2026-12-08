@@ -41,9 +41,31 @@ class LiveViewsTest {
 
     @Test
     fun `digits tune My channels only - a provider number is never a target`() {
-        val mine = listOf(LiveViews.lineup(lineup, numbered = true, logo = null))
-        // 101 is the provider's number of the same channel: the tuner's rule takes the next one up, else the first.
-        assertEquals(7, PlaybackController.resolve(101, mine)?.number)
-        assertEquals(7, PlaybackController.resolve(3, mine)?.number)
+        // My channels 3, 7 and 120; the one numbered 7 is provider 101, the one numbered 120 provider 7.
+        val mine = listOf(
+            LiveViews.lineup(lineup.copy(id = "A", number = 3, sourceId = "1"), numbered = true, logo = null),
+            LiveViews.lineup(lineup, numbered = true, logo = null),
+            LiveViews.lineup(lineup.copy(id = "C", number = 120, sourceId = "7"), numbered = true, logo = null),
+        )
+        // 101 is no lineup number: the next one up is 120, not the channel the provider numbers 101.
+        assertEquals(120, PlaybackController.resolve(101, mine)?.number)
+        // 7 is My channels' 7, not the provider's 7 (lineup 120).
+        assertEquals(7, PlaybackController.resolve(7, mine)?.number)
+        assertEquals(3, PlaybackController.resolve(3, mine)?.number)
+    }
+}
+
+class SearchHitsTest {
+    @Test
+    fun `a live row found by Search carries the provider's number - a film never does`() {
+        val live = CatalogItem(id = "9", name = "UK: News 24", type = CatalogType.LIVE, num = 101)
+        val film = CatalogItem(id = "5", name = "Zorro", type = CatalogType.FILM, num = 3, year = "1998", minutes = 0)
+        assertEquals(101, LiveViews.searchHit("p", live, percent = null).providerNumber)
+        assertEquals("News 24", LiveViews.searchHit("p", live, percent = null).name)
+        assertEquals(101, LiveViews.hit(LiveViews.searchHit("p", live, percent = null)).providerNumber)
+        val f = LiveViews.searchHit("p", film, percent = 40)
+        assertNull(f.providerNumber)
+        assertNull(f.minutes)
+        assertEquals(40, f.percent)
     }
 }

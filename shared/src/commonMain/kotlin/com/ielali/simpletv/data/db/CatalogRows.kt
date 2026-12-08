@@ -33,6 +33,18 @@ object CatalogRows {
         minutes = item.minutes, ext = item.ext, epgId = item.epgId, score = item.score, added = item.added, num = item.num,
     )
 
+    /**
+     * The provider's categories with no channels, each with the category it follows in [order] (the
+     * provider's list) among those that have channels: Live TV puts it back there.
+     */
+    fun emptyCategories(provider: String, empty: List<String>, order: List<String>): List<EmptyCategoryRow> {
+        val emptySet = empty.toSet()
+        val anchors = HashMap<String, String?>()
+        var last: String? = null
+        for (name in order) if (name in emptySet) anchors.getOrPut(name) { last } else last = name
+        return empty.mapIndexed { i, name -> EmptyCategoryRow(provider, CatalogType.LIVE, i, name, anchors[name] ?: last.takeIf { name !in anchors }) }
+    }
+
     fun source(provider: String, position: Int, item: CatalogItem) = ItemSourceRow(
         provider = provider, type = item.type, position = position, url = item.url,
         headers = item.headers.takeIf { it.isNotEmpty() }?.let { json.encodeToString(headersSerializer, it) },

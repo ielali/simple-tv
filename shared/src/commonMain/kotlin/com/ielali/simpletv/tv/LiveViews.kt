@@ -1,6 +1,7 @@
 package com.ielali.simpletv.tv
 
 import com.ielali.simpletv.data.CatalogItem
+import com.ielali.simpletv.data.CatalogType
 import com.ielali.simpletv.data.Channel
 import com.ielali.simpletv.data.ChannelName
 import com.ielali.simpletv.data.SourceType
@@ -36,6 +37,21 @@ object LiveViews {
             key = "item:$provider:${item.id}", name = parts.name, chips = parts.chips,
             logo = item.logo?.takeIf { it.isNotBlank() }, providerId = provider, itemId = item.id,
             rawName = item.name, epgId = item.epgId, providerNumber = item.num,
+        )
+    }
+
+    /**
+     * A row Search found: a live channel with the provider's number; a film's length and score as its
+     * catalog has them, and [percent], how much of it was watched.
+     */
+    fun searchHit(provider: String, item: CatalogItem, percent: Int?): SearchHit {
+        val parts = ChannelName.split(item.name)
+        return SearchHit(
+            key = "item:$provider:${item.id}", type = item.type, name = parts.name, chips = parts.chips,
+            year = item.year?.takeIf { it.isNotBlank() }, logo = item.logo?.takeIf { it.isNotBlank() },
+            providerId = provider, itemId = item.id,
+            minutes = item.minutes?.takeIf { it > 0 }, score = item.score, percent = percent,
+            providerNumber = item.num.takeIf { item.type == CatalogType.LIVE },
         )
     }
 

@@ -158,7 +158,8 @@ class PlaybackController(
             return
         }
         stepJob?.cancel(); target = null
-        _state.value = p.copy(place = Place.mine(i, list.size))
+        // As My channels has it: its own number on the banner, not the provider's (F3).
+        _state.value = p.copy(channel = list[i], place = Place.mine(i, list.size))
     }
 
     fun onKey(key: RemoteKey?, repeat: Boolean = false): PlayerResult {

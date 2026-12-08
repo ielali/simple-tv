@@ -118,7 +118,12 @@ class CatalogStore(private val dao: CatalogDao) {
     suspend fun liveCategories(provider: String): List<CategoryCount> {
         val counted = dao.categories(provider, CatalogType.LIVE)
         val names = counted.mapTo(HashSet()) { it.grp }
-        return counted + dao.emptyCategories(provider, CatalogType.LIVE).filter { names.add(it) }.map { CategoryCount(it, 0, Int.MAX_VALUE) }
+        val empty = dao.emptyCategories(provider, CatalogType.LIVE).filter { names.add(it.name) }
+        if (empty.isEmpty()) return counted
+        // Each goes back after the category it follows in the provider's list, the first ones first.
+        val after = empty.groupBy { it.after?.takeIf { a -> a in names } }
+        fun zero(rows: List<EmptyCategoryRow>?) = rows.orEmpty().map { CategoryCount(it.name, 0, Int.MAX_VALUE) }
+        return zero(after[null]) + counted.flatMap { listOf(it) + zero(after[it.grp]) }
     }
 
     /** One page of a live category ([group] "" is "No category") whose names hold every word of [q], without addresses. */

@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 4,
-    "identityHash": "1b5c05891932c330233bd2eb3d1969fe",
+    "identityHash": "d089de9dcbbd6aad2dc94997234418c8",
     "entities": [
       {
         "tableName": "catalog_info",
@@ -225,7 +225,7 @@
       },
       {
         "tableName": "empty_category",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`provider` TEXT NOT NULL, `type` TEXT NOT NULL, `position` INTEGER NOT NULL, `name` TEXT NOT NULL, PRIMARY KEY(`provider`, `type`, `position`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`provider` TEXT NOT NULL, `type` TEXT NOT NULL, `position` INTEGER NOT NULL, `name` TEXT NOT NULL, `after` TEXT, PRIMARY KEY(`provider`, `type`, `position`))",
         "fields": [
           {
             "fieldPath": "provider",
@@ -250,6 +250,11 @@
             "columnName": "name",
             "affinity": "TEXT",
             "notNull": true
+          },
+          {
+            "fieldPath": "after",
+            "columnName": "after",
+            "affinity": "TEXT"
           }
         ],
         "primaryKey": {
@@ -460,7 +465,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '1b5c05891932c330233bd2eb3d1969fe')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'd089de9dcbbd6aad2dc94997234418c8')"
     ]
   }
 }
