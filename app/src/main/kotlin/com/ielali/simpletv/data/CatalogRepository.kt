@@ -62,6 +62,9 @@ class CatalogRepository(
     val loadedAt: Flow<Map<String, Long>> =
         meta.value.map { m -> m.statuses.mapValues { it.value.lastGood } }.distinctUntilChanged()
 
+    /** How each subscription's refreshes went, as they change: Settings' counts and times follow. */
+    val statuses: Flow<Map<String, CatalogStatus>> = meta.value.map { it.statuses }.distinctUntilChanged()
+
     /** The catalog queries, once the database is ready. */
     suspend fun store(): CatalogStore = store.also { ready.await() }
 

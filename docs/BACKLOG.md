@@ -171,38 +171,6 @@ Screens follow the design handover in `docs/design/full-mode-handover` (ADR-036)
 lists each screen's board, landing focus and component. The milestone that builds a screen settles
 the handover's open questions for it (section 8) and records them in ADR-036.
 
-24. **M7 First run, typing on the TV, Settings (#10).** First run: language, a subscription, My channels
-    (can be skipped), "Who is this TV for?" which sets the mode, then a PIN in either mode. The PIN is
-    required from then on: "Remove the PIN" becomes "Change the PIN", and a TV updated without one
-    keeps working while the page asks for one on its next visit. Typing fields use the system keyboard and show a QR code that opens the
-    page at that form; the TV fills in when the phone sends it. Full mode's Settings screen (Simple
-    mode keeps only the read-only MENU overlay, S1): language, mode, PIN, the web server on or off,
-    the page's address and QR code, subscriptions, about. Turning the server off is refused while
-    the TV is in Simple mode, and switching to Simple turns it back on.
-    **The page's side** follows the November update in `design-web/` (HANDOVER.md §5e), which
-    no item built in full:
-    - Settings becomes the board's hub (`Main.dc.html`, SETTINGS): TV language, this page's
-      appearance, the daily update, how YouTube plays, the PIN ("It can be changed but not removed,
-      and the TV never shows it"), then a **More for this TV** list of rows that each open their
-      own screen, with the current value on the row: Mode (Simple or Full), Categories on the TV
-      ("112 of 118 shown"), Back up and restore ("Last backup 12 November", which needs the TV to
-      record when a backup was last downloaded) and This setup page (On or Off). Home guard,
-      Remote buttons and the about card (address, "Telly version") stay below. The nav keeps
-      Settings lit on every one of those screens.
-    - Mode (`Mode-*`) and Back up and restore (`Backup-*`) move out of the Settings card onto
-      their own screens, as Categories on the TV already is. Backup gets the board's copy: the
-      "This file contains your subscription passwords" warning on export, and on restore the file's
-      date and a Now / Backup comparison before "Replace and restore". The board's "from Living room
-      TV" needs a TV name Telly does not have: leave it out unless one comes with M7's Settings.
-      Mode's board says "holding MENU for 5 seconds"; ADR-039 made it OK or MENU for 4, as the page
-      already says.
-    - This setup page (`Page-*`): the switch for the web server above, with its confirm dialog
-      ("Turn this page off?") and the Simple-mode note that it cannot be turned off.
-    - Set a PIN (`SetPin-*`): the screen a TV updated without a PIN shows on the next visit,
-      before anything else. (The one-time code's screen, `Forgot-*`, came with M3.)
-    - The page still says **Your lineup**: the nav, the lineup's title ("My channels: The numbered
-      channels on this TV. Simple mode plays only these."), the sign-in screen ("This keeps the
-      TV's channels and settings to the people who should change them.") and every other mention.
 25. **M7b Handover boards left unbuilt (#61).** Designs in `design/` that no milestone builds,
     some left for later by M3 to M5, gathered so they land before M8:
     - Live TV's `Sources-offline`: the bar saying when the subscription last updated and a
@@ -230,6 +198,13 @@ the handover's open questions for it (section 8) and records them in ADR-036.
     grid and the key grids.
 
 ## Later
+
+- **"What is playing" on the page** (M7 Q9, ADR-036): the page shows what the TV plays now, in
+  either mode, without a stream address.
+- **The TV's PIN checks under the PIN lock** (found in M7 slice 4's review): showing hidden
+  categories (F4) and leaving Simple mode (S6) check the PIN outside `authLock`, so a check that
+  read the old PIN just before the page changed it can still pass once. The PIN change on the TV
+  already checks again under the lock; take the same lock for the other two.
 
 - "Open in guide" from Search: Search's live results have no Channel options, so the Guide opens only
   from Live TV's (M6 Q7). Give live results the same options (Watch, Add, Open in guide) with MENU
@@ -402,6 +377,12 @@ the handover's open questions for it (section 8) and records them in ADR-036.
 
 ## Done
 
+- M7 First run, typing on the TV, Settings (#10, ADR-033, ADR-036, ADR-037): the PIN is required,
+  set at first run or on the page's Set a PIN, changed but never removed (#71); the setup page's
+  off switch and the page's November update: Settings as a hub, Mode, Back up and restore and This
+  setup page on their own screens, My channels everywhere (#72); typing on the TV with a QR code
+  per form and a single-use token (#73); Full mode's Settings screen with the PIN changed on the TV
+  (#74); first run on a new TV, ending in Simple or Full mode with a PIN set (#75).
 - M6 Guide grid (#9, ADR-020, ADR-036, ADR-038): the grid's model and programme reads per screen,
   with a provider-scoped matching rule (#64); the Guide's controller, its keys and playback from it
   (#65); the Guide tab on My channels: 2.5 hours across, five rows down, the gold now line, the
@@ -450,7 +431,7 @@ the handover's open questions for it (section 8) and records them in ADR-036.
   with the bundled SQLite for Android, iOS and tvOS, on Kotlin 2.2.21 and AGP 8.11.1 (#33); the
   catalogs read from it with the page's answers unchanged, the pre-M2 JSON catalogs moved in once
   (#34); the guide for every channel a day ahead, staged and swapped in, kept for My channels only
-  when too big (#35). Kogan checks: #36.
+  when too big (#35). Kogan checks: #20.
 - M1 Release key, build flavours, export and import (#4, ADR-033, ADR-037): `sideload` and `play`
   flavours, the home guard in `sideload` only (#21); release builds signed in CI with a key held in
   Actions secrets, debug builds as `com.ielali.simpletv.debug` on port 8081 that never take over a TV

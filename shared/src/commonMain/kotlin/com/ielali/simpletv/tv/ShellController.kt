@@ -12,8 +12,12 @@ enum class Tab { LIVE, GUIDE, FILMS, SERIES, SEARCH, SETTINGS }
 /** Where focus is: the tab row, or the open tab's content. */
 enum class ShellFocus { TABS, CONTENT }
 
-/** Settings' rows: the TV mode (M3) and hidden categories (M4); M7 brings the rest of the Settings board. */
-enum class SettingsItem { TV_MODE, HIDDEN_CATEGORIES }
+/**
+ * Settings' sections, top to bottom (board Settings, M7): the TV mode (M3) and hidden categories (M4),
+ * and from M7 subscriptions, language, the PIN, the setup page and About. Which are there depends on
+ * what the shell was given ([ShellController.settingsItems]).
+ */
+enum class SettingsItem { SUBSCRIPTIONS, LANGUAGE, TV_MODE, PIN, SETUP_PAGE, HIDDEN_CATEGORIES, ABOUT }
 
 /** The TV mode dialog (board Mode): the focused card, and whether Simple waits for a second OK. */
 data class ModeDialog(val focused: TvMode, val confirming: Boolean = false, val failed: Boolean = false)
@@ -57,12 +61,23 @@ class ShellController(
     private val seriesDetails: SeriesController? = null,
     /** The Guide (M6); without it the tab says "later". Plays through [live]'s player. */
     private val guide: GuideController? = null,
+    /** Typing on the TV (M7): Add subscription's form; without it Subscriptions has no Add subscription. */
+    private val form: TvForm? = null,
+    /** Settings' lists and the setup page (M7 slice 4); without them Settings has only the TV mode and hidden categories. */
+    val settings: SettingsController? = null,
 ) {
-    /** Settings' rows, top to bottom. */
-    val settingsItems: List<SettingsItem> =
-        if (pad != null && reveal != null) SettingsItem.entries else listOf(SettingsItem.TV_MODE)
+    /** Settings' sections, top to bottom: focus lands on the first. */
+    val settingsItems: List<SettingsItem> = buildList {
+        if (settings != null && form != null) add(SettingsItem.SUBSCRIPTIONS)
+        if (settings != null) add(SettingsItem.LANGUAGE)
+        add(SettingsItem.TV_MODE)
+        if (settings != null && pad?.canChange == true) add(SettingsItem.PIN)
+        if (settings != null) add(SettingsItem.SETUP_PAGE)
+        if (pad != null && reveal != null) add(SettingsItem.HIDDEN_CATEGORIES)
+        if (settings != null) add(SettingsItem.ABOUT)
+    }
 
-    private val _state = MutableStateFlow(ShellState())
+    private val _state = MutableStateFlow(ShellState(settingsItem = settingsItems.first()))
     val state: StateFlow<ShellState> = _state.asStateFlow()
 
     /** Full screen was opened from Search: its BACK returns to Search, not to Live TV. */
@@ -151,6 +166,7 @@ class ShellController(
         val live = live ?: return NOT_HANDLED
         leaveLibraries()
         guide?.hide()
+        settings?.close()
         live.enter()
         _state.value = s.copy(tab = Tab.LIVE, focus = ShellFocus.CONTENT, modeDialog = null)
         return ShellResult(live.onKey(key, rtl = false).handled)
@@ -182,6 +198,8 @@ class ShellController(
         var s = _state.value
         // The PIN pad has every key while it is open: number keys type, and tune nothing (ADR-036).
         if (pad != null && pad.isOpen) return ShellResult(pad.onKey(key, repeat))
+        // A form typed on the TV covers the shell and has every named key: numbers tune nothing (F1).
+        if (form != null && form.hasKeys) return ShellResult(form.onKey(key, repeat))
         if (covered) return onTitleKey(key, s, repeat, rtl)
         if (live?.player?.state?.value == null) fromSearch = false
         // Full screen from Search: up and down move through the live results; BACK returns to Search.
@@ -259,7 +277,7 @@ class ShellController(
         s.modeDialog?.let { return onDialogKey(key, it, rtl) }
         return when (s.focus) {
             ShellFocus.TABS -> onTabKey(key, s, rtl)
-            ShellFocus.CONTENT -> onContentKey(key, s)
+            ShellFocus.CONTENT -> onContentKey(key, s, rtl)
         }
     }
 
@@ -290,35 +308,59 @@ class ShellController(
         }
     }
 
-    private fun onContentKey(key: RemoteKey?, s: ShellState): ShellResult {
+    private fun onContentKey(key: RemoteKey?, s: ShellState, rtl: Boolean): ShellResult {
+        // A section's list, or the setup page's confirmation, has the keys while open.
+        if (settings != null && s.tab == Tab.SETTINGS && settings.isOpen) {
+            val r = settings.onKey(key, rtl)
+            if (r.action == SettingsAction.ADD_SUBSCRIPTION) openForm()
+            return ShellResult(r.handled)
+        }
         val i = settingsItems.indexOf(s.settingsItem).coerceAtLeast(0)
+        val toEnd = if (rtl) RemoteKey.LEFT else RemoteKey.RIGHT
         return when (key) {
             // Up from Settings' top row, or BACK, goes back to the tab row.
             RemoteKey.UP -> {
+                settings?.close()
                 _state.value = if (i > 0) s.copy(settingsItem = settingsItems[i - 1]) else s.copy(focus = ShellFocus.TABS)
                 HANDLED
             }
-            RemoteKey.BACK, RemoteKey.ESCAPE -> { _state.value = s.copy(focus = ShellFocus.TABS); HANDLED }
-            RemoteKey.DOWN -> { _state.value = s.copy(settingsItem = settingsItems[(i + 1).coerceAtMost(settingsItems.lastIndex)]); HANDLED }
+            RemoteKey.BACK, RemoteKey.ESCAPE -> { settings?.close(); _state.value = s.copy(focus = ShellFocus.TABS); HANDLED }
+            RemoteKey.DOWN -> { settings?.close(); _state.value = s.copy(settingsItem = settingsItems[(i + 1).coerceAtMost(settingsItems.lastIndex)]); HANDLED }
             RemoteKey.OK -> { if (s.tab == Tab.SETTINGS) openItem(s.settingsItem, s); HANDLED }
+            // Toward the end side: into the section's list, where it has one.
+            toEnd -> { if (s.tab == Tab.SETTINGS) settings?.enter(s.settingsItem); HANDLED }
             RemoteKey.LEFT, RemoteKey.RIGHT -> HANDLED
             else -> NOT_HANDLED
         }
     }
 
     /**
-     * OK on a Settings row. Hidden categories: the PIN pad while they are hidden; once shown, OK hides
-     * them again, which needs no PIN.
+     * OK on a Settings section. Subscriptions and Language: focus into their list. Hidden categories:
+     * the PIN pad while they are hidden; once shown, OK hides them again, which needs no PIN. PIN:
+     * the pad, to change it (Q7). Setup page: off after a confirmation, or on at once (Q6).
      */
     private fun openItem(item: SettingsItem, s: ShellState) {
         when (item) {
             SettingsItem.TV_MODE -> _state.value = s.copy(modeDialog = ModeDialog(focused = TvMode.FULL))
+            SettingsItem.SUBSCRIPTIONS, SettingsItem.LANGUAGE -> settings?.enter(item)
             SettingsItem.HIDDEN_CATEGORIES -> if (reveal?.shown?.value == true) reveal.hide() else {
                 // A number typed just before would tune a moment later, full screen over the pad.
                 live?.player?.cancelDigits()
                 pad?.open()
             }
+            SettingsItem.PIN -> {
+                live?.player?.cancelDigits()
+                pad?.openChange()
+            }
+            SettingsItem.SETUP_PAGE -> settings?.page()
+            SettingsItem.ABOUT -> Unit
         }
+    }
+
+    /** Add subscription's form (slice 3), over Settings; BACK returns to Subscriptions' list. */
+    private fun openForm() {
+        live?.player?.cancelDigits()
+        form?.open(FormKind.ADD_SUBSCRIPTION)
     }
 
     /** The dialog keeps every named key while it is open; two cards, Full first. */
@@ -353,8 +395,8 @@ class ShellController(
      * without one, like the Kogan's: [onOkHeld] at the platform's long press, [onOkUp] on release.
      */
     fun onOkDown(): Boolean {
-        // While the filter's field is open OK is the field's and the system keyboard's.
-        if (live?.editingFilter == true && _state.value.tab == Tab.LIVE && _state.value.focus == ShellFocus.CONTENT) {
+        // While the filter's field, or a form's, is open OK is the field's and the system keyboard's.
+        if (form?.typing == true || (live?.editingFilter == true && _state.value.tab == Tab.LIVE && _state.value.focus == ShellFocus.CONTENT && form?.hasKeys != true)) {
             okDown = false
             return false
         }
@@ -389,6 +431,7 @@ class ShellController(
 
     /** MENU where Live TV's content would open a channel's options, or a film's tracks; whether they opened. */
     private fun openOptionsByHold(): Boolean {
+        if (form?.hasKeys == true) return false
         // Over a playing film: its subtitles and soundtrack (plan Q6).
         if (pad?.isOpen != true && film?.state?.value != null) return film.openTracks()
         val s = _state.value
@@ -407,12 +450,16 @@ class ShellController(
 
     /** Whether [key] is one the shell would take, without acting on it (for a held key's repeats). */
     private fun onKeyDryRun(key: RemoteKey, s: ShellState): Boolean =
-        s.modeDialog != null || key in setOf(RemoteKey.OK, RemoteKey.BACK, RemoteKey.ESCAPE)
+        s.modeDialog != null || key in setOf(RemoteKey.OK, RemoteKey.BACK, RemoteKey.ESCAPE) ||
+            // A Settings list or the confirmation takes every named key, held ones too.
+            (s.tab == Tab.SETTINGS && s.focus == ShellFocus.CONTENT && settings?.isOpen == true)
 
     /** Full mode opens again (after Simple mode): on Live TV, the tab row focused, no dialog. */
     fun reset() {
-        _state.value = ShellState(); fromSearch = false; okDown = false
+        _state.value = ShellState(settingsItem = settingsItems.first()); fromSearch = false; okDown = false
         closeTitles()
+        form?.close()
+        settings?.close()
         pad?.close(); live?.reset(); search?.reset(); films?.reset(); series?.reset(); guide?.reset()
     }
 
@@ -454,7 +501,7 @@ class ShellController(
     }
 
     /** Opens [tab]; focus stays on the tab row, as after moving to it with the arrows. */
-    fun selectTab(tab: Tab) { if (_state.value.modeDialog == null && pad?.isOpen != true && !covered) move(tab) }
+    fun selectTab(tab: Tab) { if (_state.value.modeDialog == null && pad?.isOpen != true && form?.hasKeys != true && !covered) move(tab) }
 
     /**
      * A touch in Films or Series, while it is the open tab: [act] is what was touched (a poster, a
@@ -477,13 +524,23 @@ class ShellController(
         _state.value = s.copy(tab = Tab.LIVE, focus = ShellFocus.CONTENT)
     }
 
-    /** Opens a Settings row (a tap): the TV mode dialog, or the hidden categories' PIN pad. */
+    /** Opens a Settings section (a tap): as OK on it does. */
     fun openSettingsItem(item: SettingsItem) {
-        if (item !in settingsItems || _state.value.modeDialog != null || pad?.isOpen == true || covered) return
+        if (item !in settingsItems || _state.value.modeDialog != null || pad?.isOpen == true || form?.hasKeys == true || covered) return
         val s = ShellState(tab = Tab.SETTINGS, focus = ShellFocus.CONTENT, settingsItem = item)
         leaveLibraries()
+        settings?.close()
         _state.value = s
         openItem(item, s)
+    }
+
+    /** A tap on [i] of a Settings section's list (Add subscription, a language). */
+    fun tapSettingsList(item: SettingsItem, i: Int) {
+        val c = settings ?: return
+        if (item !in settingsItems || _state.value.modeDialog != null || pad?.isOpen == true || form?.hasKeys == true || covered) return
+        leaveLibraries()
+        _state.value = ShellState(tab = Tab.SETTINGS, focus = ShellFocus.CONTENT, settingsItem = item)
+        if (c.tap(item, i).action == SettingsAction.ADD_SUBSCRIPTION) openForm()
     }
 
     /** A mode card chosen directly: Full closes the dialog, Simple asks for the same confirmation. */
@@ -496,7 +553,11 @@ class ShellController(
     private fun move(tab: Tab) {
         leaveLibraries()
         if (tab == Tab.GUIDE) guide?.open() else guide?.hide()
-        _state.value = _state.value.copy(tab = tab, focus = ShellFocus.TABS)
+        // Settings is left as it opens: no list or confirmation, and on its first section when next opened.
+        settings?.close()
+        val s = _state.value
+        val item = if (tab == Tab.SETTINGS && s.tab != Tab.SETTINGS) settingsItems.first() else s.settingsItem
+        _state.value = s.copy(tab = tab, focus = ShellFocus.TABS, settingsItem = item)
         // Films and Series read their rows as the tab is chosen, and again each time it is.
         library(tab)?.open()
     }

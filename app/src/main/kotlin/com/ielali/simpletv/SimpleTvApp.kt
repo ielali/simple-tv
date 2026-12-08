@@ -40,6 +40,7 @@ import com.ielali.simpletv.tv.TvController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -67,6 +68,57 @@ class SimpleTvApp : Application() {
 
     /** The PIN's rules and the one-time code, shared by the page and the TV (ADR-033). */
     val pinAuth = com.ielali.simpletv.config.PinAuth()
+
+    /**
+     * Taken by every change to the PIN (the page's and the TV's), by export and by an import's commit,
+     * so none races another.
+     */
+    val authLock = kotlinx.coroutines.sync.Mutex()
+
+    /**
+     * The PIN changed on the TV (Settings, M7 Q7): [current] is checked again under the lock, as the
+     * page's change checks its sign-in, so a PIN changed on the page meanwhile is never overwritten.
+     * Everyone signed in on the page is signed out, as after the page's own change.
+     */
+    suspend fun changePin(current: String, new: String): com.ielali.simpletv.tv.PinChange = authLock.withLock {
+        // A restore would put the backup's PIN back: nothing is changed while one waits.
+        if (restoreJournal.pending()) return@withLock com.ielali.simpletv.tv.PinChange.Restoring
+        if (!com.ielali.simpletv.config.PinAuth.isValidPin(new)) return@withLock com.ielali.simpletv.tv.PinChange.Refused(com.ielali.simpletv.tv.PinVerdict.Wrong(0))
+        when (val v = checkPin(current)) {
+            com.ielali.simpletv.tv.PinVerdict.Ok -> {
+                secrets.setPin(new)
+                pinAuth.reset()
+                com.ielali.simpletv.tv.PinChange.Done
+            }
+            else -> com.ielali.simpletv.tv.PinChange.Refused(v)
+        }
+    }
+
+    /**
+     * First run's PIN (M7 slice 5), under the lock every PIN change takes. A PIN the page set
+     * meanwhile is kept: first run is then over with it, as if typed here.
+     */
+    suspend fun setFirstPin(pin: String): com.ielali.simpletv.tv.PinChange = authLock.withLock {
+        if (restoreJournal.pending()) return@withLock com.ielali.simpletv.tv.PinChange.Restoring
+        if (!secrets.current().pin.isNullOrEmpty()) return@withLock com.ielali.simpletv.tv.PinChange.Done
+        if (!com.ielali.simpletv.config.PinAuth.isValidPin(pin)) return@withLock com.ielali.simpletv.tv.PinChange.Refused(com.ielali.simpletv.tv.PinVerdict.Wrong(0))
+        secrets.setPin(pin)
+        pinAuth.reset()
+        com.ielali.simpletv.tv.PinChange.Done
+    }
+
+    /**
+     * First run is over (Q8): the chosen mode, then done, its step and mode cleared. Done is saved
+     * even when the switch could not be, so the TV never asks for first run again; the mode is
+     * Settings' to change then. False when done could not be saved: first run says so and tries again.
+     */
+    suspend fun finishFirstRun(mode: com.ielali.simpletv.data.TvMode): Boolean {
+        val r = runCatching { modes.switchTo(mode) }.getOrNull()
+        if (r?.saved != true) Log.w("TellySetup", "First run could not switch to $mode")
+        return runCatching { settings.update { it.copy(firstRunDone = true, firstRunStep = null, firstRunMode = null) } }
+            .onFailure { Log.e("TellySetup", "Could not save that first run is over", it) }
+            .isSuccess
+    }
 
     /** Hidden categories shown for the session by the PIN (F4, ADR-036). */
     val reveal = com.ielali.simpletv.tv.HiddenReveal()
@@ -144,6 +196,12 @@ class SimpleTvApp : Application() {
 
     private var configServer: ConfigServer? = null
 
+    /** Whether this was an existing install when this process started (M7, FirstRun). */
+    private var householdAtStart = true
+
+    /** Whether first run is over: the saved answer, or until it is saved, what this start found. */
+    fun firstRunDone(): Boolean = com.ielali.simpletv.data.FirstRun.isDone(settings.current().firstRunDone, householdAtStart)
+
     /** Imported backups: staged by the page, put in place at the start of the process (ADR-037). */
     val restoreJournal by lazy { RestoreJournal(filesDir, dirSync = AndroidDirSync) }
 
@@ -169,13 +227,113 @@ class SimpleTvApp : Application() {
     fun restartForRestore(): Boolean = resumed?.get()?.let(restarter::request) ?: false
 
     /**
-     * Starts the setup page's server if it is not running. Simple mode needs it (S6); until M7 adds
-     * the switch to turn it off, it is always on and this only starts it once.
+     * Starts the setup page's server if it is not running. Simple mode always runs it (S6); in Full mode
+     * the household may turn it off (M7, [savePageServer]).
      */
-    fun ensurePageServer(): Boolean = runCatching {
-        val server = configServer ?: ConfigServer(this, page).also { configServer = it }
-        server.start()
-    }.getOrElse { Log.e("SimpleTvPage", "Could not start the page", it); false }
+    fun ensurePageServer(): Boolean = synchronized(pageLock) {
+        localName.paused = false
+        runCatching {
+            val server = configServer ?: ConfigServer(this, page).also { configServer = it }
+            server.start()
+        }.getOrElse { Log.e("SimpleTvPage", "Could not start the page", it); false }
+    }
+
+    /**
+     * Stops the setup page's server and its .local name, unless it was turned on again meanwhile,
+     * Simple mode needs it, or a restore waits (its progress and Cancel are on the page). Under the
+     * same lock as [ensurePageServer], so a switch to Simple mid-stop always ends with the page on.
+     */
+    fun stopPageServer(): Boolean = synchronized(pageLock) {
+        if (com.ielali.simpletv.data.ModeRules.pageRuns(settings.current()) || restoreJournal.pending()) return@synchronized false
+        localName.paused = true
+        runCatching { configServer?.stop() }
+        true
+    }
+
+    private val pageLock = Any()
+
+    /**
+     * Typing on the TV (M7, F1): the one form open on the screen, and its phone half through the page
+     * (config/TvFormRoutes). Its token is the QR code's, 128 random bits.
+     */
+    val tvForm: com.ielali.simpletv.tv.TvForm by lazy {
+        val random = java.security.SecureRandom()
+        com.ielali.simpletv.tv.TvForm(
+            appScope,
+            newToken = { ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) } },
+            submit = ::submitTvForm,
+        )
+    }
+
+    /** The address a phone opens to fill the TV's open form: the page at that form, with its token. */
+    fun formUrl(token: String): String = com.ielali.simpletv.config.NetworkAddress.configUrl(page).trimEnd('/') + "/#/tv-form?t=" + token
+
+    /** What Connect does with a form typed on the TV; null when it worked. */
+    private suspend fun submitTvForm(
+        kind: com.ielali.simpletv.tv.FormKind,
+        values: Map<com.ielali.simpletv.tv.FormField, String>,
+    ): com.ielali.simpletv.tv.FormProblem? {
+        if (kind != com.ielali.simpletv.tv.FormKind.ADD_SUBSCRIPTION) return null
+        // A restore would put back the subscriptions it found: nothing is added while one waits.
+        if (restoreJournal.pending()) return com.ielali.simpletv.tv.FormProblem.RESTORING
+        fun v(f: com.ielali.simpletv.tv.FormField) = values[f].orEmpty()
+        val d = when (
+            val c = com.ielali.simpletv.data.SubscriptionForm.check(
+                v(com.ielali.simpletv.tv.FormField.ADDRESS), v(com.ielali.simpletv.tv.FormField.USERNAME), v(com.ielali.simpletv.tv.FormField.PASSWORD),
+            )
+        ) {
+            is com.ielali.simpletv.data.SubscriptionForm.Check.Problem -> return c.problem
+            is com.ielali.simpletv.data.SubscriptionForm.Check.Ok -> c.details
+        }
+        val provider = com.ielali.simpletv.data.Provider(
+            id = java.util.UUID.randomUUID().toString(), name = d.name, kind = d.kind, url = d.url, username = d.username, password = d.password,
+        )
+        val tried = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { loader.test(provider) }
+        if (tried is ProviderLoader.Result.Failed) return com.ielali.simpletv.data.SubscriptionForm.problemOf(tried.message)
+        // A restore staged while the details were tried would put its own list back: nothing is added.
+        if (restoreJournal.pending()) return com.ielali.simpletv.tv.FormProblem.RESTORING
+        // Added to the list as it is when saved, under the store's lock: a subscription the page saved
+        // meanwhile stays.
+        providers.add(provider)
+        catalog.refreshAsync(provider.id)
+        return null
+    }
+
+    /** When a backup was last downloaded (M7). */
+    val backupHistory by lazy { com.ielali.simpletv.data.BackupHistory(java.io.File(filesDir, "backup_info.json")) }
+
+    /**
+     * Saves whether the page runs, from the page or Settings on the TV (M7); false when refused:
+     * Simple mode keeps it on. Turning it on starts it at once; turning it off is the caller's to
+     * finish, after its answer has gone ([stopPageServer]).
+     */
+    suspend fun savePageServer(on: Boolean): com.ielali.simpletv.data.PageRefusal? {
+        var refused: com.ielali.simpletv.data.PageRefusal? = null
+        settings.update { s ->
+            refused = com.ielali.simpletv.data.ModeRules.pageSwitch(s.mode, on, restoreJournal.pending())
+            if (refused != null) s else s.copy(pageServer = on)
+        }
+        if (refused != null) return refused
+        // A page that would not start (its port taken) is not said to be on: Full mode's switch goes back off.
+        if (on && !ensurePageServer()) {
+            settings.update { s -> if (s.mode == com.ielali.simpletv.data.TvMode.FULL) s.copy(pageServer = false) else s }
+            return com.ielali.simpletv.data.PageRefusal.FAILED
+        }
+        return null
+    }
+
+    /**
+     * Settings' switch for the setup page (M7 slice 4), off the main thread: saved, then started or
+     * stopped. A restore staged between the save and the stop keeps the page on (its progress and
+     * Cancel are there), and the switch goes back on to say so.
+     */
+    suspend fun setPageFromTv(on: Boolean): com.ielali.simpletv.data.PageRefusal? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val refused = savePageServer(on)
+        if (refused != null || on) return@withContext refused
+        if (stopPageServer() || !restoreJournal.pending()) return@withContext null
+        settings.update { it.copy(pageServer = true) }
+        com.ielali.simpletv.data.PageRefusal.RESTORING
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -205,8 +363,21 @@ class SimpleTvApp : Application() {
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
             override fun onActivityDestroyed(activity: Activity) = Unit
         })
+        // Before any store opens its file: an install that has the household's files never sees first
+        // run (S8). A restore just put in place counts as one.
+        householdAtStart = com.ielali.simpletv.data.FirstRun.existingInstall(
+            householdFound = com.ielali.simpletv.data.FirstRun.householdFound { java.io.File(filesDir, it).exists() },
+            updated = runCatching { packageManager.getPackageInfo(packageName, 0).let { it.firstInstallTime != it.lastUpdateTime } }.getOrDefault(true),
+        )
         channels = ChannelRepository(this)
         settings = SettingsRepository(this)
+        com.ielali.simpletv.data.FirstRun.decide(settings.current().firstRunDone, householdAtStart)?.let { done ->
+            // Saved before anything else runs, once in the install's life, so a restart decides nothing again.
+            // A write that fails (a full disk) never stops the TV starting: this start goes on with the
+            // answer in memory, and the next start decides again from the same files.
+            runCatching { kotlinx.coroutines.runBlocking { settings.update { if (it.firstRunDone == null) it.copy(firstRunDone = done) else it } } }
+                .onFailure { Log.e("TellySetup", "Could not save whether first run is over", it) }
+        }
         providers = ProviderRepository(this)
         // A debug build beside the release app never turns its own guard on (S8, BootTakeover).
         guard = YieldingGuard(GuardFactory.create(this)) {
@@ -271,7 +442,10 @@ class SimpleTvApp : Application() {
             androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         appScope.launch {
-            settings.settings.map { it.mode }.distinctUntilChanged().collect { if (it == com.ielali.simpletv.data.TvMode.SIMPLE) reveal.hide() }
+            settings.settings.map { it.mode }.distinctUntilChanged().collect {
+                // Simple mode has no form: one left open in Full mode closes, and its QR code's token with it.
+                if (it == com.ielali.simpletv.data.TvMode.SIMPLE) { reveal.hide(); tvForm.close() }
+            }
         }
         appScope.launch {
             secrets.secrets.map { it.pin }.distinctUntilChanged().drop(1).collect { reveal.pinChanged() }
@@ -304,7 +478,8 @@ class SimpleTvApp : Application() {
         logos = com.ielali.simpletv.data.LogoService(this, appScope, channels, guide, secrets, ytSuggestions, HttpFetcher(readTimeoutMs = 15_000))
         logos.start()
         catalog.startScheduler()
-        ensurePageServer()
+        // Simple mode always runs the page; Full mode as the household chose (M7), and so does its name.
+        if (com.ielali.simpletv.data.ModeRules.pageRuns(settings.current())) ensurePageServer() else localName.paused = true
         // Without the lock some Wi-Fi drivers drop multicast, and questions never arrive.
         multicastLock = runCatching {
             (getSystemService(Context.WIFI_SERVICE) as WifiManager).createMulticastLock("telly-name").apply { setReferenceCounted(false); acquire() }

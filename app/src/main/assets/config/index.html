@@ -576,6 +576,9 @@ async function api(path, opts = {}) {
     showLogin();
     throw new ApiError(body.error, 401, body);
   }
+  // A TV updated without a PIN (M7): nothing else until one is set. Thrown as a 401, like a sign-in, so
+  // every caller that stays quiet while the sign-in screen takes over (toasts, previews) stays quiet now.
+  if (res.status === 403 && body && body.code === 'setpin') { showSetPin(); throw new ApiError(body.error, 401, body); }
   if (!res.ok) throw new ApiError((body && body.error) || 'Something went wrong on the TV. Try again.', res.status, body);
   return body;
 }
@@ -602,6 +605,7 @@ async function apiFile(path, { body, type = 'application/json', headers: extra =
     showLogin();
     throw new ApiError(b.error, 401, b);
   }
+  if (res.status === 403 && b && b.code === 'setpin') { showSetPin(); throw new ApiError(b.error, 401, b); }
   throw new ApiError((b && b.error) || (res.status === 413 ? 'This file is too big to be a Telly backup.' : 'Something went wrong on the TV. Try again.'), res.status, b);
 }
 const GET = (p) => api(p);
@@ -720,7 +724,7 @@ window.addEventListener('resize', () => { const s = sizeClass(); if (s !== curre
 /* ---------- Routes ---------- */
 const NAV = [
   { k: 'home', label: 'Home', short: 'Home', icon: 'home' },
-  { k: 'lineup', label: 'Lineup', short: 'Lineup', icon: 'list' },
+  { k: 'lineup', label: 'My channels', short: 'My channels', icon: 'list' },
   { k: 'add', label: 'Add channel', short: 'Add', icon: 'plus' },
   { k: 'subs', label: 'Subscriptions', short: 'Subscriptions', icon: 'server' },
   { k: 'settings', label: 'TV settings', short: 'Settings', icon: 'gear' },
@@ -737,6 +741,9 @@ const go = (hash) => { if (location.hash === hash) render(); else location.hash 
 let leaving = false;
 window.addEventListener('hashchange', async () => {
   if (leaving) return;
+  // A form's QR code opened in a tab already showing one (scanned again): that form, with its new token.
+  const formToken = tvFormToken();
+  if (formToken !== null) { showTvForm(formToken); return; }
   const prev = route.hashShown;
   if (screens.lineup.dirty() && prev && prev.startsWith('#/lineup') && !location.hash.startsWith('#/lineup')) {
     const n = screens.lineup.changeCount();
@@ -750,7 +757,7 @@ window.addEventListener('beforeunload', (e) => { if (screens.lineup.dirty()) { e
 
 const TITLES = {
   home: ['Home', 'Everything is set up. Here is how the TV is doing.'],
-  lineup: ['Your lineup', 'Channel up and down move through this list. The blue Live TV button shows it on the TV.'],
+  lineup: ['My channels', 'The numbered channels on this TV. Simple mode plays only these.'],
   add: ['Add a channel', 'It gets the next free number. You can change it.'],
   subs: ['Subscriptions', 'Where your channel lists come from.'],
   film: ['New film channel', 'A numbered channel that plays films one after another.'],
@@ -1103,6 +1110,8 @@ const preview = (() => {
 const screens = {};
 let renderSeq = 0;
 async function render() {
+  // Set a PIN stays until a PIN is saved: going back in the browser's history does not get round it.
+  if (setPinShown || tvFormShown) return;
   parseRoute();
   preview.leave(route.name);
   const seq = ++renderSeq;
@@ -1233,10 +1242,10 @@ function tvCard() {
       <div class="cap">ON THE TV NOW</div>
       <div style="font-size:24px;line-height:30px;font-weight:700" dir="auto" class="ell">${esc(ch.name)}</div>
       ${n.title ? `<div dir="auto">${esc(n.title)}</div>` : ''}
-      <div class="cap">${esc([n.preview ? 'Preview, not in your lineup' : kind, how].filter(Boolean).join(' · '))}</div>
+      <div class="cap">${esc([n.preview ? 'Preview, not in My channels' : kind, how].filter(Boolean).join(' · '))}</div>
       ${trackNote(n) ? `<div class="cap" style="color:#FFC857">${esc(trackNote(n))}</div>` : ''}
       ${guideBlock(state.guideNow && state.guideNow[ch.id])}
-      <div class="f fw g8" style="margin-top:6px">${queue ? `<button class="btn" data-ctl="restart" title="Back to the start">${ico('refresh', 18)}Start of this one</button><button class="btn pri" data-ctl="${n.paused ? 'resume' : 'pause'}">${n.paused ? ico('play', 18) + 'Carry on' : '❚❚ Pause'}</button><button class="btn" data-ctl="next">Next${ico('right', 18)}</button>` : '<a class="btn pri" href="#/lineup">Open lineup</a>'}</div>
+      <div class="f fw g8" style="margin-top:6px">${queue ? `<button class="btn" data-ctl="restart" title="Back to the start">${ico('refresh', 18)}Start of this one</button><button class="btn pri" data-ctl="${n.paused ? 'resume' : 'pause'}">${n.paused ? ico('play', 18) + 'Carry on' : '❚❚ Pause'}</button><button class="btn" data-ctl="next">Next${ico('right', 18)}</button>` : '<a class="btn pri" href="#/lineup">Open My channels</a>'}</div>
       ${queue && !n.preview ? `<div class="cap">On the remote: Right for the next one, Left for the start, OK to pause.</div>` : ''}
     </div>
   </section>`;
@@ -1284,7 +1293,7 @@ function paintYtLive() {
     try {
       const r = await saving(() => POST('/api/channels/youtube', { source: s.channelId, name: s.title.slice(0, 60) }), null);
       state.lineup = r.lineup; snapshot(); s.lineupNumber = r.channel.number;
-      toast(`${r.channel.name} is channel ${r.channel.number} now.`, { label: 'Open lineup', run: () => go('#/lineup') });
+      toast(`${r.channel.name} is channel ${r.channel.number} now.`, { label: 'Open My channels', run: () => go('#/lineup') });
       paintYtLive();
     } catch (e) { b.disabled = false; }
   });
@@ -1338,15 +1347,15 @@ screens.home = {
       ${off && state.lastReached ? `<p class="cap" style="margin-top:-8px">Showing what was saved on the TV ${esc(whenPast(state.lastReached))}. You can look around, but changes can't be sent until the TV is back.</p>` : ''}
       <div class="cols">
         <section class="card col g16">
-          <div class="f g12"><h2 class="sec grow">Your lineup</h2><span class="pill info">${plural(lineup.length, 'channel')}</span></div>
+          <div class="f g12"><h2 class="sec grow">My channels</h2><span class="pill info">${plural(lineup.length, 'channel')}</span></div>
           ${lineup.length ? `<div class="htiles" aria-label="Channels">
             ${lineup.slice(0, chipsN).map((c) => `<button type="button" class="htile ${c.id === playingId ? 'playing' : ''}" data-hplay="${esc(c.id)}" title="Play ${esc(c.name)} on the TV" ${off ? 'disabled' : ''}><span class="htlogo"><span class="ini" aria-hidden="true">${typeIco(c.type, 24)}</span>${chLogo(c) ? `<img src="${esc(chLogo(c))}" alt="" loading="lazy" referrerpolicy="no-referrer" onload="this.parentNode.classList.add('hasimg')" onerror="this.remove()">` : ''}<span class="htnum">${esc(c.number)}</span></span><span class="htname" dir="auto">${esc(c.name)}</span></button>`).join('')}
-            ${lineup.length > chipsN ? `<a class="htile" href="#/lineup" title="Open lineup"><span class="htlogo"><span class="ini">+${fmtN(lineup.length - chipsN)}</span></span><span class="htname">more</span></a>` : ''}
+            ${lineup.length > chipsN ? `<a class="htile" href="#/lineup" title="Open My channels"><span class="htlogo"><span class="ini">+${fmtN(lineup.length - chipsN)}</span></span><span class="htname">more</span></a>` : ''}
           </div>
           ${off ? '' : '<p class="cap" style="margin-top:-6px">Tap a channel to play it on the TV.</p>'}` : `<div class="empty"><p class="muted">Nothing on the TV yet. Add your first channel and it appears on the TV straight away.</p></div>`}
           <div class="f g8 fw">
             ${flagged ? `<span class="pill warn">${plural(flagged, 'channel needs', 'channels need')} a look</span>` : ''}
-            <a class="btn ghost" href="#/lineup">Open lineup</a>
+            <a class="btn ghost" href="#/lineup">Open My channels</a>
           </div>
         </section>
         <section class="card col g8">
@@ -1621,7 +1630,7 @@ screens.lineup = (() => {
       </div>
       ${n ? `<div class="savebar" role="region" aria-label="Unsaved changes">
         <span class="icobox pr">${ico('alert', 20)}</span>
-        <div class="grow"><div style="font-weight:700">${plural(n, 'change')} not saved yet</div><div class="cap">${blocked ? 'Give every channel its own number to save.' : 'The TV keeps its current lineup until you save.'}</div></div>
+        <div class="grow"><div style="font-weight:700">${plural(n, 'change')} not saved yet</div><div class="cap">${blocked ? 'Give every channel its own number to save.' : 'The TV keeps My channels as they are until you save.'}</div></div>
         <button class="btn" id="discard">Discard</button><button class="btn pri" id="save" ${blocked ? 'disabled' : ''}>Save to TV</button>
       </div>` : ''}
       ${rows.length ? `<section class="card ${cards ? 'cardsview' : ''}" id="rows">
@@ -1782,7 +1791,7 @@ async function confirmMany(n, start, names = [], adult = false) {
     if (!(await dialog({ title: 'This looks like adult content', text: 'The name suggests these channels are for adults. Hidden categories stay hidden on the TV, but channels in My channels play for anyone pressing channel up or a number.', ok: 'Add them anyway', danger: true }))) return false;
   }
   if (n <= 10) return true;
-  return dialog({ title: `Add ${fmtN(n)} channels?`, text: `They’d all be on channel up and down, numbers ${start} to ${start + n - 1}. The lineup is easiest with 10 to 30 channels; the Live TV button shows the whole list.`, ok: `Add ${fmtN(n)} channels` });
+  return dialog({ title: `Add ${fmtN(n)} channels?`, text: `They’d all be on channel up and down, numbers ${start} to ${start + n - 1}. My channels work best with 10 to 30 channels; the Live TV button shows the whole list.`, ok: `Add ${fmtN(n)} channels` });
 }
 screens.add = (() => {
   const cat = { pid: null, type: 'live', category: null, q: '', items: [], total: 0, selected: new Map(), cats: null, catsShown: 60, loaded: false, refreshing: false };
@@ -1948,7 +1957,7 @@ screens.add = (() => {
     if (cat.type === 'live') {
       // A phone's row has no room for "in your lineup" beside the name and two buttons: it goes under the name.
       const narrow = currentSize === 'phone';
-      const mine = (it) => (it.inLineup ? `<span class="pill ok" ${narrow ? 'style="align-self:flex-start"' : ''}><span class="dot"></span>${narrow ? 'In lineup · ' : 'In your lineup as '}${esc(it.lineupNumber)}</span>` : '');
+      const mine = (it) => (it.inLineup ? `<span class="pill ok" ${narrow ? 'style="align-self:flex-start"' : ''}><span class="dot"></span>${narrow ? 'In My channels · ' : 'In My channels as '}${esc(it.lineupNumber)}</span>` : '');
       list = cat.items.map((it) => `<label class="chk"><input type="checkbox" data-item="${esc(it.id)}" ${cat.selected.has(it.id) ? 'checked' : ''} ${it.inLineup ? 'disabled' : ''}>${logoBox(it.name, it.logo, cat.type)}<span class="grow"><span class="nm" dir="auto">${esc(it.name)}</span>${narrow && it.inLineup ? mine(it) : `<span class="cap" dir="auto">${esc(it.group || 'No category')}</span>`}<span class="pvmark" data-pvmark="${esc(cat.pid + '/' + it.id)}">${preview.markHtml(cat.pid + '/' + it.id)}</span></span>${narrow ? '' : mine(it)}<button class="ibtn bd ${preview.isOn(cat.pid + '/' + it.id) ? 'pvon' : ''}" type="button" data-preview="${esc(cat.pid + '/' + it.id)}" data-pvitem="${esc(it.id)}" aria-label="Preview ${esc(it.name)} on this page" title="Preview here">${ico('eye', 18)}</button><button class="ibtn bd" type="button" data-try="${esc(it.id)}" aria-label="Play ${esc(it.name)} on the TV" title="Play on TV">${ico('play', 18)}</button></label>`).join('');
     } else {
       list = `<div class="postergrid">${cat.items.map(posterTile).join('')}</div>`;
@@ -1983,7 +1992,7 @@ screens.add = (() => {
     try {
       const r = await saving(() => POST('/api/channels/catalog', { providerId: cat.pid, ...sel }), null);
       state.lineup = r.lineup; snapshot(); cat.selected.clear();
-      toast(r.added ? `Added ${plural(r.added, 'channel')}${r.numbers.length ? ' as ' + ranges(r.numbers) : ''}.${r.skipped ? ' ' + fmtN(r.skipped) + ' were already there.' : ''}` : 'Those channels are already in your lineup.', { label: 'Open lineup', run: () => go('#/lineup') });
+      toast(r.added ? `Added ${plural(r.added, 'channel')}${r.numbers.length ? ' as ' + ranges(r.numbers) : ''}.${r.skipped ? ' ' + fmtN(r.skipped) + ' were already there.' : ''}` : 'Those channels are already in My channels.', { label: 'Open My channels', run: () => go('#/lineup') });
       loadItems(false);
     } catch (e) { /* toast shown */ }
   }
@@ -2014,7 +2023,7 @@ screens.add = (() => {
         <span class="ytav" ${s.thumbnail ? `style="background-image:url('${esc(s.thumbnail).replace(/'/g, '%27')}')"` : ''}></span>
         <div class="grow"><div style="font-weight:600" dir="auto" class="ell">${esc(s.title)}</div>
           <div class="cap" dir="auto">${s.live ? `<span class="pill err" style="padding:1px 8px"><span class="dot"></span>Live now</span> ${esc(s.liveTitle || '')}` : 'Not live right now'}</div></div>
-        ${s.lineupNumber ? `<span class="pill ok"><span class="dot"></span>In lineup as ${esc(s.lineupNumber)}</span>` : `<button class="btn" type="button" data-sugadd="${esc(s.channelId)}">Add as ${start}</button>`}
+        ${s.lineupNumber ? `<span class="pill ok"><span class="dot"></span>In My channels as ${esc(s.lineupNumber)}</span>` : `<button class="btn" type="button" data-sugadd="${esc(s.channelId)}">Add as ${start}</button>`}
         ${s.live ? `<button class="ibtn bd" type="button" data-sugplay="${esc(s.channelId)}" aria-label="Play ${esc(s.title)} on the TV" title="Play on TV">${ico('play', 18)}</button>` : ''}
       </div>`).join('') || `<p class="cap" style="padding:8px 4px">${sugFind.trim() ? 'No channel matches.' : 'No subscriptions on this account yet.'}</p>`}</div>
       <p class="cap">A channel added from here always plays that channel's live stream when there is one.</p>
@@ -2026,7 +2035,7 @@ screens.add = (() => {
       try {
         const r = await saving(() => POST('/api/channels/youtube', { source: s.channelId, name: s.title.slice(0, 60) }), null);
         state.lineup = r.lineup; snapshot(); s.lineupNumber = r.channel.number;
-        toast(`${r.channel.name} is channel ${r.channel.number} now.`, { label: 'Open lineup', run: () => go('#/lineup') });
+        toast(`${r.channel.name} is channel ${r.channel.number} now.`, { label: 'Open My channels', run: () => go('#/lineup') });
         paintSuggestions();
       } catch (e) { b.disabled = false; }
     });
@@ -2075,7 +2084,7 @@ screens.add = (() => {
       try {
         const r = await saving(() => POST('/api/channels/youtube', { source, name: yt.name.trim(), number: parseInt(yt.number, 10) }), null);
         state.lineup = r.lineup; snapshot();
-        toast(`${r.channel.name} is channel ${r.channel.number} now.`, { label: 'Open lineup', run: () => go('#/lineup') });
+        toast(`${r.channel.name} is channel ${r.channel.number} now.`, { label: 'Open My channels', run: () => go('#/lineup') });
         yt = { input: '', preview: null, problem: null, busy: false, number: '', name: '' }; paintYt();
       } catch (e) { /* toast */ }
     };
@@ -2125,7 +2134,7 @@ screens.add = (() => {
       try {
         const r = await saving(() => POST('/api/channels/link', { url: link.url.trim(), name: link.name.trim(), number: parseInt(link.number, 10), logoUrl: link.logo.trim() || null }), null);
         state.lineup = r.lineup; snapshot();
-        toast(`${r.channel.name} is channel ${r.channel.number} now.`, { label: 'Open lineup', run: () => go('#/lineup') });
+        toast(`${r.channel.name} is channel ${r.channel.number} now.`, { label: 'Open My channels', run: () => go('#/lineup') });
         link = { url: '', number: '', name: '', logo: '' }; paintLink();
       } catch (e) { /* toast */ }
     };
@@ -2204,7 +2213,7 @@ screens.subs = (() => {
       <div class="divider"></div>
       <div class="col g8">
         <h3 class="sec">Remove this subscription</h3>
-        <p>${mine.length ? `This also removes its ${plural(mine.length, 'channel')} from your lineup (${mine.length === 1 ? 'number' : 'numbers'} ${esc(ranges(mine.map((c) => c.number)))}). The TV will skip those numbers until you fill them. This can't be undone.` : 'None of its channels are in your lineup. This can’t be undone.'}</p>
+        <p>${mine.length ? `This also removes its ${plural(mine.length, 'channel')} from My channels (${mine.length === 1 ? 'number' : 'numbers'} ${esc(ranges(mine.map((c) => c.number)))}). The TV will skip those numbers until you fill them. This can't be undone.` : 'None of its channels are in My channels. This can’t be undone.'}</p>
         <div><button class="btn dng" id="sRemove">Remove ${esc(p.name)}${mine.length ? ' and ' + plural(mine.length, 'channel') : ''}</button></div>
       </div>` : ''}
     </section>`;
@@ -2273,7 +2282,7 @@ screens.subs = (() => {
     if (rm) rm.onclick = async () => {
       const p = edit.original;
       const mine = (state.lineup.channels || []).filter((x) => x.providerId === p.id || (x.playlist && x.playlist.providerId === p.id));
-      const ok = await dialog({ title: `Remove ${p.name}?`, text: mine.length ? `Its ${plural(mine.length, 'channel')} (${ranges(mine.map((x) => x.number))}) leave the lineup too. This can't be undone.` : "This can't be undone.", ok: 'Remove', danger: true });
+      const ok = await dialog({ title: `Remove ${p.name}?`, text: mine.length ? `Its ${plural(mine.length, 'channel')} (${ranges(mine.map((x) => x.number))}) leave My channels too. This can't be undone.` : "This can't be undone.", ok: 'Remove', danger: true });
       if (!ok) return;
       try {
         state.providers = await saving(() => DEL(`/api/providers/${encodeURIComponent(p.id)}`), `Removed ${p.name}.`);
@@ -2910,10 +2919,11 @@ screens.settings = (() => {
     paint();
     // Signed in with the TV's code: the new-PIN form is far down the page, so take the household to it.
     if (changeNote) { const pi = $('#pinIn'); if (pi) { pi.closest('section').scrollIntoView({ block: 'center' }); pi.focus(); } }
-    loadGuideCard(); loadYtAccount(); (state.providers ? Promise.resolve() : loadCore()).then(loadCatsCount).catch(() => {});
+    loadGuideCard(); loadYtAccount();
     const [guard, keys, qr] = await Promise.all([GET('/api/guard').catch(() => null), GET('/api/keys').catch(() => []), state.qr ? state.qr : GET('/api/qr').catch(() => null), loadRatings(true)]);
     if (stale(seq)) return;
-    state.guard = guard; state.keys = keys; state.qr = qr; paint();
+    // A sub-screen (Mode, Backup, This setup page) is not painted again: it may be mid-typing.
+    state.guard = guard; state.keys = keys; state.qr = qr; if (!SUBS[route.parts[0]]) paint();
   }
   const S = () => state.settings;
   async function setSetting(patch, done) {
@@ -2987,7 +2997,7 @@ screens.settings = (() => {
     on('ytChange', () => { ytEdit = true; paintYtAccount(); const i = $('#ytCid'); if (i) i.focus(); });
     on('ytEditCancel', () => { ytEdit = false; paintYtAccount(); });
     on('ytCancel', async () => { try { ytAcc = await POST('/api/youtube/cancel'); clearTimeout(ytT); paintYtAccount(); } catch (e) { if (e.status !== 401) toast(e.message, null, 6000); } });
-    on('ytDisc', async () => { if (!(await dialog({ title: 'Disconnect YouTube?', text: 'The TV forgets your subscriptions and signs out. The client ID and secret stay, so you can connect again. Channels already in your lineup stay.', ok: 'Disconnect', danger: true }))) return; try { ytAcc = await saving(() => POST('/api/youtube/disconnect'), 'Disconnected.'); paintYtAccount(); } catch (e) { /* toast */ } });
+    on('ytDisc', async () => { if (!(await dialog({ title: 'Disconnect YouTube?', text: 'The TV forgets your subscriptions and signs out. The client ID and secret stay, so you can connect again. Channels already in My channels stay.', ok: 'Disconnect', danger: true }))) return; try { ytAcc = await saving(() => POST('/api/youtube/disconnect'), 'Disconnected.'); paintYtAccount(); } catch (e) { /* toast */ } });
     on('ytForget', async () => { if (!(await dialog({ title: 'Forget this client?', text: 'The TV signs out of YouTube and deletes the client ID and secret. You can add a new one afterwards.', ok: 'Forget it', danger: true }))) return; try { ytAcc = await saving(() => DEL('/api/youtube/client'), 'Forgotten.'); ytEdit = false; paintYtAccount(); } catch (e) { /* toast */ } });
     on('ytConn', async () => {
       const c = $('#ytConn', el); const id = $('#ytCid').value.trim(); const sec = $('#ytSec').value;
@@ -3055,30 +3065,22 @@ screens.settings = (() => {
     ['FULL', 'Full mode', 'Live TV, a guide, films, series and search, all with the remote. For a household that wants to browse.'],
   ];
   const modeNow = () => (S().mode === 'FULL' ? 'FULL' : 'SIMPLE');
-  /** The Settings row's caption: shown of all live categories, over every subscription. */
-  let catsCount = null;
-  const catsLine = () => catsCount ? `${fmtN(catsCount.shown)} of ${fmtN(catsCount.total)} shown` : 'Choose which categories show when browsing in Full mode';
-  async function loadCatsCount() {
-    const ps = (state.providers && state.providers.providers) || [];
-    const all = await Promise.all(ps.map((p) => GET(`/api/catalog/${encodeURIComponent(p.id)}/visibility?type=live`).catch(() => null)));
-    const got = all.filter((r) => r && r.loaded);
-    catsCount = got.length ? { shown: got.reduce((a, r) => a + r.shown, 0), total: got.reduce((a, r) => a + r.total, 0) } : null;
-    if (route.name === 'settings') paint();
-  }
+  /** The Settings row's caption: shown of all live categories, over every subscription (/api/status). */
+  const catsLine = () => { const st = state.status || {}; return st.categoriesTotal != null ? `${fmtN(st.categoriesShown)} of ${fmtN(st.categoriesTotal)} shown` : 'Choose which categories show when browsing in Full mode'; };
   function modeCard() {
     const m = modeNow(), name = m === 'FULL' ? 'Full' : 'Simple';
     return `<section class="card col g12" id="modeCard">
       <div class="f g12"><h2 class="sec grow" id="modeH">This TV is in ${name} mode</h2><span class="pill ok"><span class="dot"></span>${name}</span></div>
       <div class="col g8" role="radiogroup" aria-labelledby="modeH">${MODES.map(([k, t, d]) => `<button class="opt ${m === k ? 'on' : ''}" data-mode="${k}" role="radio" aria-checked="${m === k}"><span class="radio"></span><div><div style="font-weight:600">${t}</div><div class="muted">${d}</div></div></button>`).join('')}</div>
-      <p class="hint">Your channels, subscriptions and PIN stay the same in both modes.${m === 'FULL' ? ' Full mode\u2019s screens are still being built: for now the TV shows how to come back here.' : ''}</p>
+      <p class="hint">Your channels, subscriptions and PIN stay the same in both modes.</p>
     </section>`;
   }
   async function switchMode(to) {
     if (to === modeNow()) return;
     const full = to === 'FULL';
     const ok = await dialog(full
-      ? { title: 'Switch this TV to Full mode?', text: 'Everyone using the remote will see Live TV, the guide, films, series and search.' + (noGuard() ? ' The Home button goes to Google TV.' : ' The home guard turns off, and the Home button goes to Google TV.'), ok: 'Switch to Full mode' }
-      : { title: 'Switch this TV to Simple mode?', text: 'The TV will show one channel at a time with a big number. Menus, the guide, films and search go away on the TV. Leaving Simple mode later needs this page.', ok: 'Switch to Simple mode' });
+      ? { title: 'Switch this TV to Full mode?', text: 'Everyone using the remote will see Live TV, the guide, films, series and search. Hidden categories stay hidden until someone enters the PIN on the TV.' + (noGuard() ? ' The Home button goes to Google TV.' : ' The home guard turns off, and the Home button goes to Google TV.'), ok: 'Switch to Full mode' }
+      : { title: 'Switch this TV to Simple mode?', text: 'The TV will show one channel at a time with a big number. Menus, the guide, films and search go away on the TV. Leaving Simple mode later needs the PIN: from this page, or by holding OK or MENU on the remote for 4 seconds.', ok: 'Switch to Simple mode' });
     if (!ok) return;
     try {
       const r = await saving(() => PUT('/api/mode', { mode: to }), null);
@@ -3164,25 +3166,44 @@ screens.settings = (() => {
     }
     const out = !st.pinSet
       ? `<p class="muted">Set a PIN first. The backup holds your subscriptions’ passwords, so only someone with the PIN can download it.</p>`
-      : `${pw('bkPass', 'Choose a passphrase', bk.pass, 'new-password')}${pw('bkAgain', 'Type it again', bk.again, 'new-password')}
+      : `<div class="card f g12" style="padding:12px;align-items:flex-start"><div class="icobox warn">${ico('lock', 20)}</div><div><div style="font-weight:600">This file contains your subscription passwords</div><div class="muted">Keep it somewhere private. Anyone with the file and the passphrase can use your subscriptions.</div></div></div>
+        ${pw('bkPass', 'Passphrase', bk.pass, 'new-password')}${pw('bkAgain', 'Passphrase again', bk.again, 'new-password')}
         <p class="hint" id="bkHint" aria-live="polite">${esc(problem || 'Ready.')}</p>
-        <p class="hint">Keep this passphrase safe. Without it the file cannot be opened, and anyone with both can read your subscriptions’ passwords. Type it the same way when you import.</p>
+        <p class="hint">This is not your PIN. You need the passphrase to restore, and it can’t be recovered if you forget it.</p>
         ${bk.err ? `<p class="hint err" role="alert">${esc(bk.err)}</p>` : ''}
         <div><button class="btn pri" id="bkExport" ${problem || bk.busy ? 'disabled' : ''}>${bk.busy === 'export' ? '<span class="spin"></span>Making the backup…' : 'Download backup'}</button></div>`;
     const s = bk.summary;
+    const made = s ? new Date(s.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+    const cmp = (label, note, now, then) => `<tr><td><div>${label}</div><div class="cap">${note}</div></td><td style="text-align:end">${now}</td><td style="text-align:end;font-weight:700">${then}</td></tr>`;
+    const nw = (s && s.now) || null;
+    const has = (f) => s && s.files.includes(f);
+    const nn = (v) => (nw ? fmtN(v) : '–');
+    const titles = (n) => plural(n, 'title');
     const inn = s
-      ? `<div class="card col g8" style="padding:12px"><div style="font-weight:600" dir="auto">${esc(bk.checkedName || 'The backup')}</div><p class="muted">${esc(bkSummaryText(s))}</p>
-          <p class="hint">Everything in it replaces what this TV has now.${s.hasPin ? ' Afterwards this page asks for the backup’s PIN.' : ''}</p>
+      ? `<div class="card col g8" style="padding:12px"><div style="font-weight:600" dir="auto">${esc(bk.checkedName || 'The backup')}</div><div class="cap">Made on ${esc(made)}</div>
+          <div style="font-weight:600">This will replace what is on the TV now</div>
+          <table class="cmp" style="width:100%;border-collapse:collapse"><thead><tr><th></th><th class="cap" style="text-align:end">Now</th><th class="cap" style="text-align:end">Backup</th></tr></thead><tbody>
+            ${has('channels.json') ? cmp('My channels', 'Numbers and order', nn(nw && nw.channels - nw.filmChannels), fmtN(s.channels - s.filmChannels)) : ''}
+            ${has('providers.json') ? cmp('Subscriptions', 'With their passwords', nn(nw && nw.subscriptions), fmtN(s.subscriptions)) : ''}
+            ${has('channels.json') ? cmp('Film and series channels', 'And their queues', nn(nw && nw.filmChannels), fmtN(s.filmChannels)) : ''}
+            ${has('settings.json') ? cmp('Settings', 'Language, update time, YouTube, hidden categories', 'kept', 'replaced') : ''}
+            ${has('watch_progress.json') ? cmp('Where everyone stopped', 'Films and episodes in progress', nw ? titles(nw.filmPlaces + nw.seriesPlaces) : '–', titles(s.filmPlaces + s.seriesPlaces)) : ''}
+            ${has('guide/overrides.json') ? cmp('Guide matches', 'Which guide listing belongs to which channel', nn(nw && nw.guideMatches), fmtN(s.guideMatches)) : ''}
+          </tbody></table>
+          <p class="muted">${esc(bkSummaryText(s))}</p>
+          <p class="hint">Nothing changes until you confirm. ${st.pinSet ? 'The PIN stays as it is now.' : s.hasPin ? 'Afterwards this page asks for the backup’s PIN.' : ''} The TV restarts Telly when the restore finishes.</p>
           ${bk.ierr ? `<p class="hint err" role="alert">${esc(bk.ierr)}</p>` : ''}
-          <div class="f fw g8"><button class="btn dng" id="bkApply" ${bk.busy ? 'disabled' : ''}>${bk.busy === 'apply' ? '<span class="spin"></span>Replacing…' : 'Replace everything on this TV'}</button><button class="btn ghost" id="bkCancel" ${off}>Cancel</button></div></div>`
+          <div class="f fw g8"><button class="btn dng" id="bkApply" ${bk.busy ? 'disabled' : ''}>${bk.busy === 'apply' ? '<span class="spin"></span>Replacing…' : 'Replace and restore'}</button><button class="btn ghost" id="bkCancel" ${off}>Choose another</button></div></div>`
       : `<div class="f fw g8" style="align-items:center"><label class="btn" ${bk.busy ? 'aria-disabled="true" style="opacity:.5;pointer-events:none"' : ''}>${ico('plus', 18)}${bk.file ? 'Choose another file' : 'Choose the backup file'}<input id="bkFile" class="sr" type="file" accept=".tellybackup" ${off}></label>${bk.file ? `<span class="cap" dir="auto">${esc(bk.file.name)}</span>` : ''}</div>
-        ${pw('bkIPass', 'Its passphrase', bk.ipass, 'off')}
+        ${pw('bkIPass', 'Passphrase for this file', bk.ipass, 'off')}
         ${bk.ierr ? `<p class="hint err" role="alert">${esc(bk.ierr)}</p>` : ''}
         <div><button class="btn" id="bkCheck" ${bk.file && bk.ipass && !bk.busy ? '' : 'disabled'}>${bk.busy === 'check' ? '<span class="spin"></span>Checking…' : 'Check file'}</button></div>`;
-    return `<section class="card col g12" id="backupCard"><h2 class="sec">Backup</h2>
-      <p class="muted">Everything you set up on this TV in one file: channels, subscriptions with their passwords, film channels, settings, keys, the PIN and where films stopped. Use it to move to a new box or to start again.</p>
-      <div class="col g8"><div style="font-weight:600">Download a backup</div>${out}</div>
-      <div class="col g8"><div style="font-weight:600">Restore a backup</div>${inn}</div>
+    return `<section class="card col g12" id="backupCard"><h2 class="sec">Back up this TV</h2>
+      <p class="muted">One file with My channels, your subscriptions, film and series channels, settings, where everyone stopped watching, and guide matches.</p>
+      <div class="col g8">${out}</div>
+    </section>
+    <section class="card col g12"><h2 class="sec">Restore from a backup</h2>
+      <div class="col g8">${inn}</div>
     </section>`;
   }
   function bindBackup(el) {
@@ -3204,6 +3225,7 @@ screens.settings = (() => {
         document.body.appendChild(a); a.click();
         setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
         bk.pass = ''; bk.again = '';
+        state.status = Object.assign({}, state.status, { lastBackupAt: Date.now() });
         toast(`Downloaded ${name}. Keep it, and the passphrase, somewhere safe.`, null, 8000);
       } catch (e) { if (e.status !== 401) bk.err = e.message; }
       bk.busy = ''; paint();
@@ -3244,7 +3266,7 @@ screens.settings = (() => {
     watchRestore();
     const ap = $('#bkApply', el); if (ap) ap.onclick = async () => {
       const name = bk.checkedName || 'the backup';
-      if (!(await dialog({ title: 'Replace everything on this TV?', text: `Its channels, subscriptions, settings, keys and PIN become those in ${name}. What the TV has now is not kept. Telly restarts on the TV to finish.`, ok: 'Replace', danger: true }))) return;
+      if (!(await dialog({ title: 'Replace everything on this TV?', text: `Its channels, subscriptions, settings and keys become those in ${name}.${state.status.pinSet ? ' The PIN stays as it is now.' : ''} What the TV has now is not kept. Telly restarts on the TV to finish.`, ok: 'Replace and restore', danger: true }))) return;
       bk.busy = 'apply'; bk.ierr = ''; paint();
       let r;
       try { r = await POST('/api/backup/apply', { token: bk.summary.token }); }
@@ -3269,7 +3291,7 @@ screens.settings = (() => {
       if (!outcome) { paint(); toast('The TV hasn’t come back yet. Reload this page in a minute.', null, 10000); return; }
       if (outcome === 'stuck') { toast('The TV could not finish restoring: free up space or restart the TV.', null, 12000); setTimeout(() => location.reload(), 4000); return; }
       if (outcome === 'failed') toast('The restore failed; the TV kept its previous settings.', null, 10000);
-      else toast(r.signIn ? 'Restored. Sign in with the backup’s PIN.' : 'Restored. The TV uses the backup now.', null, 8000);
+      else toast(r.signIn ? 'Restored. Sign in with the PIN.' : 'Restored. The TV uses the backup now.', null, 8000);
       setTimeout(() => location.reload(), outcome === 'failed' ? 4000 : 1500);
     };
   }
@@ -3284,7 +3306,7 @@ screens.settings = (() => {
     if (!id || (watching && watching.id === id)) return;
     if (watching) clearInterval(watching.timer);
     const timer = setInterval(async () => {
-      if (route.name !== 'settings' || !state.status || state.status.restoreId !== id) { clearInterval(timer); watching = null; return; }
+      if (route.name !== 'settings' || route.parts[0] !== 'backup' || !state.status || state.status.restoreId !== id) { clearInterval(timer); watching = null; return; }
       let b = null;
       try { const res = await fetch('/api/backup/result?id=' + encodeURIComponent(id), { cache: 'no-store' }); if (res.ok) b = await res.json(); } catch (e) { /* restarting */ }
       if (!b || b.state === 'pending') return;
@@ -3335,8 +3357,71 @@ screens.settings = (() => {
       ${latest.length ? '<button class="btn ghost" id="kClear" style="align-self:flex-start">Clear list</button>' : ''}
     </section>`;
   }
+  /** The PIN card, on the hub. */
+  function pinCard(st) {
+    return `        <section class="card col g12">
+          <div class="f g12"><h2 class="sec grow" id="pinH">PIN</h2>${st.pinSet ? `<span class="pill ok">${ico('lock', 14)}Set</span>` : '<span class="pill warn">Not set</span>'}</div>
+          <p class="muted">Opens this page, shows hidden categories on the TV and leaves Simple mode. 4 to 6 digits. It can be changed but not removed, and the TV never shows it.</p>
+          ${changeNote ? '<p class="hint">You signed in with the TV\u2019s code. Choose a new PIN now.</p>' : ''}
+          ${pinMode ? `<label class="field"><span>${st.pinSet ? 'New PIN' : 'Choose a PIN'}</span>
+              <div class="pin" aria-hidden="true">${Array.from({ length: 6 }, (_, i) => `<span class="${i === pinDraft.length ? 'cur' : ''}">${i < pinDraft.length ? '•' : ''}</span>`).join('')}</div>
+              <input id="pinIn" class="sr" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" value="${esc(pinDraft)}" aria-label="PIN, 4 to 6 digits"></label>
+            <div class="f fw g8"><button class="btn pri" id="pinSave" ${pinDraft.length >= 4 ? '' : 'disabled'}>Save PIN</button><button class="btn" id="pinCancel">Cancel</button></div>`
+            : `<div><button class="btn" id="pinChange">${st.pinSet ? 'Change PIN' : 'Choose a PIN'}</button></div>`}
+        </section>
+`;
+  }
+  /** The board's "More for this TV": each row opens its own screen and shows the current value. */
+  function moreCard() {
+    const st = state.status;
+    const last = st.lastBackupAt ? 'Last backup ' + new Date(st.lastBackupAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }) : 'No backup yet';
+    const row = (href, title, value) => `<a class="li" href="${href}" style="text-decoration:none;color:inherit"><div class="grow"><div style="font-weight:600">${title}</div><div class="cap">${esc(value)}</div></div>${ico('right', 18)}</a>`;
+    return `<section class="card col g8"><h2 class="sec">More for this TV</h2><div class="list">
+      ${row('#/settings/mode', 'Mode', modeNow() === 'FULL' ? 'Full mode' : 'Simple mode')}
+      ${row('#/cats', 'Categories on the TV', catsLine())}
+      ${row('#/settings/backup', 'Back up and restore', st.restorePending ? (st.restoreStuck ? 'The TV could not finish restoring' : 'A restore is waiting') : last)}
+      ${row('#/settings/page', 'This setup page', st.pageServer === false && st.mode === 'FULL' ? 'Off' : 'On')}
+    </div></section>`;
+  }
+  /** This setup page on or off (M7): off only in Full mode. */
+  function pageCard() {
+    const st = state.status; const simple = st.mode !== 'FULL'; const on = simple || st.pageServer !== false;
+    const host = st.configUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
+    return `<section class="card col g12">
+      <div class="f g12"><h2 class="sec grow" id="pgH">This setup page</h2><button class="sw ${on ? 'on' : ''}" id="pageSw" role="switch" aria-checked="${on}" aria-labelledby="pgH" ${simple ? 'disabled' : ''}></button></div>
+      <p class="muted">While it is on, anyone on your Wi-Fi who knows the PIN can open this page at <b dir="ltr">${esc(host)}</b>.</p>
+      <p class="muted">In Full mode everything day to day also works with the remote, so the page is optional.</p>
+      ${simple ? '<div class="card col g4" style="padding:12px"><div style="font-weight:600">When the TV is in Simple mode</div><div class="muted">The page can\u2019t be turned off. It is the only way to change channels and settings on a Simple mode TV.</div></div>' : ''}
+    </section>`;
+  }
+  async function pageOff() {
+    const ok = await dialog({ title: 'Turn this page off?', text: 'It stops working straight away on every phone and computer, including this one. To turn it back on, use the remote: Settings on the TV, then Setup page.', ok: 'Turn off', cancel: 'Keep it on', danger: true });
+    if (!ok) return;
+    try {
+      await saving(() => PUT('/api/page', { on: false }), null);
+      $('#app').innerHTML = `<div class="solo grow"><div class="center col g16" style="max-width:420px"><div class="logo-mark">${TELLY_MARK}</div><h1 class="h1">This page is off</h1><p class="muted">To turn it back on, use the remote: Settings on the TV, then Setup page.</p></div></div>`;
+      document.title = 'This page is off · Telly';
+    } catch (e) { paint(); }
+  }
+  /** Mode, Back up and restore, This setup page: each on its own screen, Settings lit in the nav. */
+  const SUBS = {
+    mode: ['Mode', 'Simple or Full, for this TV.', () => modeCard()],
+    backup: ['Back up and restore', 'Everything you set up on this TV, in one file.', () => backupCard()],
+    page: ['This setup page', 'This page, on the home Wi-Fi.', () => pageCard()],
+  };
+  function paintSub(el, key) {
+    const [title, sub, card] = SUBS[key];
+    setTitle(title, sub);
+    el.innerHTML = `<div class="col g16" style="max-width:640px"><a class="btn ghost" href="#/settings" style="align-self:flex-start;padding-inline-start:0">${ico('right', 18)}Settings</a>${card()}</div>`;
+    const back = el.querySelector('a.btn svg'); if (back) back.style.transform = 'scaleX(-1)';
+    el.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => switchMode(b.dataset.mode); });
+    if (key === 'backup') bindBackup(el);
+    const sw = $('#pageSw', el); if (sw && !sw.disabled) sw.onclick = () => { if (sw.classList.contains('on')) pageOff(); };
+  }
   function paint() {
     const el = $('#content'); if (!el || route.name !== 'settings') return;
+    if (SUBS[route.parts[0]] && state.status && state.settings) { paintSub(el, route.parts[0]); return; }
+    setTitle(TITLES.settings[0], TITLES.settings[1]);
     const s = S(); const st = state.status; const theme = store.get('stv.theme', 'system');
     const lang = s.language || '';
     const clockNow = s.showClock === false ? 'off' : (s.clockSize === 'LARGE' ? 'LARGE' : 'SMALL');
@@ -3346,11 +3431,16 @@ screens.settings = (() => {
     el.innerHTML = `<div class="g2">
       <div class="col g24">
         <h2 class="grp">Viewing</h2>
-        ${modeCard()}
-        <section class="card col g8"><div class="list"><a class="li" href="#/cats" style="text-decoration:none;color:inherit"><div class="grow"><div style="font-weight:600">Categories on the TV</div><div class="cap">${catsLine()}</div></div>${ico('right', 18)}</a></div></section>
         <section class="card col g12"><h2 class="sec">TV language</h2>
           <div class="seg full" role="radiogroup">${[['', 'Same as the TV'], ['en', 'English'], ['ar', 'العربية']].map(([k, l]) => `<button data-lang="${k}" class="${lang === k ? 'on' : ''}" role="radio" aria-checked="${lang === k}" ${k === 'ar' ? 'lang="ar" dir="rtl"' : ''}>${l}</button>`).join('')}</div>
           <p class="hint">Changes the words on the TV screen, like the channel banner. This page stays in English.</p></section>
+        <section class="card col g12"><h2 class="sec">Appearance of this page</h2>
+          <div class="seg full" role="radiogroup">${[['system', 'Same as my device'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button data-theme="${k}" class="${theme === k ? 'on' : ''}" role="radio" aria-checked="${theme === k}">${l}</button>`).join('')}</div>
+          <p class="hint">Applies on this phone or computer only.</p></section>
+        <section class="card col g12"><h2 class="sec">Daily channel list update</h2>
+        <p class="muted">The TV refreshes your subscriptions' channel lists once a day.</p>
+        <label class="field"><span>Update at</span><span class="inp" style="max-width:200px"><input id="rTime" type="time" value="${esc(s.catalogRefreshTime || '04:00')}" step="300"></span></label>
+        <p class="hint">Pick a time when nobody is watching. You can also refresh any subscription now.${st.nextRefresh ? ' Next update ' + esc(whenNext(st.nextRefresh)) + '.' : ''}</p></section>
         <section class="card col g12"><h2 class="sec">On the TV</h2>
           <div class="col g8"><div><div style="font-weight:600" id="clockH">Clock in the corner</div><div class="cap">The time over the top corner of the picture while watching. It has no box behind it, so it covers very little.</div></div>
             <div class="seg full" role="radiogroup" aria-labelledby="clockH">${[['off', 'Off'], ['SMALL', 'Small'], ['LARGE', 'Large']].map(([k, l]) => `<button data-clock="${k}" class="${clockNow === k ? 'on' : ''}" role="radio" aria-checked="${clockNow === k}">${l}</button>`).join('')}</div></div>
@@ -3358,6 +3448,8 @@ screens.settings = (() => {
         <section class="card col g12"><h2 class="sec">How YouTube plays</h2>
           ${[['EMBEDDED', 'Inside Telly', 'Simplest. Shows ads, and doesn’t use any account.'], ['YOUTUBE_APP', 'In the YouTube app', 'Uses the account signed in on the TV. With Premium there are no ads. Up and down still change channel.']].map(([k, t, d]) => `<button class="opt ${s.youtubePlayback === k ? 'on' : ''}" data-yt="${k}" role="radio" aria-checked="${s.youtubePlayback === k}"><span class="radio"></span><div><div style="font-weight:600">${t}</div><div class="muted">${d}</div></div></button>`).join('')}
           <p class="hint">Playlist channels always play inside Telly, signed out, so the remote can move through them. They can show ads.</p></section>
+        ${pinCard(st)}
+        ${moreCard()}
         ${guardCard()}
       </div>
       <div class="col g24">
@@ -3367,34 +3459,16 @@ screens.settings = (() => {
           <div class="grow col g8" style="min-width:180px"><h2 class="sec">This TV</h2><div>Open this page on any phone on the same Wi-Fi:</div><div style="font-weight:700" dir="ltr">${esc(host)}</div><div class="cap">Telly version ${esc(st.appVersion)}</div>
           ${st.pinSet && state.token ? '<div><button class="btn ghost" id="signOut" style="padding:0">Sign out on this device</button></div>' : ''}</div>
         </section>
-        <section class="card col g12">
-          <div class="f g12"><h2 class="sec grow" id="pinH">Lock this page with a PIN</h2><button class="sw ${st.pinSet ? 'on' : ''}" id="pinSw" role="switch" aria-checked="${st.pinSet}" aria-labelledby="pinH"></button></div>
-          <p class="muted">${st.pinSet ? 'This page asks for the PIN. It also leaves Simple mode on the TV: hold OK on the remote for 4 seconds, then type it. The TV never shows it; if you forget it, this page can ask the TV for a one-time code.' : 'Anyone on your Wi-Fi can open this page today. A PIN of 4 to 6 digits keeps it to you, and lets you leave Simple mode from the remote.'}</p>
-          ${changeNote ? '<p class="hint">You signed in with the TV\u2019s code. Choose a new PIN now.</p>' : ''}
-          ${pinMode ? `<label class="field"><span>${st.pinSet ? 'New PIN' : 'Choose a PIN'}</span>
-              <div class="pin" aria-hidden="true">${Array.from({ length: 6 }, (_, i) => `<span class="${i === pinDraft.length ? 'cur' : ''}">${i < pinDraft.length ? '•' : ''}</span>`).join('')}</div>
-              <input id="pinIn" class="sr" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" value="${esc(pinDraft)}" aria-label="PIN, 4 to 6 digits"></label>
-            <div class="f fw g8"><button class="btn pri" id="pinSave" ${pinDraft.length >= 4 ? '' : 'disabled'}>Save PIN</button><button class="btn" id="pinCancel">Cancel</button></div>`
-            : st.pinSet ? '<div><button class="btn" id="pinChange">Change PIN</button></div>' : ''}
-        </section>
-        ${backupCard()}
         ${keysCard()}
         <section class="card col g12"><h2 class="sec" id="pvH">Preview on this page</h2>
           <p class="muted">How long a channel plays here after you press the eye in a channel list. The time counts from the first picture, so a channel that is slow to start still plays for all of it.</p>
           <div class="seg full" role="radiogroup" aria-labelledby="pvH">${PREVIEW_TIMES.map(([k, l]) => `<button data-pvmin="${k}" class="${pvMin === k ? 'on' : ''}" role="radio" aria-checked="${pvMin === k}">${l}</button>`).join('')}</div>
           <p class="hint">Whatever you choose, a preview stops when the TV needs the same subscription, and when this page is out of sight.</p></section>
-        <section class="card col g12"><h2 class="sec">Appearance of this page</h2>
-          <div class="seg full" role="radiogroup">${[['system', 'Same as my device'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button data-theme="${k}" class="${theme === k ? 'on' : ''}" role="radio" aria-checked="${theme === k}">${l}</button>`).join('')}</div>
-          <p class="hint">Applies on this phone or computer only.</p></section>
       </div>
     </div>
-    <details class="advanced" ${adv ? 'open' : ''}><summary>${ico('right', 18)}<span class="grow">Advanced</span><span class="cap">Keys, film details, TV guide, daily update, erase</span></summary>
+    <details class="advanced" ${adv ? 'open' : ''}><summary>${ico('right', 18)}<span class="grow">Advanced</span><span class="cap">Keys, film details, TV guide, erase</span></summary>
       <div class="g2" style="margin-top:16px">
         <div class="col g24">
-          <section class="card col g12"><h2 class="sec">Daily channel list update</h2>
-          <p class="muted">The TV refreshes your subscriptions' channel lists once a day.</p>
-          <label class="field"><span>Update at</span><span class="inp" style="max-width:200px"><input id="rTime" type="time" value="${esc(s.catalogRefreshTime || '04:00')}" step="300"></span></label>
-          <p class="hint">Pick a time when nobody is watching. You can also refresh any subscription now.${st.nextRefresh ? ' Next update ' + esc(whenNext(st.nextRefresh)) + '.' : ''}</p></section>
           ${guideCard()}
         </div>
         <div class="col g24">
@@ -3431,7 +3505,6 @@ screens.settings = (() => {
         setTimeout(() => { try { localStorage.clear(); } catch (x) { /* private mode */ } location.href = location.pathname; }, 7000);
       } catch (e) { if (e.status !== 401) toast(e.message, null, 6000); }
     };
-    bindBackup(el);
     paintGuideCard(); paintYtAccount();
   }
   function bind(el) {
@@ -3459,12 +3532,6 @@ screens.settings = (() => {
     $$('[data-yt]', el).forEach((b) => b.onclick = () => setSetting({ youtubePlayback: b.dataset.yt }));
     $('#keySave', el).onclick = async () => { const v = $('#ytKey').value.trim(); if (!v) return; try { await saving(() => PUT('/api/youtube/key', { key: v }), 'Saved. @ links work now.'); state.status = await GET('/api/status'); paint(); } catch (e) { /* toast */ } };
     const kr = $('#keyRemove', el); if (kr) kr.onclick = async () => { try { await saving(() => PUT('/api/youtube/key', { key: '' }), 'Removed.'); state.status = await GET('/api/status'); paint(); } catch (e) { /* toast */ } };
-    $('#pinSw', el).onclick = async () => {
-      if (!state.status.pinSet) { pinMode = 'set'; pinDraft = ''; paint(); $('#pinIn').focus(); return; }
-      const ok = await dialog({ title: 'Remove the PIN?', text: 'Anyone on your Wi-Fi will be able to change the TV from this page.', ok: 'Remove PIN', danger: true });
-      if (!ok) return;
-      try { await saving(() => PUT('/api/auth/pin', { pin: '' }), 'PIN removed.'); state.token = null; store.sset('stv.token', null); state.status = await GET('/api/status'); paint(); } catch (e) { /* toast */ }
-    };
     const pc = $('#pinChange', el); if (pc) pc.onclick = () => { pinMode = 'set'; pinDraft = ''; paint(); $('#pinIn').focus(); };
     const pi = $('#pinIn', el);
     if (pi) {
@@ -3638,7 +3705,7 @@ screens.first = (() => {
         <a class="opt" href="#/first/sub" style="color:inherit;text-decoration:none"><span class="icobox pr">${ico('server', 22)}</span><div class="grow"><div class="sec">I have a TV subscription</div><div class="muted">Add the details your provider gave you.</div></div>${ico('right')}</a>
         <a class="opt" href="#/add/youtube" style="color:inherit;text-decoration:none"><span class="icobox pr">${ico('yt', 22)}</span><div class="grow"><div class="sec">I want YouTube channels</div><div class="muted">Paste a link to a live channel.</div></div>${ico('right')}</a>
       </div>
-      <div class="hint">Both can be added later too. Moving from another box? <a href="#/settings">Restore a backup</a> in Settings.</div>`);
+      <div class="hint">Both can be added later too. Moving from another box? <a href="#/settings/backup">Restore a backup</a> in Settings.</div>`);
   }
   function step1Form() {
     const xt = form.kind === 'XTREAM';
@@ -3716,7 +3783,7 @@ screens.first = (() => {
     const first = state.lineup && state.lineup.channels[0];
     frame(3, `<div><h1 class="h1">Now take a look at the TV</h1><p class="muted">Your channels are saved. Press up or down on the remote to change channel.</p></div>
       ${first ? `<div class="tvcard"><div class="tvnum">${esc(first.number)}</div><div style="font-size:24px;line-height:30px;font-weight:700" dir="auto">${esc(first.name)}</div></div>` : ''}
-      <div class="f fw g8">${first ? `<button class="btn pri" id="fsPlay">${ico('play', 18)}Play channel ${esc(first.number)} on TV</button>` : ''}<a class="btn" href="#/lineup">Go to my lineup</a></div>`);
+      <div class="f fw g8">${first ? `<button class="btn pri" id="fsPlay">${ico('play', 18)}Play channel ${esc(first.number)} on TV</button>` : ''}<a class="btn" href="#/lineup">Go to My channels</a></div>`);
     const b = $('#fsPlay'); if (b) b.onclick = () => playOnTv({ channelId: first.id }, first.name);
   }
   return { render };
@@ -3728,7 +3795,7 @@ async function showLogin() {
   if (loginShown) return; loginShown = true;
   // 'pin', or 'code' once the TV shows a one-time code (ADR-033): the TV never shows the PIN itself.
   let pin = ''; let msg = null; let lockedUntil = 0; let busy = false; let mode = 'pin';
-  try { const a = await GET('/api/auth'); if (!a.pinSet || a.signedIn) { loginShown = false; render(); return; } lockedUntil = a.lockedUntil ? Date.now() + (a.lockedUntil - a.now) : 0; } catch (e) { /* show the form anyway */ }
+  try { const a = await GET('/api/auth'); if (a.setPinFirst) { loginShown = false; showSetPin(); return; } if (!a.pinSet || a.signedIn) { loginShown = false; render(); return; } lockedUntil = a.lockedUntil ? Date.now() + (a.lockedUntil - a.now) : 0; } catch (e) { /* show the form anyway */ }
   let tick = null;
   const locked = () => lockedUntil > Date.now();
   function paint() {
@@ -3739,7 +3806,7 @@ async function showLogin() {
       <div class="logo-mark">${TELLY_MARK}</div>
       ${mode === 'code'
         ? '<div><h1 class="h1">Enter the code from the TV</h1><p class="muted">The TV is showing a 6-digit code for 2 minutes. Type it here, then choose a new PIN.</p></div>'
-        : '<div><h1 class="h1">Enter your PIN</h1><p class="muted">This keeps the TV settings to you. Your lineup is safe until you unlock.</p></div>'}
+        : '<div><h1 class="h1">Enter your PIN</h1><p class="muted">This keeps the TV\'s channels and settings to the people who should change them.</p></div>'}
       <label class="col g8"><span class="sr">PIN</span>
         <div class="pin ${msg && msg.k === 'err' ? 'bad' : ''} ${isLocked ? 'locked' : ''}" aria-hidden="true">${Array.from({ length: 6 }, (_, i) => `<span class="${i === pin.length && !isLocked ? 'cur' : ''}">${i < pin.length ? '•' : ''}</span>`).join('')}</div>
         <input id="pinIn" class="sr" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" value="${esc(pin)}" ${isLocked ? 'disabled' : ''} aria-label="${mode === 'code' ? 'Code from the TV' : 'PIN'}">
@@ -3796,18 +3863,147 @@ async function showLogin() {
   paint();
 }
 
+/* ---------- Set a PIN (a TV updated without one, M7) ---------- */
+let setPinShown = false;
+function showSetPin() {
+  if (setPinShown) return; setPinShown = true; loginShown = false;
+  let pin = ''; let msg = null; let busy = false;
+  function paint() {
+    $('#app').className = 'app ' + currentSize;
+    $('#app').innerHTML = `<div class="solo grow"><div class="center col g24" style="max-width:420px">
+      <div class="icobox pr" style="width:56px;height:56px;border-radius:18px">${ico('lock', 26)}</div>
+      <div><h1 class="h1">Set a PIN for this TV</h1><p class="muted">This TV was updated and has no PIN yet. Choose 4 to 6 digits. You will use it to open this page, to show hidden categories on the TV and to leave Simple mode.</p></div>
+      <label class="col g8"><span class="sr">PIN</span>
+        <div class="pin ${msg ? 'bad' : ''}" role="img" aria-label="PIN digits entered">${Array.from({ length: 6 }, (_, i) => `<span class="${i === pin.length ? 'cur' : ''}">${i < pin.length ? '•' : ''}</span>`).join('')}</div>
+        <input id="pinIn" class="sr" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="new-password" value="${esc(pin)}" aria-label="PIN, 4 to 6 digits">
+      </label>
+      ${msg ? `<div class="pill err wrap" role="alert">${esc(msg)}</div>` : ''}
+      <div class="keypad">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'].map((k) => k === '' ? '<span></span>' : `<button class="ibtn bd" data-k="${k}" aria-label="${k === 'del' ? 'Delete' : 'Digit ' + k}">${k === 'del' ? '⌫' : k}</button>`).join('')}</div>
+      <button class="btn pri block ${pin.length < 4 || busy ? 'dis' : ''}" id="setPin">${busy ? '<span class="spin"></span>' : ''}Set PIN</button>
+      <p class="hint">The TV never shows your PIN. If you forget it, the TV can show a one-time code instead.</p>
+    </div></div>`;
+    document.title = 'Set a PIN · Telly';
+    const inp = $('#pinIn');
+    if (currentSize !== 'phone') inp.focus();
+    inp.oninput = () => { pin = inp.value.replace(/\D/g, '').slice(0, 6); msg = null; paint(); };
+    inp.onkeydown = (e) => { if (e.key === 'Enter') submit(); };
+    $$('[data-k]').forEach((b) => b.onclick = () => { if (b.dataset.k === 'del') pin = pin.slice(0, -1); else if (pin.length < 6) pin += b.dataset.k; msg = null; paint(); });
+    $('#setPin').onclick = submit;
+  }
+  async function submit() {
+    if (pin.length < 4 || busy) return;
+    busy = true; paint();
+    try {
+      const r = await PUT('/api/auth/pin', { pin });
+      state.token = r.token || null; store.sset('stv.token', state.token);
+      setPinShown = false; render();
+    } catch (e) {
+      busy = false; pin = '';
+      // Someone else set one meanwhile: sign in with it instead.
+      if (e.status === 401 && e.body.code === 'signin') { setPinShown = false; showLogin(); return; }
+      msg = e.status === 0 ? "Couldn't reach the TV. Check it's on." : e.message; paint();
+    }
+  }
+  paint();
+}
+
+/* ---------- Typing on the TV (M7, F1) ---------- */
+/**
+ * The phone's half of a form open on the TV: the QR code beside it opens #/tv-form?t=<token>. Only
+ * that form shows, with no sign-in: the token is the key (whoever reads it can also type on the TV).
+ * It is taken out of the address bar at once, kept in memory, sent in a header and the body, and used
+ * up by one send. A password typed on the TV is never shown here.
+ */
+let tvFormShown = false;
+/** Counts the forms shown: one replaced by a newer scan paints nothing more. */
+let tvFormGen = 0;
+function tvFormToken() {
+  const h = location.hash.replace(/^#\/?/, ''); const [path, query] = h.split('?');
+  return path === 'tv-form' ? (new URLSearchParams(query || '').get('t') || '') : null;
+}
+const TV_FIELDS = {
+  address: { label: 'Server address', type: 'text', mode: 'url', hint: 'The server from your provider, like http://tv.example.com, or a playlist link.' },
+  username: { label: 'Username', type: 'text', mode: 'text', hint: 'Leave empty for a playlist link.' },
+  password: { label: 'Password', type: 'password', mode: 'text', hint: '' },
+  filter: { label: 'Channel name', type: 'search', mode: 'text', hint: 'Part of a channel’s name. The TV shows the channels that match.' },
+};
+const TV_FORMS = { add_subscription: ['Add subscription', 'Send to the TV'], filter: ['Filter channels', 'Send to the TV'] };
+async function showTvForm(token) {
+  tvFormShown = true;
+  const gen = ++tvFormGen;
+  try { history.replaceState(null, '', location.pathname + '#/tv-form'); } catch (e) { /* old browser */ }
+  let view = null; let msg = null; let busy = false; let sent = false; const typed = {};
+  const call = async (method, body) => {
+    let res;
+    try {
+      res = await fetch('/api/tv/form', {
+        method, cache: 'no-store',
+        headers: Object.assign({ Accept: 'application/json', 'X-Telly-Form': token }, body ? { 'Content-Type': 'application/json' } : {}),
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    } catch (e) { throw new ApiError("Couldn't reach the TV. Check the phone is on the same Wi-Fi.", 0); }
+    let b = null; try { b = await res.json(); } catch (e) { b = null; }
+    if (!res.ok) throw new ApiError((b && b.error) || 'Something went wrong on the TV. Try again.', res.status, b);
+    return b;
+  };
+  function paint() {
+    if (gen !== tvFormGen) return;
+    $('#app').className = 'app ' + currentSize;
+    const [title, send] = (view && TV_FORMS[view.kind]) || ['Type on your phone', 'Send to the TV'];
+    let inner;
+    if (sent) {
+      inner = `<div><h1 class="h1">Sent to the TV</h1><p class="muted">${view && view.kind === 'filter' ? 'The TV now shows the channels that match.' : 'Check the details on the TV, then press OK on Connect.'}</p></div>
+        <p class="hint">To change something, scan the code on the TV again.</p>`;
+    } else if (!view) {
+      inner = msg ? `<div><h1 class="h1">This form is closed</h1><p class="muted">${esc(msg)}</p></div>` : '<span class="spin"></span>';
+    } else {
+      inner = `<div><h1 class="h1">${esc(title)}</h1><p class="muted">Type here and it appears on the TV.</p></div>
+        <form id="tvf" class="col g12" style="width:100%" autocomplete="off">
+          ${view.fields.map((f) => {
+            const d = TV_FIELDS[f.name] || { label: f.name, type: 'text', mode: 'text', hint: '' };
+            const v = typed[f.name] !== undefined ? typed[f.name] : (f.secret ? '' : (f.value || ''));
+            // A secret (the password, or a playlist link with its login) is never shown: empty keeps the TV's.
+            const kept = f.secret && f.set ? `placeholder="Already typed on the TV"` : '';
+            return `<label class="field"><span>${esc(d.label)}</span><span class="inp"><input name="${esc(f.name)}" type="${d.type}" inputmode="${d.mode}" value="${esc(v)}" ${kept} autocomplete="${f.name === 'password' ? 'new-password' : 'off'}" autocapitalize="off" spellcheck="false" dir="ltr"></span>${d.hint ? `<span class="hint">${esc(d.hint)}</span>` : ''}</label>`;
+          }).join('')}
+          ${msg ? `<div class="pill err wrap" role="alert">${esc(msg)}</div>` : ''}
+          <button class="btn pri block ${busy ? 'dis' : ''}" type="submit">${busy ? '<span class="spin"></span>' : ''}${esc(send)}</button>
+        </form>
+        ${view.kind === 'filter' ? '' : '<p class="hint">This only fills in the form on the TV. Nothing is saved until Connect is chosen there.</p>'}`;
+    }
+    $('#app').innerHTML = `<div class="solo grow"><div class="center col g16" style="max-width:420px;width:100%"><div class="logo-mark">${TELLY_MARK}</div>${inner}</div></div>`;
+    document.title = title + ' · Telly';
+    const f = $('#tvf'); if (!f) return;
+    $$('input', f).forEach((i) => { i.oninput = () => { typed[i.name] = i.value; }; });
+    f.onsubmit = async (e) => {
+      e.preventDefault(); if (busy) return;
+      $$('input', f).forEach((i) => { typed[i.name] = i.value; });
+      busy = true; msg = null; paint();
+      try { await call('POST', { token, values: typed }); sent = true; } catch (x) { msg = x.message; if (x.status === 404) view = null; }
+      busy = false; paint();
+    };
+  }
+  paint();
+  try { view = await call('GET'); } catch (e) { msg = e.message; }
+  paint();
+}
+
 /* ---------- Start ---------- */
 applyTheme();
 $('#app').className = 'app ' + currentSize;
 (async () => {
+  // A phone that scanned a form's QR code on the TV sees that form and nothing else.
+  const formToken = tvFormToken();
+  if (formToken !== null) { showTvForm(formToken); return; }
   restoreSnapshot(); state.online = true;
   try {
     const a = await GET('/api/auth');
     if (a.pinSet && !a.signedIn) { state.token = null; store.sset('stv.token', null); showLogin(); }
+    else if (a.setPinFirst) showSetPin();
     else render();
   } catch (e) { if (e.status !== 401) render(); }
-  setInterval(() => { if (!document.hidden && !loginShown && route.name !== 'first') refreshNow(); }, 15000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && !loginShown) refreshNow(); });
+  setInterval(() => { if (!document.hidden && !loginShown && !setPinShown && route.name !== 'first') refreshNow(); }, 15000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !loginShown && !setPinShown) refreshNow(); });
 })();
 </script>
 </body>

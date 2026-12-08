@@ -16,7 +16,7 @@ object SettingsMerge {
     fun merge(current: AppSettings, patch: JsonObject): AppSettings {
         val base = json.encodeToJsonElement(AppSettings.serializer(), current).jsonObject
         // The mode changes only through ModeSwitcher, which also moves the guard and the home screen;
-        // the category choices only through their own route.
+        // the category choices only through their own route; whether first run is over, only by Telly.
         val merged = JsonObject(base + patch.filterKeys { it in base && it !in OWN_ROUTES })
         return sanitize(json.decodeFromJsonElement(AppSettings.serializer(), merged))
     }
@@ -45,5 +45,5 @@ object SettingsMerge {
         filmAudio = TrackPicker.cleanWish(settings.filmAudio, allowAny = false),
     )
 
-    private val OWN_ROUTES = setOf("mode", "categoryChoices")
+    private val OWN_ROUTES = setOf("mode", "categoryChoices", "firstRunDone", "firstRunStep", "firstRunMode", "pageServer")
 }

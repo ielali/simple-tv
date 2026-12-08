@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.ielali.simpletv.SimpleTvApp
 import com.ielali.simpletv.data.CatalogType
+import com.ielali.simpletv.data.CategoryVisibility
 import com.ielali.simpletv.data.FetchErrors
 import com.ielali.simpletv.data.HttpFetcher
 import com.ielali.simpletv.data.M3uParser
@@ -41,7 +42,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -95,8 +95,8 @@ class ConfigServer(
     )
     private var tvWatch: Job? = null
 
-    /** Taken by every change to the PIN, by export and by an import's commit, so none races another. */
-    private val authLock = Mutex()
+    /** Taken by every change to the PIN (the TV's too), by export and by an import's commit, so none races another. */
+    private val authLock = app.authLock
 
     private val pinRoutes = PinRoutes(
         auth = auth,
@@ -123,6 +123,16 @@ class ConfigServer(
         restart = { app.restartForRestore() },
         scope = app.appScope,
         authLock = authLock,
+        exported = app.backupHistory::exported,
+    )
+
+    /** The phone's half of typing on the TV (M7, F1): the QR code's token is its only key. */
+    private val formRoutes = TvFormRoutes { app.tvForm }
+
+    /** This page on or off (M7): the answer goes out, then the server stops. */
+    private val pageRoutes = PageRoutes(
+        save = app::savePageServer,
+        stopSoon = { app.appScope.launch(Dispatchers.IO) { kotlinx.coroutines.delay(500); app.stopPageServer() } },
     )
 
     @Serializable
@@ -169,10 +179,26 @@ class ConfigServer(
         val restoreId: String? = null,
         /** The TV could not finish that restore (a full disk): it tries again at each start. */
         val restoreStuck: Boolean = false,
+        /** Whether this page stays on in Full mode (M7); Simple mode always keeps it on. */
+        val pageServer: Boolean = true,
+        /** The TV's mode, for the page's "This setup page" screen. */
+        val mode: String = "SIMPLE",
+        /** When a backup was last downloaded, or null. */
+        val lastBackupAt: Long? = null,
+        /** Live categories shown on the TV, of all, over every subscription; null while any downloads. */
+        val categoriesShown: Int? = null,
+        val categoriesTotal: Int? = null,
     )
 
     @Serializable
-    data class AuthState(val pinSet: Boolean, val signedIn: Boolean, val lockedUntil: Long, val now: Long)
+    data class AuthState(
+        val pinSet: Boolean,
+        val signedIn: Boolean,
+        val lockedUntil: Long,
+        val now: Long,
+        /** No PIN and first run is over (M7): the page shows Set a PIN before anything else. */
+        val setPinFirst: Boolean = false,
+    )
 
     @Serializable
     data class LoginRequest(val pin: String = "", val code: String = "")
@@ -215,7 +241,15 @@ class ConfigServer(
         appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
     }.getOrNull() ?: "dev"
 
-    private fun status(): Status {
+    private suspend fun status(): Status {
+        val cats = runCatching {
+            val choices = settingsRepo.current().categoryChoices
+            CategoryVisibility.totals(
+                app.providers.current().providers.map { p ->
+                    CategoryVisibility.view(app.catalogs.store().categories(p.id, CatalogType.LIVE), choices, p.id, CatalogType.LIVE)
+                },
+            )
+        }.getOrNull()
         val version = appVersion()
         val channels = app.channels.current().channels.size
         val providers = app.providers.current().providers.size
@@ -238,6 +272,11 @@ class ConfigServer(
             restorePending = app.restoreJournal.pending(),
             restoreId = app.restoreJournal.pendingId(),
             restoreStuck = app.restoreJournal.pending() && app.restoreJournal.result()?.done == false,
+            pageServer = app.settings.current().pageServer,
+            mode = app.settings.current().mode.name,
+            lastBackupAt = app.backupHistory.lastBackupAt(),
+            categoriesShown = cats?.first,
+            categoriesTotal = cats?.second,
         )
     }
 
@@ -247,7 +286,7 @@ class ConfigServer(
         engine = embeddedServer(CIO, port = page.port, host = "0.0.0.0") {
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }) }
             routing {
-                pinGate(auth, ::pinSet)
+                pinGate(auth, ::pinSet, setupDone = app::firstRunDone, restorePending = app.restoreJournal::pending)
                 restoreGate(app.restoreJournal::pending)
                 get("/") {
                     val html = withContext(Dispatchers.IO) { appContext.assets.open("config/index.html").bufferedReader().readText() }
@@ -308,6 +347,9 @@ class ConfigServer(
                         appContext.filesDir.listFiles()?.forEach { it.deleteRecursively() }
                         java.io.File(appContext.applicationInfo.dataDir, "shared_prefs").listFiles()?.forEach { it.delete() }
                         appContext.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+                        // "Telly then starts as new": first run again, though this install was once updated
+                        // (which would otherwise mark it an existing install, FirstRun).
+                        runCatching { java.io.File(appContext.filesDir, "settings.json").writeText(com.ielali.simpletv.data.FirstRun.ERASED_SETTINGS) }
                         android.os.Process.killProcess(android.os.Process.myPid())
                     }
                 }
@@ -348,6 +390,8 @@ class ConfigServer(
                 with(content) { install() }
                 with(preview) { install() }
                 with(backup) { install() }
+                with(pageRoutes) { install() }
+                with(formRoutes) { install() }
             }
         }
         val started = runCatching { engine?.start(wait = false) }
@@ -376,9 +420,9 @@ class ConfigServer(
     private fun Route.authRoutes() {
         get("/api/auth") {
             val signedIn = !pinSet() || auth.isValid(tokenOf(call.request.headers[HttpHeaders.Authorization]))
-            call.respond(AuthState(pinSet(), signedIn, auth.lockedUntil(), System.currentTimeMillis()))
+            call.respond(AuthState(pinSet(), signedIn, auth.lockedUntil(), System.currentTimeMillis(), setPinFirst = !pinSet() && app.firstRunDone() && !app.restoreJournal.pending()))
         }
-        // Signing in, and setting, changing or removing the PIN, under the lock export and import take too.
+        // Signing in, and setting or changing the PIN, under the lock export and import take too.
         with(pinRoutes) { install() }
         post("/api/auth/logout") {
             auth.revoke(tokenOf(call.request.headers[HttpHeaders.Authorization]))

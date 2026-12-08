@@ -48,6 +48,10 @@ import com.ielali.simpletv.full.LibraryTaps
 import com.ielali.simpletv.full.LiveTv
 import com.ielali.simpletv.full.MineEditView
 import com.ielali.simpletv.full.WindowVideo
+import com.ielali.simpletv.full.FormTaps
+import com.ielali.simpletv.full.PhoneLink
+import com.ielali.simpletv.full.TypingForm
+import com.ielali.simpletv.tv.FormKind
 import com.ielali.simpletv.player.PlaybackState
 import com.ielali.simpletv.tv.LibraryItem
 import com.ielali.simpletv.tv.LiveChannel
@@ -99,10 +103,51 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    /** Taps on a form typed on the TV, and the system keyboard's text and Done. */
+    private val formTaps by lazy {
+        val form = app().tvForm
+        FormTaps(field = form::tapField, connect = form::tapConnect, type = form::type, done = form::doneTyping)
+    }
+
     /** Keys whose press Full mode's shell took, so their release is not passed on either. */
     private val shellKeys = HashSet<Int>()
 
     private fun rightToLeft() = resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
+
+    /** What Full mode's Settings shows (M7 slice 4): read only while Settings is the open tab. */
+    private fun settingsInfo(
+        settings: com.ielali.simpletv.data.AppSettings,
+        list: com.ielali.simpletv.data.ProviderList,
+        statuses: Map<String, com.ielali.simpletv.data.CatalogStatus>,
+    ): com.ielali.simpletv.full.SettingsInfo {
+        val app = app()
+        val pageOn = com.ielali.simpletv.data.ModeRules.pageRuns(settings)
+        val ip = NetworkAddress.lanIp()
+        val url = NetworkAddress.configUrl(app.page)
+        return com.ielali.simpletv.full.SettingsInfo(
+            subscriptions = list.providers.map { p ->
+                val status = statuses[p.id] ?: com.ielali.simpletv.data.CatalogStatus()
+                com.ielali.simpletv.full.SubscriptionRow(p.name, status.counts[com.ielali.simpletv.data.CatalogType.LIVE], status.lastGood)
+            },
+            languages = shellVm.settings.languages,
+            language = settings.language,
+            pageOn = pageOn,
+            address = url.removePrefix("http://").trimEnd('/'),
+            pageUrl = if (pageOn && ip != null) url else null,
+            online = ip != null,
+            version = version,
+        )
+    }
+
+    /** This build's version, for Settings' About. */
+    private val version by lazy { runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty() }
+
+    /** Why the PIN pad's panels have no address to give (Q6): no network, or the page is off. */
+    private fun padNote(settings: com.ielali.simpletv.data.AppSettings): Int? = when {
+        NetworkAddress.lanIp() == null -> R.string.form_offline
+        !com.ielali.simpletv.data.ModeRules.pageRuns(settings) -> R.string.settings_phone_off
+        else -> null
+    }
 
     /** The TV language from the config page applies to this screen without touching the system language. */
     override fun attachBaseContext(newBase: Context) {
@@ -121,6 +166,18 @@ class MainActivity : ComponentActivity() {
         val app = application as SimpleTvApp
         val mode = app.settings.settings.map { it.mode }.distinctUntilChanged()
             .stateIn(lifecycleScope, SharingStarted.Eagerly, app.settings.current().mode)
+        // First run (M7 slice 5) has the screen and the keys on a new TV until it is over.
+        val running = app.settings.settings.map { !app.firstRunDone() }.distinctUntilChanged()
+            .stateIn(lifecycleScope, SharingStarted.Eagerly, !app.firstRunDone())
+        this.running = running
+        if (running.value) shellVm.firstRun
+        lifecycleScope.launch {
+            running.drop(1).collect { r ->
+                // First run ended in the mode it already had: that mode's screen is in front now.
+                if (!r && mode.value == TvMode.FULL) { shellVm.shell.reset(); shellVm.live.startOn(vm.controller.current.value?.id) }
+                if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) vm.controller.onAppVisible(!r && mode.value == TvMode.SIMPLE)
+            }
+        }
         // Only Simple mode's screen counts as visible to the channel controller: in Full mode it must not
         // reopen a YouTube channel in the YouTube app over Full mode's screen.
         lifecycleScope.launch {
@@ -135,13 +192,18 @@ class MainActivity : ComponentActivity() {
                 } else {
                     // Simple mode has the engine now: no film or series is left open behind it.
                     shellVm.film.close(); shellVm.details.close(); shellVm.show.close()
+                    // Nor a PIN half typed: what was typed leaves memory.
+                    shellVm.pad.close()
                 }
-                if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) vm.controller.onAppVisible(m == TvMode.SIMPLE)
+                if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) vm.controller.onAppVisible(m == TvMode.SIMPLE && !running.value)
             }
         }
         setContent {
             val tvMode by mode.collectAsStateWithLifecycle()
-            if (tvMode == TvMode.FULL) {
+            val firstRun by running.collectAsStateWithLifecycle()
+            if (firstRun) {
+                FirstRunScreen()
+            } else if (tvMode == TvMode.FULL) {
                 val code by app.pinAuth.code.collectAsStateWithLifecycle()
                 val shellState by shellVm.shell.state.collectAsStateWithLifecycle()
                 val liveState by shellVm.live.state.collectAsStateWithLifecycle()
@@ -164,6 +226,26 @@ class MainActivity : ComponentActivity() {
                 val detailsState by shellVm.details.state.collectAsStateWithLifecycle()
                 val showTitle by shellVm.show.details.collectAsStateWithLifecycle()
                 val showState by shellVm.show.state.collectAsStateWithLifecycle()
+                val formState by app.tvForm.state.collectAsStateWithLifecycle()
+                val settingsPanel by shellVm.settings.state.collectAsStateWithLifecycle()
+                val providerList by app.providers.providers.collectAsStateWithLifecycle()
+                val statuses by app.catalogs.statuses.collectAsStateWithLifecycle(emptyMap())
+                val settingsTaps = remember(shellVm) {
+                    com.ielali.simpletv.full.SettingsTaps(
+                        section = shellVm.shell::openSettingsItem, list = shellVm.shell::tapSettingsList, confirm = shellVm.settings::tapConfirm,
+                    )
+                }
+                val appSettings by app.settings.settings.collectAsStateWithLifecycle()
+                // The phone's way in to the open form: its QR code, or where to turn the page on (Q6).
+                // Without a network address there is no QR code to give: the panel says so instead.
+                val phone = formState?.let { f ->
+                    val online = NetworkAddress.lanIp() != null
+                    PhoneLink(
+                        url = if (online && com.ielali.simpletv.data.ModeRules.pageRuns(appSettings)) app.formUrl(f.token) else null,
+                        address = NetworkAddress.configUrl(app.page).removePrefix("http://").trimEnd('/'),
+                        offline = !online,
+                    )
+                }
                 val live = player
                 val film = filmState
                 val details = detailsState
@@ -191,12 +273,16 @@ class MainActivity : ComponentActivity() {
                     onMode = { act(shellVm.shell.chooseMode(it).action) },
                     settingsItems = shellVm.shell.settingsItems,
                     hiddenShown = hiddenShown,
+                    settingsPanel = settingsPanel,
+                    settingsInfo = if (shellState.tab == Tab.SETTINGS) settingsInfo(appSettings, providerList, statuses) else com.ielali.simpletv.full.SettingsInfo(),
+                    settingsTaps = settingsTaps,
                     live = {
                         LiveTv(
                             liveState, playback,
                             noSignal = unplayable != null && unplayable == liveState.playing?.key,
                             nowNext = { ch -> guideVersion.let { shellVm.nowNext(ch) } },
                             actions = liveActions,
+                            filterPhone = phone.takeIf { formState?.kind == FormKind.FILTER },
                             video = { WindowVideo(vm.engine.player) },
                         )
                     },
@@ -211,9 +297,13 @@ class MainActivity : ComponentActivity() {
                     },
                     overlay = {
                         MineEditView(editState, choose = shellVm.live.editor::chooseAt)
-                        padState?.let { PinPadView(it, address = { NetworkAddress.configUrl(app.page) }, press = shellVm.pad::press, back = shellVm.pad::back) }
+                        padState?.let { PinPadView(it, address = { NetworkAddress.configUrl(app.page) }, press = shellVm.pad::press, back = shellVm.pad::back, offNote = padNote(appSettings)) }
                     },
                 )
+                // A form typed on the TV covers the shell (Add subscription, M7).
+                formState?.takeIf { it.kind != FormKind.FILTER }?.let { f ->
+                    TypingForm(f, phone!!, formTaps)
+                }
                 if (player == null && digits.isNotEmpty()) {
                     Box(Modifier.fillMaxSize()) { Digits(digits, Modifier.align(Alignment.TopEnd)) }
                 }
@@ -242,9 +332,11 @@ class MainActivity : ComponentActivity() {
                 combine(shellVm.details.state, shellVm.show.details) { film, show -> film != null || show != null }.distinctUntilChanged(),
                 vm.fullRereads,
             ) { film, details, reread -> Triple(film, details, reread) }
-            combine(mode, shellVm.shell.state, shellVm.live.state, shellVm.live.player.state, titles) { m, shell, live, full, (film, details, reread) ->
+            // Nothing of Full mode's plays behind first run either.
+            val fullOn = combine(mode, running) { m, r -> m == TvMode.FULL && !r }.distinctUntilChanged()
+            combine(fullOn, shellVm.shell.state, shellVm.live.state, shellVm.live.player.state, titles) { on, shell, live, full, (film, details, reread) ->
                 val play = when {
-                    m != TvMode.FULL || shell.modeDialog != null -> null
+                    !on || shell.modeDialog != null -> null
                     film != null -> film
                     full != null -> LivePlay(full.channel, full = true)
                     details -> null
@@ -379,6 +471,8 @@ class MainActivity : ComponentActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // Telly's own name for the key (RemoteKeys); the code still finds a caregiver's button.
         val key = RemoteKeys.of(event.keyCode)
+        // First run has every named key; nothing typed there reaches the key log (the PIN, a password).
+        if (running?.value == true) return firstRunKey(key, event)
         if (app().settings.current().mode == TvMode.FULL) {
             // The sign-in code's dialog keeps every named key; its Done (OK) or BACK closes it, and Full
             // mode's screen stays.
@@ -390,8 +484,8 @@ class MainActivity : ComponentActivity() {
                 return true
             }
             // The page's Remote buttons card finds a spare button in Full mode too; never while the PIN
-            // pad is open (what is typed there is the PIN).
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && shellVm.pad.state.value == null) {
+            // pad is open (what is typed there is the PIN), nor a form (a password, a playlist link).
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && shellVm.pad.state.value == null && !app().tvForm.isOpen) {
                 KeyLog.shared.record(
                     KeyLogEntry(System.currentTimeMillis(), event.keyCode, KeyEvent.keyCodeToString(event.keyCode), "app", "HANDLED")
                 )
@@ -416,6 +510,60 @@ class MainActivity : ComponentActivity() {
             if (event.repeatCount == 0) vm.onKeyDown(key, event.keyCode) else vm.onKeyRepeat(key)
         }
         return true
+    }
+
+    /** A key first run leaves to the system (volume, the keyboard's own): one call, as lint flags each. */
+    private fun system(event: KeyEvent): Boolean = super.dispatchKeyEvent(event)
+
+    /** Whether first run is on screen (set in onCreate). */
+    private var running: kotlinx.coroutines.flow.StateFlow<Boolean>? = null
+
+    /**
+     * First run's keys (M7 slice 5): the TV's form while one is open, else first run's step. OK acts on
+     * its press here: nothing in first run is held. While a field is typed OK is the system keyboard's.
+     */
+    private fun firstRunKey(key: RemoteKey?, event: KeyEvent): Boolean {
+        val form = app().tvForm
+        if (key == RemoteKey.OK && form.typing) return system(event)
+        if (event.action == KeyEvent.ACTION_UP) return shellKeys.remove(event.keyCode) || system(event)
+        if (event.action != KeyEvent.ACTION_DOWN) return system(event)
+        val repeat = event.repeatCount > 0
+        val handled = if (form.hasKeys) form.onKey(key, repeat) else shellVm.firstRun.onKey(key, rightToLeft(), repeat)
+        if (!handled) return system(event)
+        shellKeys += event.keyCode
+        return true
+    }
+
+    /** First run's screen: its step, the PIN pad at the PIN step, the TV's form over it while open. */
+    @androidx.compose.runtime.Composable
+    private fun FirstRunScreen() {
+        val app = app()
+        val run by shellVm.firstRun.state.collectAsStateWithLifecycle()
+        val pad by shellVm.firstRun.pad.state.collectAsStateWithLifecycle()
+        val formState by app.tvForm.state.collectAsStateWithLifecycle()
+        val providerList by app.providers.providers.collectAsStateWithLifecycle()
+        val appSettings by app.settings.settings.collectAsStateWithLifecycle()
+        val taps = remember(shellVm) {
+            val r = shellVm.firstRun
+            com.ielali.simpletv.full.FirstRunTaps(
+                language = r::tapLanguage, subscription = r::tapSubscription, who = r::tapWho,
+                category = r::tapCategory, channel = r::tapChannel, button = r::tapPickButton,
+            )
+        }
+        val online = NetworkAddress.lanIp() != null
+        val pageOn = com.ielali.simpletv.data.ModeRules.pageRuns(appSettings)
+        val address = NetworkAddress.configUrl(app.page).removePrefix("http://").trimEnd('/')
+        com.ielali.simpletv.full.FirstRunView(
+            run, com.ielali.simpletv.data.TvLanguage.SUPPORTED.keys.toList(), providerList.providers.size,
+            PhoneLink(url = if (online && pageOn) NetworkAddress.configUrl(app.page) else null, address = address, offline = !online),
+            taps,
+        )
+        if (run.step == com.ielali.simpletv.tv.RunStep.PIN) pad?.let {
+            PinPadView(it, address = { NetworkAddress.configUrl(app.page) }, press = shellVm.firstRun.pad::press, back = shellVm.firstRun.pad::back, offNote = padNote(appSettings), firstRun = true)
+        }
+        formState?.takeIf { it.kind != FormKind.FILTER }?.let { f ->
+            TypingForm(f, PhoneLink(url = if (online && pageOn) app.formUrl(f.token) else null, address = address, offline = !online), formTaps)
+        }
     }
 
     /** Full mode: every key the shell has a use for is its; the rest (volume, power...) are the system's. */
@@ -468,7 +616,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        vm.controller.onAppVisible(app().settings.current().mode == TvMode.SIMPLE)
+        vm.controller.onAppVisible(app().settings.current().mode == TvMode.SIMPLE && app().firstRunDone())
         shellVm.film.screenBack()
     }
 
@@ -486,6 +634,8 @@ class MainActivity : ComponentActivity() {
         // Telly closed, or another app in front: hidden categories hide again (ADR-036), the pad goes.
         if (!isChangingConfigurations) {
             app().reveal.hide(); shellVm.pad.close()
+            // First run's PIN half typed leaves memory too; its pad starts again when Telly is back.
+            if (running?.value == true) shellVm.firstRun.screenGone()
             // What the PIN's reveal allowed ends here, not when word of it gets round: Telly may be
             // back in front before a read of the database answers (F4). A channel tuned under it
             // leaves Live TV's screens; a film's details opened under it close, the film with them,

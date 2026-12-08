@@ -171,8 +171,9 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             // Only Simple mode plays its channel on this screen: in Full mode the channel waits, and Full
             // mode's video window has the engine (fullPlay).
-            combine(controller.current, simpleTv.settings.settings.map { it.mode }.distinctUntilChanged()) { ch, mode ->
-                ch to (mode == com.ielali.simpletv.data.TvMode.SIMPLE)
+            // Nor behind first run (M7 slice 5): a new TV plays nothing until it is over.
+            combine(controller.current, simpleTv.settings.settings.map { it.mode == com.ielali.simpletv.data.TvMode.SIMPLE && simpleTv.firstRunDone() }.distinctUntilChanged()) { ch, simple ->
+                ch to simple
             }.collectLatest { (ch, simple) ->
                 // Simple mode takes the engine: Full mode's item goes before anything is read here.
                 if (simple) fullHandsOver()

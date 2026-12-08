@@ -67,6 +67,13 @@ object CategoryVisibility {
         return View(type.name.lowercase(), categories != null, rows.count { it.shown }, rows.size, rows)
     }
 
+    /**
+     * Shown of all, over every subscription's [views] ("112 of 118 shown", M7), or null while any of
+     * them is still downloading: a part would read as the whole.
+     */
+    fun totals(views: List<View>): Pair<Int, Int>? =
+        if (views.isEmpty() || views.any { !it.loaded }) null else views.sumOf { it.shown } to views.sumOf { it.total }
+
     /** The page shows ([shown] true) or hides these categories; a choice equal to the rule is dropped. */
     fun choose(choices: CategoryChoices, provider: String, type: CatalogType, groups: List<String>, shown: Boolean): CategoryChoices {
         val k = key(provider, type)

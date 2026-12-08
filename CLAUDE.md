@@ -74,8 +74,9 @@ S8. **An update never changes a viewer's TV.** Existing installs open in Simple 
 
 ### Full mode
 
-F1. **Remote first, typing allowed.** The system keyboard may appear. Every typing field also shows a
-    QR code that opens the web page at that form, and the TV fills in when the phone sends it.
+F1. **Remote first, typing allowed.** The system keyboard may appear. Every field the system keyboard
+    types into also shows a QR code that opens the web page at that form (`tv/TvForm`, a single-use
+    token), and the TV fills in when the phone sends it. Search's own key grid has none (M7 Q5).
 F2. **Normal TV text sizes**: about 18–24sp for body text, 28–32sp for titles. Light text on dark,
     no thin weights.
 F3. **Number keys tune My channels**, with the same tuner and banner as Simple mode. Other categories
@@ -127,6 +128,13 @@ shared/                   Kotlin Multiplatform core for Android, iOS and tvOS (A
                           No signal, skips) and FilmReader (a film's details and, at Play only, its
                           address; hidden and adult titles left out),
                           data/ChannelName (provider tags and quality out of names, as chips),
+                          tv/TvForm (typing on the TV, M7: the open form, its keys, the phone's
+                          single-use token) and data/SubscriptionForm (Add subscription's checks),
+                          tv/SettingsController (Full mode's Settings beyond its sections: the
+                          lists, the setup page's switch; M7) and PinPad's change mode (Q7),
+                          tv/FirstRunController (first run on a new TV, M7: language, subscription,
+                          download, picking My channels, who the TV is for, the PIN; FirstRunHost
+                          is the app's half, in ShellViewModel; full/FirstRunView draws it),
                           data/WatchProgress (Full mode's resume rules: where films stopped,
                           Continue watching, the watched mark; watch_progress.json's model),
                           tv/LibraryController, LibraryReader (Films' and Series' rows),
@@ -211,6 +219,10 @@ app/src/main/kotlin/com/ielali/simpletv/
                           Library (Films and Series: hero, rows of posters), LibraryCatalog (their
                           data, read off the main thread), FilmDetailsView and FilmPlayerView (a
                           film's details and its full-screen player), FilmCatalog (their data)
+  config/TvFormRoutes.kt  The phone's half of typing on the TV: read and fill the open form with its token
+  config/PageRoutes.kt    This setup page on or off (Full mode only, M7)
+  full/TypingForm.kt      A form typed on the TV (Add subscription) and the phone's QR panel
+  full/SettingsView.kt    Full mode's Settings (board Settings): sections, subscriptions, language, PIN, setup page
   config/PinGate.kt       The sign-in gate on the routing tree: judges the matched route, so encoded or
                           doubled-slash spellings of /api routes meet it too (no-store, session once a PIN is set);
                           restoreGate: 409 on every /api write while a restore waits

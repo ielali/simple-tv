@@ -17,19 +17,32 @@ import io.ktor.server.routing.RoutingApplicationCall
 /**
  * The page's sign-in gate (ADR-015): /api answers are never cached, and once a PIN is set every /api
  * route except GET /api/auth and POST /api/auth/login needs a session token (`Authorization: Bearer …`).
+ * From M7 the PIN is required (ADR-033): once first run is over ([setupDone]), a TV without one answers
+ * every /api route but the few the page needs to set one with 403 `setpin`. During first run the page
+ * stays open without a PIN, as it always was, since first run sets the PIN last. So does a TV whose
+ * restore waits ([restorePending]): the restore gate refuses every write but cancelling, and the page's
+ * Backup card is how the household sees and cancels a restore that could not finish (ADR-037).
  *
  * Installed on the routing tree, not in front of it: it judges the route the router matched, whose
  * segments Ktor has already decoded, so `/%61pi/backup/export` is the export route here too. The raw
  * path is checked as well, so nothing that looks like /api slips past either way.
  */
-fun Route.pinGate(auth: PinAuth, pinSet: () -> Boolean) {
+fun Route.pinGate(auth: PinAuth, pinSet: () -> Boolean, setupDone: () -> Boolean, restorePending: () -> Boolean) {
     intercept(ApplicationCallPipeline.Plugins) {
         val routed = (call as? RoutingApplicationCall)?.route?.let(PinGate::pathOf)
         val raw = call.request.path()
         if (routed?.startsWith("/api/") != true && !raw.startsWith("/api/")) return@intercept
         // The page and its data must never be cached by the browser or a proxy.
         call.response.header(HttpHeaders.CacheControl, "no-store")
-        if (pinSet() && !PinGate.isOpen(call.request.httpMethod, routed ?: raw) &&
+        val path = routed ?: raw
+        if (!pinSet()) {
+            if (setupDone() && !restorePending() && !PinGate.isOpen(call.request.httpMethod, path) && !PinGate.setsPin(call.request.httpMethod, path)) {
+                call.respond(HttpStatusCode.Forbidden, ConfigServer.ErrorBody(SET_PIN_FIRST, "setpin"))
+                finish()
+            }
+            return@intercept
+        }
+        if (!PinGate.isOpen(call.request.httpMethod, path) &&
             !auth.isValid(PinGate.tokenOf(call.request.headers[HttpHeaders.Authorization]))
         ) {
             call.respond(HttpStatusCode.Unauthorized, ConfigServer.ErrorBody("Sign in with the PIN first.", "signin"))
@@ -57,6 +70,9 @@ fun Route.restoreGate(restorePending: () -> Boolean) {
     }
 }
 
+/** What the page is told on a TV without a PIN, once first run is over (M7). */
+const val SET_PIN_FIRST = "Choose a PIN for this TV first."
+
 /** What the page says of any change while a restore waits for Telly to restart. */
 const val RESTORE_WAITING = "A restore is waiting for Telly to restart on the TV."
 
@@ -73,7 +89,16 @@ object PinGate {
         (method == HttpMethod.Get && path == "/api/auth") || (method == HttpMethod.Post && path == "/api/auth/login") ||
             // "Forgot PIN?" only makes the TV show a code to whoever is in the room (ADR-033).
             (method == HttpMethod.Post && path == "/api/auth/forgot") ||
-            (method == HttpMethod.Get && path == "/api/backup/result")
+            (method == HttpMethod.Get && path == "/api/backup/result") ||
+            // Typing on the TV (M7): the form's own token, from the QR code on the TV, is the key.
+            ((method == HttpMethod.Get || method == HttpMethod.Post) && path == TvFormRoutes.PATH)
+
+    /**
+     * With no PIN after first run, besides [isOpen]: the page's status (the address and what the TV
+     * holds, to draw Set a PIN) and setting the PIN.
+     */
+    fun setsPin(method: HttpMethod, path: String) =
+        (method == HttpMethod.Get && path == "/api/status") || (method == HttpMethod.Put && path == "/api/auth/pin")
 
     /** The path a route was declared with, such as `/api/channels/{id}`. */
     fun pathOf(route: Route): String {

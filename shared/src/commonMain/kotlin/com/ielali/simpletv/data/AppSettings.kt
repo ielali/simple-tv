@@ -61,6 +61,23 @@ data class AppSettings(
     /** Categories the page showed or hid on the TV, beyond the adult-name rule (M4, F4). */
     val categoryChoices: CategoryChoices = CategoryChoices(),
     /**
+     * Whether first run is over (M7, `FirstRun`): null until the first start of an M7 build decides it,
+     * true on every install that had the household's files then. Written only by Telly, never the page.
+     */
+    val firstRunDone: Boolean? = null,
+    /**
+     * Where first run is (M7 slice 5, `RunStep`'s name), so a restart resumes there; null before it
+     * starts and once it is over. Written only by Telly.
+     */
+    val firstRunStep: String? = null,
+    /** Who first run said the TV is for, once chosen; switched to only once the PIN is saved (Q8). */
+    val firstRunMode: TvMode? = null,
+    /**
+     * Whether the setup page runs in Full mode (M7, ADR-033). Simple mode always runs it, and entering
+     * Simple mode turns it back on (`ModeRules.withMode`). Written only through its own route or the TV.
+     */
+    val pageServer: Boolean = true,
+    /**
      * Subtitles for Full mode's films and series (M5, plan Q6): null off, "any", or a language code.
      * One choice for the household, made on the TV while one plays or on the page. Film channels
      * keep their own (PlaylistSpec).

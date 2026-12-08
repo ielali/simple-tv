@@ -8,8 +8,16 @@ import androidx.lifecycle.viewModelScope
 import com.ielali.simpletv.SimpleTvApp
 import com.ielali.simpletv.data.CatalogType
 import com.ielali.simpletv.data.Channel
+import com.ielali.simpletv.data.ModeRules
 import com.ielali.simpletv.data.NowNext
+import com.ielali.simpletv.data.TvLanguage
+import com.ielali.simpletv.data.TvMode
 import com.ielali.simpletv.tv.FilmDetailsController
+import com.ielali.simpletv.tv.FirstRunController
+import com.ielali.simpletv.tv.FirstRunHost
+import com.ielali.simpletv.tv.FormKind
+import com.ielali.simpletv.tv.PinChange
+import com.ielali.simpletv.tv.RunStep
 import com.ielali.simpletv.tv.FilmPlayerController
 import com.ielali.simpletv.tv.GuideController
 import com.ielali.simpletv.tv.LibraryController
@@ -19,7 +27,9 @@ import com.ielali.simpletv.tv.LiveController
 import com.ielali.simpletv.tv.PinPad
 import com.ielali.simpletv.tv.SearchController
 import com.ielali.simpletv.tv.SeriesController
+import com.ielali.simpletv.tv.SettingsController
 import com.ielali.simpletv.tv.ShellController
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -56,6 +66,19 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
         verify = tv::checkPin,
         // Live TV hears first: the channel on screen as they show was put there without the PIN.
         onUnlock = { live.hiddenShown(); tv.reveal.show() },
+        // Settings' PIN (M7 Q7): under the lock the page's PIN changes take.
+        change = tv::changePin,
+    )
+
+    /** Settings' lists and the setup page (M7 slice 4). */
+    val settings = SettingsController(
+        viewModelScope,
+        language = { tv.settings.current().language },
+        // The screen is built again in the new language, as after the page changes it.
+        // A write that fails (a full disk) leaves the language as it was; the app stays up.
+        setLanguage = { tag -> viewModelScope.launch { runCatching { tv.settings.update { it.copy(language = TvLanguage.normalise(tag)) } } } },
+        pageOn = { ModeRules.pageRuns(tv.settings.current()) },
+        setPage = tv::setPageFromTv,
     )
     /** Search (M4): every subscription's names, hidden categories left out unless shown. */
     val search = SearchController(viewModelScope, catalog)
@@ -99,7 +122,81 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
     }
     /** The Guide (M6): My channels across time, from the guide the banner reads. */
     val guide = GuideController(viewModelScope, live, catalog, GuideCatalog(tv.guide), System::currentTimeMillis)
-    val shell = ShellController(live, pad, tv.reveal, search, films, series, details, film, show, guide = guide)
+    val shell = ShellController(live, pad, tv.reveal, search, films, series, details, film, show, guide = guide, form = tv.tvForm, settings = settings)
+
+    /**
+     * First run (M7 slice 5), built only on a TV that has not been through it. It lives here, not in
+     * the activity, so the language it changes rebuilds the screen and not first run.
+     */
+    val firstRun: FirstRunController by lazy {
+        val saved = tv.settings.current()
+        FirstRunController(
+            viewModelScope, FirstRunApp(), catalog,
+            saved = saved.firstRunStep?.let { s -> RunStep.entries.firstOrNull { it.name == s } },
+            mode = saved.firstRunMode,
+        ).also { run ->
+            run.start()
+            // What the phone does meanwhile (a subscription saved, its channels in) moves first run on.
+            viewModelScope.launch {
+                while (!tv.firstRunDone()) { delay(1_000); run.changed() }
+            }
+        }
+    }
+
+    /** What first run reads from and does to the TV. */
+    private inner class FirstRunApp : FirstRunHost {
+        override val languages: List<String> = TvLanguage.SUPPORTED.keys.toList()
+
+        /** The TV's language, or until one is chosen the device's, if Telly has it. */
+        override fun language(): String = tv.settings.current().language.ifEmpty {
+            val device = android.content.res.Resources.getSystem().configuration.locales[0].language
+            TvLanguage.normalise(device).ifEmpty { languages.first() }
+        }
+
+        override fun setLanguage(tag: String) {
+            // The screen is built again in the new language, as after the page changes it.
+            viewModelScope.launch { runCatching { tv.settings.update { it.copy(language = TvLanguage.normalise(tag)) } } }
+        }
+
+        private fun providers() = tv.providers.current().providers
+
+        override fun subscriptions(): Int = providers().size
+
+        override fun downloadingName(): String? = providers().let { ps -> ps.firstOrNull { tv.catalog.isRunning(it.id) } ?: ps.firstOrNull() }?.name
+
+        override fun downloaded(): Boolean? {
+            val ps = providers()
+            if (ps.isEmpty()) return null
+            val statuses = ps.map { tv.catalogs.status(it.id) }
+            return when {
+                statuses.any { it.lastGood > 0 } -> true
+                ps.any { tv.catalog.isRunning(it.id) } -> null
+                statuses.any { it.lastRefresh > 0 } -> false
+                // Never tried (a restart cut the first try short): try now rather than wait for the schedule.
+                else -> { ps.forEach { tv.catalog.refreshAsync(it.id) }; null }
+            }
+        }
+
+        override fun retryDownload() { providers().forEach { tv.catalog.refreshAsync(it.id) } }
+
+        override fun hasLineup(): Boolean = tv.channels.current().channels.isNotEmpty()
+
+        override fun pinSet(): Boolean = !tv.secrets.current().pin.isNullOrEmpty()
+
+        override fun openForm() = tv.tvForm.open(FormKind.ADD_SUBSCRIPTION)
+
+        override fun closeForm() { if (tv.tvForm.hasKeys) tv.tvForm.close() }
+
+        override suspend fun save(step: RunStep, mode: TvMode?) {
+            // A write that fails only means a restart resumes a step earlier.
+            runCatching { tv.settings.update { it.copy(firstRunStep = step.name, firstRunMode = mode) } }
+        }
+
+        // A write that fails is the pad's to say (PinNote.FAILED).
+        override suspend fun setPin(pin: String): PinChange = tv.setFirstPin(pin)
+
+        override suspend fun finish(mode: TvMode): Boolean = tv.finishFirstRun(mode)
+    }
 
     /** The key of a channel Live TV was asked to play but cannot (gone from the catalog, no address). */
     val unplayable = MutableStateFlow<String?>(null)
@@ -111,6 +208,8 @@ class ShellViewModel(app: Application) : AndroidViewModel(app) {
     private var placesWaiting = false
 
     init {
+        // Typing on the TV (M7): the filter's field opens its phone half, and hears what the phone sends.
+        live.form = tv.tvForm
         viewModelScope.launch {
             // A guide was read, or a match changed: the Guide reads its rows' programmes again.
             tv.guide.version.drop(1).collect { guide.guideChanged() }
