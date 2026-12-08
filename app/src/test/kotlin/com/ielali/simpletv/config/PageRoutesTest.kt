@@ -59,6 +59,9 @@ class PageRoutesTest {
         assertEquals(200, code)
         assertTrue(text, text.contains("\"pageServer\":false"))
         assertEquals(false, saved)
+        // The stop comes after the answer has gone, so the client may read it first.
+        val until = System.currentTimeMillis() + 2_000
+        while (stops == 0 && System.currentTimeMillis() < until) Thread.sleep(10)
         assertEquals(1, stops)
     }
 

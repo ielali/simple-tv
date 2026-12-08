@@ -130,6 +130,8 @@ shared/                   Kotlin Multiplatform core for Android, iOS and tvOS (A
                           data/ChannelName (provider tags and quality out of names, as chips),
                           tv/TvForm (typing on the TV, M7: the open form, its keys, the phone's
                           single-use token) and data/SubscriptionForm (Add subscription's checks),
+                          tv/SettingsController (Full mode's Settings beyond its sections: the
+                          lists, the setup page's switch; M7) and PinPad's change mode (Q7),
                           data/WatchProgress (Full mode's resume rules: where films stopped,
                           Continue watching, the watched mark; watch_progress.json's model),
                           tv/LibraryController, LibraryReader (Films' and Series' rows),
@@ -217,6 +219,7 @@ app/src/main/kotlin/com/ielali/simpletv/
   config/TvFormRoutes.kt  The phone's half of typing on the TV: read and fill the open form with its token
   config/PageRoutes.kt    This setup page on or off (Full mode only, M7)
   full/TypingForm.kt      A form typed on the TV (Add subscription) and the phone's QR panel
+  full/SettingsView.kt    Full mode's Settings (board Settings): sections, subscriptions, language, PIN, setup page
   config/PinGate.kt       The sign-in gate on the routing tree: judges the matched route, so encoded or
                           doubled-slash spellings of /api routes meet it too (no-store, session once a PIN is set);
                           restoreGate: 409 on every /api write while a restore waits

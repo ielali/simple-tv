@@ -114,6 +114,41 @@ class MainActivity : ComponentActivity() {
 
     private fun rightToLeft() = resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
 
+    /** What Full mode's Settings shows (M7 slice 4): read only while Settings is the open tab. */
+    private fun settingsInfo(
+        settings: com.ielali.simpletv.data.AppSettings,
+        list: com.ielali.simpletv.data.ProviderList,
+        statuses: Map<String, com.ielali.simpletv.data.CatalogStatus>,
+    ): com.ielali.simpletv.full.SettingsInfo {
+        val app = app()
+        val pageOn = com.ielali.simpletv.data.ModeRules.pageRuns(settings)
+        val ip = NetworkAddress.lanIp()
+        val url = NetworkAddress.configUrl(app.page)
+        return com.ielali.simpletv.full.SettingsInfo(
+            subscriptions = list.providers.map { p ->
+                val status = statuses[p.id] ?: com.ielali.simpletv.data.CatalogStatus()
+                com.ielali.simpletv.full.SubscriptionRow(p.name, status.counts[com.ielali.simpletv.data.CatalogType.LIVE], status.lastGood)
+            },
+            languages = shellVm.settings.languages,
+            language = settings.language,
+            pageOn = pageOn,
+            address = url.removePrefix("http://").trimEnd('/'),
+            pageUrl = if (pageOn && ip != null) url else null,
+            online = ip != null,
+            version = version,
+        )
+    }
+
+    /** This build's version, for Settings' About. */
+    private val version by lazy { runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty() }
+
+    /** Why the PIN pad's panels have no address to give (Q6): no network, or the page is off. */
+    private fun padNote(settings: com.ielali.simpletv.data.AppSettings): Int? = when {
+        NetworkAddress.lanIp() == null -> R.string.form_offline
+        !com.ielali.simpletv.data.ModeRules.pageRuns(settings) -> R.string.settings_phone_off
+        else -> null
+    }
+
     /** The TV language from the config page applies to this screen without touching the system language. */
     override fun attachBaseContext(newBase: Context) {
         val language = (newBase.applicationContext as SimpleTvApp).settings.current().language
@@ -145,6 +180,8 @@ class MainActivity : ComponentActivity() {
                 } else {
                     // Simple mode has the engine now: no film or series is left open behind it.
                     shellVm.film.close(); shellVm.details.close(); shellVm.show.close()
+                    // Nor a PIN half typed: what was typed leaves memory.
+                    shellVm.pad.close()
                 }
                 if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) vm.controller.onAppVisible(m == TvMode.SIMPLE)
             }
@@ -175,6 +212,14 @@ class MainActivity : ComponentActivity() {
                 val showTitle by shellVm.show.details.collectAsStateWithLifecycle()
                 val showState by shellVm.show.state.collectAsStateWithLifecycle()
                 val formState by app.tvForm.state.collectAsStateWithLifecycle()
+                val settingsPanel by shellVm.settings.state.collectAsStateWithLifecycle()
+                val providerList by app.providers.providers.collectAsStateWithLifecycle()
+                val statuses by app.catalogs.statuses.collectAsStateWithLifecycle(emptyMap())
+                val settingsTaps = remember(shellVm) {
+                    com.ielali.simpletv.full.SettingsTaps(
+                        section = shellVm.shell::openSettingsItem, list = shellVm.shell::tapSettingsList, confirm = shellVm.settings::tapConfirm,
+                    )
+                }
                 val appSettings by app.settings.settings.collectAsStateWithLifecycle()
                 // The phone's way in to the open form: its QR code, or where to turn the page on (Q6).
                 // Without a network address there is no QR code to give: the panel says so instead.
@@ -213,6 +258,9 @@ class MainActivity : ComponentActivity() {
                     onMode = { act(shellVm.shell.chooseMode(it).action) },
                     settingsItems = shellVm.shell.settingsItems,
                     hiddenShown = hiddenShown,
+                    settingsPanel = settingsPanel,
+                    settingsInfo = if (shellState.tab == Tab.SETTINGS) settingsInfo(appSettings, providerList, statuses) else com.ielali.simpletv.full.SettingsInfo(),
+                    settingsTaps = settingsTaps,
                     live = {
                         LiveTv(
                             liveState, playback,
@@ -234,7 +282,7 @@ class MainActivity : ComponentActivity() {
                     },
                     overlay = {
                         MineEditView(editState, choose = shellVm.live.editor::chooseAt)
-                        padState?.let { PinPadView(it, address = { NetworkAddress.configUrl(app.page) }, press = shellVm.pad::press, back = shellVm.pad::back) }
+                        padState?.let { PinPadView(it, address = { NetworkAddress.configUrl(app.page) }, press = shellVm.pad::press, back = shellVm.pad::back, offNote = padNote(appSettings)) }
                     },
                 )
                 // A form typed on the TV covers the shell (Add subscription, M7).

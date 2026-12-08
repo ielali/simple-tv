@@ -40,6 +40,7 @@ import com.ielali.simpletv.tv.TvController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -67,6 +68,31 @@ class SimpleTvApp : Application() {
 
     /** The PIN's rules and the one-time code, shared by the page and the TV (ADR-033). */
     val pinAuth = com.ielali.simpletv.config.PinAuth()
+
+    /**
+     * Taken by every change to the PIN (the page's and the TV's), by export and by an import's commit,
+     * so none races another.
+     */
+    val authLock = kotlinx.coroutines.sync.Mutex()
+
+    /**
+     * The PIN changed on the TV (Settings, M7 Q7): [current] is checked again under the lock, as the
+     * page's change checks its sign-in, so a PIN changed on the page meanwhile is never overwritten.
+     * Everyone signed in on the page is signed out, as after the page's own change.
+     */
+    suspend fun changePin(current: String, new: String): com.ielali.simpletv.tv.PinChange = authLock.withLock {
+        // A restore would put the backup's PIN back: nothing is changed while one waits.
+        if (restoreJournal.pending()) return@withLock com.ielali.simpletv.tv.PinChange.Restoring
+        if (!com.ielali.simpletv.config.PinAuth.isValidPin(new)) return@withLock com.ielali.simpletv.tv.PinChange.Refused(com.ielali.simpletv.tv.PinVerdict.Wrong(0))
+        when (val v = checkPin(current)) {
+            com.ielali.simpletv.tv.PinVerdict.Ok -> {
+                secrets.setPin(new)
+                pinAuth.reset()
+                com.ielali.simpletv.tv.PinChange.Done
+            }
+            else -> com.ielali.simpletv.tv.PinChange.Refused(v)
+        }
+    }
 
     /** Hidden categories shown for the session by the PIN (F4, ADR-036). */
     val reveal = com.ielali.simpletv.tv.HiddenReveal()
@@ -191,10 +217,11 @@ class SimpleTvApp : Application() {
      * Simple mode needs it, or a restore waits (its progress and Cancel are on the page). Under the
      * same lock as [ensurePageServer], so a switch to Simple mid-stop always ends with the page on.
      */
-    fun stopPageServer() = synchronized(pageLock) {
-        if (com.ielali.simpletv.data.ModeRules.pageRuns(settings.current()) || restoreJournal.pending()) return@synchronized
+    fun stopPageServer(): Boolean = synchronized(pageLock) {
+        if (com.ielali.simpletv.data.ModeRules.pageRuns(settings.current()) || restoreJournal.pending()) return@synchronized false
         localName.paused = true
         runCatching { configServer?.stop() }
+        true
     }
 
     private val pageLock = Any()
@@ -261,8 +288,25 @@ class SimpleTvApp : Application() {
             if (refused != null) s else s.copy(pageServer = on)
         }
         if (refused != null) return refused
-        if (on) ensurePageServer()
+        // A page that would not start (its port taken) is not said to be on: Full mode's switch goes back off.
+        if (on && !ensurePageServer()) {
+            settings.update { s -> if (s.mode == com.ielali.simpletv.data.TvMode.FULL) s.copy(pageServer = false) else s }
+            return com.ielali.simpletv.data.PageRefusal.FAILED
+        }
         return null
+    }
+
+    /**
+     * Settings' switch for the setup page (M7 slice 4), off the main thread: saved, then started or
+     * stopped. A restore staged between the save and the stop keeps the page on (its progress and
+     * Cancel are there), and the switch goes back on to say so.
+     */
+    suspend fun setPageFromTv(on: Boolean): com.ielali.simpletv.data.PageRefusal? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val refused = savePageServer(on)
+        if (refused != null || on) return@withContext refused
+        if (stopPageServer() || !restoreJournal.pending()) return@withContext null
+        settings.update { it.copy(pageServer = true) }
+        com.ielali.simpletv.data.PageRefusal.RESTORING
     }
 
     override fun onCreate() {
