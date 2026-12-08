@@ -120,8 +120,12 @@
     <string name="player_loading_plain">Usually a few seconds</string>
     <string name="player_no_signal">This channel isn\'t answering</string>
     <string name="player_no_signal_body">Still trying. Wait, or change channel.</string>
-    <string name="player_elsewhere">This channel plays in Simple mode for now</string>
-    <string name="player_elsewhere_body">YouTube channels come to Full mode later. Change channel, or press BACK.</string>
+    <string name="player_in_app">Playing in the YouTube app</string>
+    <string name="player_in_app_body">BACK in YouTube comes back here. OK opens it again.</string>
+    <string name="player_no_app">The YouTube app is not on this TV</string>
+    <string name="player_no_app_body">OK plays the channel here instead. Change channel, or press BACK.</string>
+    <string name="hint_open_again">Open again</string>
+    <string name="hint_play_here">Play here</string>
     <string name="hint_next_back">Next or back</string>
     <string name="queue_empty_body">The TV looks again every minute. Change channel, or press BACK.</string>
     <string name="hint_up_down">UP DOWN</string>

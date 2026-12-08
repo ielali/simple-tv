@@ -255,25 +255,23 @@ class PlaybackControllerTest {
         assertFalse(p.state.value!!.banner)
     }
 
-    @Test fun `a channel that is not a live stream says so`() = runTest {
+    @Test fun `a channel gone from its catalog says no signal and never waits`() = runTest {
         val p = player()
         p.openSport(1)
-        p.cannotPlay("item:harbour:1", elsewhere = true)
-        assertEquals(PlayerStage.ELSEWHERE, p.state.value?.stage)
-        advanceTimeBy(15_001); runCurrent()
-        assertEquals(PlayerStage.ELSEWHERE, p.state.value?.stage, "never turns into no signal")
-        p.cannotPlay("item:harbour:9", elsewhere = false)
-        assertEquals(PlayerStage.ELSEWHERE, p.state.value?.stage, "another channel's report is ignored")
+        p.cannotPlay("item:harbour:1")
+        assertEquals(PlayerStage.NO_SIGNAL, p.state.value?.stage)
+        p.cannotPlay("item:harbour:9")
+        assertEquals(PlayerStage.NO_SIGNAL, p.state.value?.stage, "another channel's report is ignored")
     }
 
     @Test fun `a channel found unplayable before it opened says so at once`() = runTest {
         val data = Data()
         val p = player(data)
-        p.cannotPlay("lineup:l5", elsewhere = true) // Home's window rested on it
+        p.cannotPlay("lineup:l5") // Home's window rested on it
         p.open(data.mine[1], Place.mine(1, 4))
-        assertEquals(PlayerStage.ELSEWHERE, p.state.value?.stage)
+        assertEquals(PlayerStage.NO_SIGNAL, p.state.value?.stage)
         p.digit(5); p.confirmDigits(); runCurrent()
-        assertEquals(PlayerStage.ELSEWHERE, p.state.value?.stage, "its own number again")
+        assertEquals(PlayerStage.NO_SIGNAL, p.state.value?.stage, "its own number again")
         p.close()
         p.canPlay("lineup:l5")
         p.open(data.mine[1], Place.mine(1, 4))

@@ -499,7 +499,7 @@ class FullScreenOverlaysTest {
     @Test fun `a subscription's YouTube playlist keeps its arrows once its address shows it is one`() = runTest {
         val r = rig()
         r.live.play(r.data.subs[0], Place(r.data.source, r.data.news, "", 0, 120)); runCurrent()
-        r.player.playlist("item:p:1"); runCurrent()
+        r.player.youtube("item:p:1", playlist = true); runCurrent()
         assertTrue(assertNotNull(r.player.state.value).channel.playlist)
         press(r, RemoteKey.LEFT)
         assertNull(r.list)
@@ -508,7 +508,7 @@ class FullScreenOverlaysTest {
         // Told about another channel: nothing changes.
         val o = rig()
         o.live.play(o.data.subs[0], Place(o.data.source, o.data.news, "", 0, 120)); runCurrent()
-        o.player.playlist("item:p:2")
+        o.player.youtube("item:p:2", playlist = true)
         assertFalse(assertNotNull(o.player.state.value).channel.playlist)
     }
 }

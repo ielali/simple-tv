@@ -41,9 +41,10 @@ data class Place(
  * - [LOADING]: no picture yet; after [PlaybackController.NO_SIGNAL_AFTER_MS] it becomes [NO_SIGNAL].
  * - [NO_SIGNAL]: the stream failed or never started; the engine keeps retrying (A2).
  * - [EMPTY]: a film or series channel with nothing to play yet; the app looks again each minute (A2).
- * - [ELSEWHERE]: a YouTube channel: those play in Simple mode until Full mode has YouTube's player.
+ * - [IN_APP]: a YouTube channel handed to the YouTube app, as the household chose (M7b slice 4).
+ * - [NO_APP]: the YouTube app is not on this TV: OK plays the channel here instead.
  */
-enum class PlayerStage { LOADING, PLAYING, NO_SIGNAL, EMPTY, ELSEWHERE }
+enum class PlayerStage { LOADING, PLAYING, NO_SIGNAL, EMPTY, IN_APP, NO_APP }
 
 /** The tab full screen was opened from, when it is not Live TV: BACK returns there (M6 Q8). */
 enum class PlayOrigin { GUIDE }
@@ -65,7 +66,20 @@ data class Player(
      * tuned meanwhile plays from My channels with no origin: BACK then goes to Live TV (Q8).
      */
     val origin: PlayOrigin? = null,
+    /**
+     * A YouTube channel's player loaded anew for the same channel, counted (M7b slice 4): it fails or
+     * never shows a picture, so the app loads its page again each time this goes up (A2).
+     */
+    val attempt: Int = 0,
+    /** A YouTube channel played here although the household chose the YouTube app (it is missing). */
+    val here: Boolean = false,
 )
+
+/**
+ * A YouTube channel for the YouTube app (M7b slice 4): asked once per tune, and again only on OK.
+ * [token] tells one ask from the next, so a late answer for an earlier one is ignored.
+ */
+data class HandOff(val channel: LiveChannel, val token: Int)
 
 /** [closed]: BACK left full screen; Live TV returns to this channel's row. */
 data class PlayerResult(val handled: Boolean, val closed: Player? = null)
@@ -85,7 +99,12 @@ data class PlayerResult(val handled: Boolean, val closed: Player? = null)
  *   Mini-list); MENU (or a long OK, ADR-039) the channel's options ([options], board Options), M7b.
  * - On a film or series channel ([LiveChannel.queue], M5 Q9) Right, Left, OK and the media keys move
  *   within it as in Simple mode (ADR-019, [QueueKeys]): the app carries them out ([queueKey]) and
- *   reports what plays ([queueState], [queueEmpty]). OK tunes typed digits first.
+ *   reports what plays ([queueState], [queueEmpty]). OK tunes typed digits first. A YouTube
+ *   playlist ([LiveChannel.playlist], ADR-023) takes the same keys, carried out by its page.
+ * - A YouTube channel (M7b slice 4) plays in YouTube's own player, which reports as the engine does
+ *   ([onStream]); with no picture it is loaded again ([Player.attempt]) after a wait that grows. When
+ *   the household chose the YouTube app ([youtubeApp]), a channel that is not a playlist is handed to
+ *   it once per tune ([handOff], [handedOff]); OK hands it again, and with no app OK plays it here.
  */
 class PlaybackController(
     private val scope: CoroutineScope,
@@ -117,8 +136,18 @@ class PlaybackController(
     private var stepJob: Job? = null
     /** Where up and down are heading while the channel there is read; the place moves once it is shown. */
     private var target: Int? = null
-    /** The app's last word that a channel cannot play here, kept while closed: OK on it then says so at once. */
-    private var blocked: Pair<String, Boolean>? = null
+    /** The app's last word that a channel is gone from its catalog, kept while closed: OK on it then says so at once. */
+    private var blocked: String? = null
+    private var retryJob: Job? = null
+    /** Reloads of the YouTube channel playing since its last picture: each waits longer. */
+    private var tries = 0
+
+    /** The household plays YouTube channels in the YouTube app (settings' youtubePlayback). */
+    var youtubeApp: () -> Boolean = { false }
+    private val _handOff = MutableStateFlow<HandOff?>(null)
+    /** A YouTube channel the app should open in the YouTube app now; answered with [handedOff]. */
+    val handOff: StateFlow<HandOff?> = _handOff.asStateFlow()
+    private var handOffs = 0
     /** A film or series channel's move, carried out by the app (the engine and the channel's queue). */
     var queueKey: (QueueKeys.Action) -> Unit = {}
     /** Where the film or episode playing is, for Left: its start, or the one before (QueueKeys). */
@@ -147,7 +176,8 @@ class PlaybackController(
      * hidden categories hid again over it. A number being typed is left to tune: it is for My channels.
      */
     fun dismiss() {
-        stepJob?.cancel(); bannerJob?.cancel(); stageJob?.cancel(); target = null
+        stepJob?.cancel(); bannerJob?.cancel(); stageJob?.cancel(); retryJob?.cancel(); target = null
+        _handOff.value = null
         miniList.close()
         _state.value = null
     }
@@ -194,13 +224,36 @@ class PlaybackController(
     }
 
     /**
-     * The channel [key] turned out, from its address, to be a YouTube playlist (a subscription's entry:
-     * lists carry no address, ADR-023): its arrows are its own from now on, the list comes from Options.
+     * The channel [key] turned out, from its address, to be on YouTube (a subscription's entry: lists
+     * read without addresses cannot tell, ADR-023): it plays in YouTube's own player from now on, or in
+     * the YouTube app as the household chose; a [playlist]'s arrows are its own, the list in Options.
      */
-    fun playlist(key: String) {
+    fun youtube(key: String, playlist: Boolean) {
         val p = _state.value ?: return
-        if (p.channel.key != key || p.channel.playlist) return
-        _state.value = p.copy(channel = p.channel.copy(playlist = true))
+        if (p.channel.key != key || (p.channel.youtube && p.channel.playlist == playlist)) return
+        val ch = p.channel.copy(youtube = true, playlist = playlist)
+        if (p.stage == PlayerStage.LOADING && !p.channel.youtube && youtubeApp() && !playlist) {
+            stageJob?.cancel()
+            _state.value = p.copy(channel = ch, stage = PlayerStage.IN_APP, banner = false)
+            _handOff.value = HandOff(ch, ++handOffs)
+            return
+        }
+        _state.value = p.copy(channel = ch)
+    }
+
+    /**
+     * A new YouTube page for [id] (its player built again: a retry, or full screen back from under
+     * Options or a dialog): it must show its picture in time like the first, else No signal (A2).
+     */
+    fun newPage(id: String) {
+        val p = _state.value ?: return
+        if (!p.channel.youtube || !p.channel.matches(id)) return
+        if (p.stage != PlayerStage.LOADING && p.stage != PlayerStage.PLAYING) return
+        if (p.stage == PlayerStage.PLAYING) {
+            bannerJob?.cancel()
+            _state.value = p.copy(stage = PlayerStage.LOADING, banner = false)
+        }
+        waitForPicture(p.channel)
     }
 
     /** The channel list over the video, on the channel playing (the start-side arrow, or Options' Channel list). */
@@ -250,7 +303,12 @@ class PlaybackController(
             return PlayerResult(r.handled)
         }
         val pending = digits.value.isNotEmpty()
-        if (p.channel.queue && key in QueueKeys.KEYS && !(key == RemoteKey.OK && pending)) {
+        // In the YouTube app, or with none on the TV, OK asks for it again or plays it here.
+        if (key == RemoteKey.OK && !pending && (p.stage == PlayerStage.IN_APP || p.stage == PlayerStage.NO_APP)) {
+            if (!repeat) { if (p.stage == PlayerStage.IN_APP) askApp(p) else playHere(p) }
+            return HANDLED
+        }
+        if ((p.channel.queue || p.channel.playlist) && key in QueueKeys.KEYS && !(key == RemoteKey.OK && pending)) {
             // Held, a key moves once; with nothing to play there is nothing to move through.
             if (!repeat && p.stage != PlayerStage.EMPTY) QueueKeys.action(key, position())?.let { queueKey(it); showBanner() }
             return HANDLED
@@ -302,29 +360,72 @@ class PlaybackController(
         if (!p.channel.matches(id)) return
         when (state) {
             PlaybackState.PLAYING, PlaybackState.REBUFFERING -> if (p.stage == PlayerStage.LOADING || p.stage == PlayerStage.NO_SIGNAL || p.stage == PlayerStage.EMPTY) {
-                stageJob?.cancel()
+                stageJob?.cancel(); retryJob?.cancel(); tries = 0
                 _state.value = p.copy(stage = PlayerStage.PLAYING, checking = false)
                 showBanner()
             }
-            // Before the picture or after it (A2): No signal while the engine retries.
+            // Before the picture or after it (A2): No signal while the engine retries, or while a
+            // YouTube channel's player is loaded again.
             PlaybackState.ERROR -> if (p.stage == PlayerStage.LOADING || p.stage == PlayerStage.PLAYING) {
                 stageJob?.cancel(); bannerJob?.cancel()
                 _state.value = p.copy(stage = PlayerStage.NO_SIGNAL, banner = false)
+                retryLater(p.channel)
             }
-            PlaybackState.TUNING, PlaybackState.IDLE -> Unit
+            // A YouTube player ready but not yet playing: the wait for its picture counts from now.
+            PlaybackState.TUNING -> if (p.channel.youtube && p.stage == PlayerStage.LOADING) waitForPicture(p.channel)
+            PlaybackState.IDLE -> Unit
         }
     }
 
-    /**
-     * The app found nothing to play for [key]: gone from the catalog ([elsewhere] false, shown as No
-     * signal), or not a live stream ([elsewhere] true).
-     */
-    fun cannotPlay(key: String, elsewhere: Boolean) {
-        blocked = key to elsewhere
+    /** The app found nothing to play for [key]: gone from its catalog, shown as No signal. */
+    fun cannotPlay(key: String) {
+        blocked = key
         val p = _state.value ?: return
         if (p.channel.key != key) return
-        stageJob?.cancel(); bannerJob?.cancel()
-        _state.value = p.copy(stage = if (elsewhere) PlayerStage.ELSEWHERE else PlayerStage.NO_SIGNAL, banner = false)
+        stageJob?.cancel(); bannerJob?.cancel(); retryJob?.cancel()
+        _state.value = p.copy(stage = PlayerStage.NO_SIGNAL, banner = false)
+    }
+
+    /**
+     * The app's answer to [handOff] [token]: the YouTube app [opened], or is not on this TV. An answer
+     * for an ask that is over (another channel, closed, asked again) is ignored.
+     */
+    fun handedOff(token: Int, opened: Boolean) {
+        if (_handOff.value?.token != token) return
+        _handOff.value = null
+        if (opened) return
+        _state.update { p -> if (p != null && p.stage == PlayerStage.IN_APP) p.copy(stage = PlayerStage.NO_APP, banner = false) else p }
+    }
+
+    private fun askApp(p: Player) {
+        _handOff.value = HandOff(p.channel, ++handOffs)
+        if (p.stage != PlayerStage.IN_APP) _state.value = p.copy(stage = PlayerStage.IN_APP, banner = false)
+    }
+
+    /** No YouTube app: the channel plays in Telly's own YouTube player instead. */
+    private fun playHere(p: Player) {
+        _handOff.value = null
+        _state.value = p.copy(stage = PlayerStage.LOADING, here = true, banner = false)
+        waitForPicture(p.channel)
+    }
+
+    /**
+     * A YouTube channel with no picture is loaded again after a wait that grows ([RETRY_MS]); a
+     * stream is left to the engine, which never stops retrying.
+     */
+    private fun retryLater(ch: LiveChannel) {
+        // The channel as it is now: a subscription's entry is known to be on YouTube only once read.
+        if (_state.value?.channel?.takeIf { it.key == ch.key }?.youtube != true) return
+        retryJob?.cancel()
+        val wait = RETRY_MS[tries.coerceAtMost(RETRY_MS.size - 1)]
+        retryJob = scope.launch {
+            delay(wait)
+            val p = _state.value ?: return@launch
+            if (p.channel.key != ch.key || p.stage != PlayerStage.NO_SIGNAL) return@launch
+            tries++
+            _state.value = p.copy(stage = PlayerStage.LOADING, attempt = p.attempt + 1)
+            waitForPicture(ch)
+        }
     }
 
     /**
@@ -333,7 +434,7 @@ class PlaybackController(
      */
     fun queueState(id: String, title: String?, paused: Boolean) {
         val p = _state.value ?: return
-        if (!p.channel.queue || !p.channel.matches(id)) return
+        if (!(p.channel.queue || p.channel.playlist) || !p.channel.matches(id)) return
         val was = p.paused
         _state.value = p.copy(title = title, paused = paused)
         if (paused && !was) showBanner() else if (!paused && was && p.banner) showBanner()
@@ -357,16 +458,36 @@ class PlaybackController(
 
     /** The app found a live stream for [key] and plays it: forgets an earlier [cannotPlay] for it. */
     fun canPlay(key: String) {
-        if (blocked?.first == key) blocked = null
+        if (blocked == key) blocked = null
     }
 
     private fun show(ch: LiveChannel, place: Place, origin: PlayOrigin?) {
         bannerJob?.cancel(); stageJob?.cancel()
+        val same = _state.value?.channel?.key == ch.key
         // A number tuned, or a step, over the list: the list was of the channel before.
-        if (_state.value?.channel?.key != ch.key) miniList.close()
+        if (!same) { miniList.close(); retryJob?.cancel(); tries = 0; _handOff.value = null }
         target = null
-        blocked?.takeIf { it.first == ch.key }?.let { (_, elsewhere) ->
-            _state.value = Player(ch, place, if (elsewhere) PlayerStage.ELSEWHERE else PlayerStage.NO_SIGNAL, origin = origin)
+        if (blocked == ch.key) {
+            _state.value = Player(ch, place, PlayerStage.NO_SIGNAL, origin = origin)
+            return
+        }
+        if (ch.youtube) {
+            val was = _state.value?.takeIf { same }
+            // The same channel again (its own number, a pick from the list): it carries on as it is, and
+            // still waits for its picture, or shows its banner, as it did.
+            if (was != null) {
+                _state.value = was.copy(channel = ch.copy(youtube = true, playlist = ch.playlist || was.channel.playlist), place = place, origin = origin)
+                if (was.stage == PlayerStage.LOADING) waitForPicture(ch)
+                if (was.banner) showBanner()
+                return
+            }
+            if (youtubeApp() && !ch.playlist) {
+                _state.value = Player(ch, place, PlayerStage.IN_APP, origin = origin)
+                _handOff.value = HandOff(ch, ++handOffs)
+                return
+            }
+            _state.value = Player(ch, place, PlayerStage.LOADING, origin = origin)
+            waitForPicture(ch)
             return
         }
         val (id, st) = stream
@@ -382,7 +503,11 @@ class PlaybackController(
         stageJob?.cancel()
         stageJob = scope.launch {
             delay(noSignalMs)
-            _state.update { p -> if (p?.channel?.key == ch.key && p.stage == PlayerStage.LOADING) p.copy(stage = PlayerStage.NO_SIGNAL) else p }
+            val p = _state.value
+            if (p?.channel?.key == ch.key && p.stage == PlayerStage.LOADING) {
+                _state.value = p.copy(stage = PlayerStage.NO_SIGNAL)
+                retryLater(ch)
+            }
         }
     }
 
@@ -429,6 +554,8 @@ class PlaybackController(
         const val BANNER_MS = 5_000L
         const val NO_SIGNAL_AFTER_MS = 15_000L
         const val DIGIT_TIMEOUT_MS = 1_500L
+        /** Waits before a YouTube channel with no picture is loaded again; the last one repeats. */
+        val RETRY_MS = longArrayOf(10_000L, 30_000L, 60_000L, 120_000L)
         private val HANDLED = PlayerResult(true)
         private val NOT_HANDLED = PlayerResult(false)
 

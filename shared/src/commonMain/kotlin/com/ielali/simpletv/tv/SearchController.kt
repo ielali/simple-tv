@@ -31,6 +31,8 @@ data class SearchHit(
     val providerNumber: Int? = null,
     /** A live channel that is a YouTube playlist, where the address was read (ADR-023). */
     val playlist: Boolean = false,
+    /** A live channel on YouTube, where the address was read: it plays in YouTube's own player (A4). */
+    val youtube: Boolean = false,
 )
 
 data class SearchPage(val total: Int, val items: List<SearchHit>)
