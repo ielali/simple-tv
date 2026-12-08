@@ -30,6 +30,10 @@ class LiveStatesTest {
         var next: Long? = 1_000L
         var holdPages = false
         val held = mutableListOf<CompletableDeferred<Unit>>()
+        /** Categories hidden from the page (F4). */
+        val hiddenCats = mutableSetOf<String>()
+        /** Each categories read takes its list, then waits here: what it read may be out of date when it lands. */
+        var categoriesGate: CompletableDeferred<Unit>? = null
 
         override suspend fun mine() = listOf(LiveChannel("mine:1", "Mine 1", number = 1, lineupId = "l1"))
 
@@ -38,8 +42,12 @@ class LiveStatesTest {
             subs.forEach { (id, p) -> add(LiveSource(id, SourceKind.SUBSCRIPTION, id, 5, sizes.size, problem = p)) }
         }
 
-        override suspend fun categories(source: LiveSource) =
-            listOf(LiveCategory("mine", "", 1, CategoryKind.MINE)) + sizes.map { (k, v) -> LiveCategory(k, k, v) }
+        override suspend fun categories(source: LiveSource): List<LiveCategory> {
+            val read = listOf(LiveCategory("mine", "", 1, CategoryKind.MINE)) +
+                sizes.filterKeys { it !in hiddenCats }.map { (k, v) -> LiveCategory(k, k, v) }
+            categoriesGate?.await()
+            return read
+        }
 
         override suspend fun channels(source: LiveSource, category: LiveCategory, filter: String, offset: Int, limit: Int): LivePage {
             if (holdPages) CompletableDeferred<Unit>().also { held += it }.await()
@@ -83,10 +91,14 @@ class LiveStatesTest {
         browse(c)
         assertEquals(LiveScreen.SOURCES, c.state.value.screen)
         assertEquals("harbour", c.state.value.offlineBar?.id)
+        assertEquals(1, c.state.value.focusedCard)
         c.press(RemoteKey.DOWN)
         assertTrue(c.state.value.sourceRetry)
+        // One focus look at a time: the card gives it up to Try again (review fix 10).
+        assertNull(c.state.value.focusedCard)
         c.press(RemoteKey.UP)
         assertFalse(c.state.value.sourceRetry)
+        assertEquals(1, c.state.value.focusedCard)
         c.press(RemoteKey.OK); runCurrent()
         assertEquals(LiveScreen.CATEGORIES, c.state.value.screen)
     }
@@ -205,8 +217,8 @@ class LiveStatesTest {
         assertEquals("Kids", b.open?.id)
         assertTrue(b.empty)
         assertEquals(1_000L, b.nextUpdate)
-        c.press(RemoteKey.RIGHT)
-        assertEquals(LiveColumn.CHANNELS, c.state.value.browse?.column)
+        // Focus lands on Back to categories as the panel comes, with no key pressed.
+        assertEquals(LiveColumn.CHANNELS, b.column)
         c.press(RemoteKey.OK)
         assertEquals(LiveColumn.CATEGORIES, c.state.value.browse?.column)
         c.press(RemoteKey.OK)
@@ -223,8 +235,10 @@ class LiveStatesTest {
         c.press(RemoteKey.DOWN, RemoteKey.DOWN); runCurrent()
         assertFalse(c.state.value.browse!!.empty)
         assertFalse(c.state.value.browse!!.listed)
+        assertEquals(LiveColumn.CATEGORIES, c.state.value.browse?.column)
         data.held.forEach { it.complete(Unit) }; runCurrent()
         assertTrue(c.state.value.browse!!.empty)
+        assertEquals(LiveColumn.CHANNELS, c.state.value.browse?.column)
     }
 
     @Test fun `a filter that matches nothing is not State-empty`() = runTest {
@@ -247,5 +261,116 @@ class LiveStatesTest {
         openKids(c)
         assertTrue(c.state.value.browse!!.empty)
         assertNull(c.state.value.browse!!.nextUpdate)
+    }
+
+    @Test fun `up and down from Back to categories move along the categories`() = runTest {
+        val c = live(Data(linkedMapOf("harbour" to null)))
+        openKids(c)
+        c.press(RemoteKey.DOWN); runCurrent()
+        assertEquals("Sport", c.state.value.browse?.open?.id)
+        assertEquals(LiveColumn.CATEGORIES, c.state.value.browse?.column)
+        c.press(RemoteKey.UP); runCurrent()
+        assertEquals("Kids", c.state.value.browse?.open?.id)
+        c.press(RemoteKey.UP); runCurrent()
+        assertEquals("News", c.state.value.browse?.open?.id)
+        assertEquals(LiveColumn.CATEGORIES, c.state.value.browse?.column)
+    }
+
+    // Review fix 3: a lone subscription offline opens on its categories with the offline bar.
+
+    @Test fun `a lone offline subscription shows the bar on its categories - down past the last one reaches Try again`() = runTest {
+        val data = Data(linkedMapOf("harbour" to offline))
+        data.retryGate = CompletableDeferred()
+        val c = live(data)
+        browse(c)
+        val s = c.state.value
+        assertEquals(LiveScreen.CATEGORIES, s.screen)
+        assertEquals("harbour", s.categoriesBar?.id)
+        // Landing focus as before: the first category.
+        assertEquals(LiveColumn.CATEGORIES, s.browse?.column)
+        assertEquals(0, s.browse?.category)
+        assertFalse(s.categoryRetry)
+        // My channels, News, Kids (whose button takes focus), Sport, then the bar.
+        repeat(3) { c.press(RemoteKey.DOWN); runCurrent() }
+        assertEquals("Sport", c.state.value.browse?.open?.id)
+        c.press(RemoteKey.DOWN)
+        assertTrue(c.state.value.categoryRetry)
+        c.press(RemoteKey.UP)
+        assertFalse(c.state.value.categoryRetry)
+        assertEquals("Sport", c.state.value.browse?.open?.id)
+        c.press(RemoteKey.DOWN, RemoteKey.OK); runCurrent()
+        assertEquals(listOf("harbour"), data.retried)
+        assertEquals(setOf("harbour"), c.state.value.retrying)
+        data.retryGate!!.complete(Unit); runCurrent()
+        assertNull(c.state.value.categoriesBar)
+        assertFalse(c.state.value.categoryRetry)
+        assertEquals(LiveColumn.CATEGORIES, c.state.value.browse?.column)
+    }
+
+    @Test fun `BACK from the categories' Try again returns to the categories`() = runTest {
+        val c = live(Data(linkedMapOf("harbour" to offline)))
+        browse(c)
+        repeat(4) { c.press(RemoteKey.DOWN); runCurrent() }
+        assertTrue(c.state.value.categoryRetry)
+        c.press(RemoteKey.BACK)
+        assertFalse(c.state.value.categoryRetry)
+        assertEquals(LiveScreen.CATEGORIES, c.state.value.screen)
+    }
+
+    @Test fun `a subscription that is fine has no bar on its categories - down at the last one stays`() = runTest {
+        val c = live(Data(linkedMapOf("harbour" to null)))
+        browse(c)
+        assertNull(c.state.value.categoriesBar)
+        repeat(4) { c.press(RemoteKey.DOWN); runCurrent() }
+        assertFalse(c.state.value.categoryRetry)
+        assertEquals("Sport", c.state.value.browse?.open?.id)
+    }
+
+    // Review fix 5: categories already open when a refresh says the subscription ended.
+
+    @Test fun `categories open when the provider ends the subscription switch to State-expired at once`() = runTest {
+        val data = Data(linkedMapOf("harbour" to null))
+        val c = live(data)
+        browse(c)
+        assertEquals(LiveScreen.CATEGORIES, c.state.value.screen)
+        data.subs["harbour"] = ended
+        c.statusChanged(); runCurrent()
+        assertEquals(LiveScreen.ENDED, c.state.value.screen)
+        assertEquals("harbour", c.state.value.ended?.id)
+        assertEquals(EndedButton.TRY_AGAIN, c.state.value.endedFocus)
+        c.press(RemoteKey.BACK)
+        assertEquals(LiveScreen.HOME, c.state.value.screen)
+    }
+
+    // Review fix 8: a recovery's read of the categories meets a hide, or BACK, before it lands.
+
+    @Test fun `a recovery read made before a hide does not show the hidden category`() = runTest {
+        val data = Data(linkedMapOf("harbour" to ended))
+        val c = live(data)
+        browse(c)
+        assertEquals(LiveScreen.ENDED, c.state.value.screen)
+        data.categoriesGate = CompletableDeferred()
+        data.subs["harbour"] = null
+        c.statusChanged(); runCurrent()
+        // The read has its list (Kids in it) and waits; meanwhile the page hides Kids.
+        data.hiddenCats += "Kids"
+        c.refreshCategories(); runCurrent()
+        data.categoriesGate!!.complete(Unit); runCurrent()
+        assertEquals(LiveScreen.CATEGORIES, c.state.value.screen)
+        assertEquals(listOf("mine", "News", "Sport"), c.state.value.browse?.categories?.map { it.id })
+    }
+
+    @Test fun `BACK while a recovery read is on its way is not undone when it lands`() = runTest {
+        val data = Data(linkedMapOf("harbour" to ended))
+        val c = live(data)
+        browse(c)
+        data.categoriesGate = CompletableDeferred()
+        data.subs["harbour"] = null
+        c.statusChanged(); runCurrent()
+        c.press(RemoteKey.BACK)
+        assertEquals(LiveScreen.HOME, c.state.value.screen)
+        data.categoriesGate!!.complete(Unit); runCurrent()
+        assertEquals(LiveScreen.HOME, c.state.value.screen)
+        assertNull(c.state.value.browse)
     }
 }
